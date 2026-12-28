@@ -4,7 +4,8 @@
 
 [![Go](https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go&logoColor=white)](https://go.dev)
 [![MyGo](https://img.shields.io/badge/UI-MyGo%20native-6C4DF6)](https://github.com/egoist/mygo)
-[![UI](https://img.shields.io/badge/UI-GPU%20native%2C%20no%20WebView-2EA043)](#技术栈)
+[![mygo-antdesign](https://img.shields.io/badge/widgets-mygo--antdesign%20v2-1677ff)](https://github.com/lishuangquan1987/mygo-antdesign)
+[![UI](https://img.shields.io/badge/GPU%20native%2C%20no%20WebView-2EA043)](#技术栈)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Status](https://img.shields.io/badge/status-pre--alpha-orange)](docs/roadmap.md)
 
@@ -21,6 +22,7 @@
 市面上并不缺 Git 客户端，缺的是**快且稳定**的那一个。Lithe 从第一天起就围绕三件事设计：
 
 - **原生渲染，不背浏览器**：界面由 MyGo 直接绘制在 GPU 上（Windows 用 D3D11，macOS 用 Metal，Linux 用 OpenGL），没有 WebView、没有 Electron、没有 Node 运行时。单个二进制、秒开、低内存。
+- **Ant Design 设计体系**：控件统一来自 [mygo-antdesign v2](https://github.com/lishuangquan1987/mygo-antdesign)。设计 Token、亮/暗主题、**紧凑密度**（13px 字号，适合信息密集的开发者工具）、统一中文文案与完整的反馈/弹层/表单控件，让 Lithe 看起来、用起来都像一把顺手的现代桌面工具。
 - **引擎用真正的 Git**：所有仓库操作都调用本机 `git`，不自己重写对象库。行为与你终端里的 git 完全一致，兼容 hooks、各种配置、凭据助手与最新特性。
 - **界面线程永不做慢活**：状态、日志、差异、网络操作全部在后台执行，可取消、有代际校验、不会把过期结果画到屏幕上。
 
@@ -65,10 +67,13 @@
 
 ## 技术栈
 
-- **语言**：Go 1.27+
-- **界面**：[MyGo](https://github.com/egoist/mygo) v1 原生 UI（保留式视图 + 细粒度信号，GPU 绘制，`CGO_ENABLED=0`）
+- **语言**：Go 1.27.3+
+- **界面框架**：[MyGo](https://github.com/egoist/mygo) v1 原生 UI（保留式视图 + 细粒度信号，GPU 绘制，`CGO_ENABLED=0`）
+- **UI 组件库**：[mygo-antdesign v2](https://github.com/lishuangquan1987/mygo-antdesign)（`github.com/lishuangquan1987/mygo-antdesign/v2/ant`，Ant Design 6.7.2 视觉与 Token；`ant.List` 等列表控件保持 `ui.List` 的虚拟化能力）
 - **Git 引擎**：系统 `git` 可执行文件（建议 2.30+）
 - **平台**：Windows 10/11、macOS 12+、Linux（GTK3）
+
+> mygo-antdesign v2 当前接入状态：已与项目固定的 MyGo `v1.0.0-beta.14` 验证可共同编译。其 `v2.0.0` 标签因 `samples/` 下的中文标点文件名无法被 Go 模块拉取，`main` 分支已修复；在下一个可用 tag 发布前，固定 `main` 的伪版本 `v2.0.1-0.20261228133457-27204d15a4ac`。详见[开发指南](docs/development.md#6-ui-组件库mygo-antdesign-v2)。
 
 ## 文档
 

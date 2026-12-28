@@ -14,7 +14,7 @@ Lithe 是一个**单进程、单二进制**的桌面应用，由四层组成：
 │        │ 读（绑定）                                  ▲ 写（Post，仅主线程）                    │
 │        ▼                                            │                                       │
 │   视图组件（只运行一次）                          事件处理器（OnClick / 快捷键 / 菜单 / 对话框）│
-│   ui.List · ui.Split · ui.DiffView · Dialog · Toast                                        │
+│   ant 控件（Button/Input/Modal/Message/List…）· ui.Split · ui.DiffView · 提交图自绘   │
 │                                                                                            │
 └───────────────────────────────────────┬────────────────────────────────────────────────────┘
                                         │ 发起命令（携带 context，可取消）
@@ -37,6 +37,7 @@ Lithe 是一个**单进程、单二进制**的桌面应用，由四层组成：
 | 选择 | 理由 | 代价与对策 |
 |---|---|---|
 | **MyGo 原生 UI** | 保留式视图 + 细粒度信号，GPU 直接绘制；无 WebView、无 JS 运行时；空闲零绘制；内置虚拟化列表、可拖分栏、代码级 DiffView | 生态与组件不如 Web 丰富；用内置控件与少量自绘（提交图用 `Draw` 回调）补齐 |
+| **mygo-antdesign v2 组件库** | MyGo v1 原生 UI 的 Ant Design 风格控件库（`.../mygo-antdesign/v2/ant`，139 个控件构造函数）：Token 驱动、亮/暗、紧凑密度、默认中文 Locale、`ant.List` 保持底层 `ui.List` 虚拟化；视觉与交互对齐 Ant Design 6.7.2，省去大量自造控件 | v2 仍在快速迭代；`v2.0.0` tag 暂不可作为 Go 模块拉取（见 §3.1）；固定伪版本、升级时重跑视觉验收 |
 | **Go 1.27+** | 单语言全栈；`CGO_ENABLED=0` 可交叉编译三端；并发模型简单 | — |
 | **系统 `git` 作为引擎** | 与用户终端行为 100% 一致；自动兼容 hooks、config、凭据助手、LFS、签名、新特性；无需维护对象库 | 需要 fork 进程与解析文本；对策见 §5：机器格式、限额、并发规范、结果校验 |
 | **不引入 go-git / libgit2** | 前者对复杂操作（rebase/merge 策略）覆盖有限；后者引入 CGO 与构建复杂度 | — |
@@ -56,6 +57,50 @@ MyGo v1 的界面是“**视图只运行一次，状态靠信号驱动**”。�
 7. **异步值、memo 的归属**：memo/async 属于创建它的组件；跨分支共享的数据放在外层组件或 App 模型。
 
 自检工具：`go tool mygo vet .`、`tt.Untracked()`、`tt.StaticEffects()`、`tt.OwnedWrites()`、`MYGO_FRAME_STATS=1`、窗口内 Inspector。
+
+### 3.1 UI 组件库：mygo-antdesign v2
+
+**引入方式**
+
+```go
+import "github.com/lishuangquan1987/mygo-antdesign/v2/ant"
+```
+
+- 唯一公开包是 `ant`（主题、控件、图标、缺口控件都在其中）；不要导入 `internal/...`。
+- 依赖固定为 `github.com/lishuangquan1987/mygo-antdesign/v2 v2.0.1-0.20261228133457-27204d15a4ac`（`main` 分支 2026-12-28 的提交），与项目当前固定的 MyGo `v1.0.0-beta.14` 已实测可共同编译。
+- **不要使用** `v2.0.0` tag：该 tag 的 `samples/testdata/golden/` 下含全角括号/顿号文件名，Go 在生成模块 zip 时报 `malformed file path ... invalid char`，无法 `go get`。`main` 已改为 ASCII 文件名；上游发布下一个可用 tag（如 `v2.0.1`）后升级，并重跑视觉验收。
+- 两条版本线不可混用：v2 对应 MyGo v1.x（信号模型）；v1.x 是 MyGo v0.11.1 的冻结线，不适用于本项目。
+
+**使用边界**
+
+| 区域 | 用什么 | 说明 |
+|---|---|---|
+| 通用控件 | **ant 控件优先** | 按钮、输入框、选择、复选框、开关、分段/标签页、下拉、树、弹窗、抽屉、消息、空态、骨架屏等一律用 ant 对应控件，不重复手写 |
+| 列表 | `ant.List` | 是对 `ui.List` 的 antd 皮肤封装，签名同数据驱动并同样只构建可见行；提交列表、文件列表、stash 列表都基于它 |
+| 提交图泳道、差异视图 | MyGo 原生能力 | 提交图用固定高度的行 + `Draw` 自绘；差异用 `ui/editor.DiffView`；颜色与间距取 ant 主题 Token（`t.Space(n)`、`s.Palette.*`） |
+| 复杂表格 | `ant.Table` | 只在需要列排序/拖宽的场景使用；大批量只读列表优先 `ant.List` + 固定行高 |
+
+**主题与密度**
+
+- 启动时在根视图调用 `ant.Apply` 一次：Lithe 使用 **紧凑密度**（`ant.WithDensity(ant.Compact)`：Spacing 3 / Radius 4 / FontSize 13），匹配 Git 客户端的信息密度。亮/暗主题取 `ant.Light(...)` 或 `ant.Dark(...)`。
+- 运行时切换（跟随系统外观、用户手动切换亮暗）：采用 ant 库文档给出的最小方案——`ui.Watch` 监听主题信号 → `ant.Apply(next)` → 主题修订号 `themeRev++` → `ui.DynamicOn(themeRev, …)` 重建根视图。原因：ant 控件在构建期按 Token 计算度量与派生色，只调用 `Apply` 不会重算已建控件。重建只在切换瞬间发生一次；滚动位置等用独立信号或 `ui.ScrollState` 保留。
+- 系统偏好：使用 `ant.WithFollowSystem()` 叠加高对比与文字缩放等桌面偏好（默认关闭，需显式开启）；系统强调色是否替换 Ant 品牌主色在 M1 视觉验收时确定。
+- `ant.Sub(theme)` 用于局部主题（如设置页里的亮/暗预览），不用于主界面。
+
+**文案与图标**
+
+- 默认简体中文 Locale；M2 增加英文时用 `ant.SetLocale` 切换，应用自有文案集中管理。
+- 图标使用 ant 内置图标（`ant.Icon` 与图标常量）；不引入第二套图标库。仅提交图节点、分支线等特殊图形用 `Painter` 绘制。
+
+**反馈形态统一**
+
+| 场景 | ant 控件 |
+|---|---|
+| 操作成功等短消息 | `Message` / `Notify`（自动消失） |
+| 需要说明的失败 | `Modal`（完整 git 原文 + 复制按钮） |
+| 破坏性操作确认 | `Modal`（危险确认）或 `Popconfirm`（轻量确认） |
+| 侧栏/提交右键菜单 | `Dropdown` / `ContextMenu`（按库提供的菜单能力选择） |
+| 无数据、首次加载 | `Empty`、`Result`、`Skeleton` |
 
 ## 4. 状态与数据流
 
@@ -247,7 +292,7 @@ lithe/
 ├── gitgraph.go             # 泳道布局（纯函数，便于单测）
 ├── gitdiff.go              # 差异文本加载、二进制/大小判定
 ├── gitops.go               # 写操作（stage/commit/fetch/…）
-├── ui_theme.go             # 图标（内嵌 SVG）、共用样式、颜色语义
+├── ui_theme.go             # ant 主题装配：Apply/亮暗/紧凑密度、主题修订重建、Token 取值
 ├── ui_sidebar.go           # 侧栏（分组、折叠、行渲染、右键菜单）
 ├── ui_workcopy.go          # 工作区：文件列表、提交框、差异区
 ├── ui_history.go           # 历史：提交列表 + 提交图绘制 + 详情 + 差异区
@@ -258,7 +303,7 @@ lithe/
 └── docs/                   # 本文档目录
 ```
 
-约定：**纯逻辑（解析、布局、命令构造）不依赖 `ui` 包**，可以用普通 Go 测试覆盖；`ui_*` 文件只做绑定与布局。M1 早期可以按功能合并文件，但上述职责边界保持不变。
+约定：**纯逻辑（解析、布局、命令构造）不依赖 `ui` 包**，可以用普通 Go 测试覆盖；`ui_*` 文件只做绑定与布局。通用控件一律来自 `mygo-antdesign/v2/ant`，只有提交图、差异视图与少量专用行布局直接接触 MyGo 基础元素。M1 早期可以按功能合并文件，但上述职责边界保持不变。
 
 ## 8. 测试策略
 

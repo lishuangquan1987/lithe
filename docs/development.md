@@ -10,6 +10,7 @@
 | Go | 1.27+ | `go.mod` 中声明 |
 | git | 2.30+（建议最新） | 运行时引擎；开发测试也会用到 |
 | MyGo CLI | 由 `go tool mygo` 自动使用 `go.mod` 中固定的版本 | 无需单独安装 |
+| mygo-antdesign | v2 线（`.../mygo-antdesign/v2`），当前固定到 `main` 的伪版本 | Ant Design 风格控件库；版本固定见 §6.1 |
 | 操作系统 | Windows 10/11、macOS 12+、Linux（需 GTK3） | 纯原生 UI，无 WebView 依赖 |
 
 首次拉取依赖：
@@ -119,7 +120,56 @@ go tool mygo vet .
 - **性能相关改动**：附基准或 `Stats()` 计数断言（例如“切换选中不新建行”）。
 - 新 bug 修复先写失败测试再修。
 
-## 6. 提交与协作
+## 6. UI 组件库：mygo-antdesign v2
+
+Lithe 的界面控件统一来自 [mygo-antdesign](https://github.com/lishuangquan1987/mygo-antdesign) 的 **v2 线**（Ant Design 6.7.2 视觉与 Token，适配 MyGo v1 信号模型）。
+
+### 6.1 依赖与固定版本
+
+| 项 | 值 |
+|---|---|
+| Go 模块 | `github.com/lishuangquan1987/mygo-antdesign/v2` |
+| 导入包 | `github.com/lishuangquan1987/mygo-antdesign/v2/ant`（唯一公开包） |
+| 当前固定版本 | `v2.0.1-0.20261228133457-27204d15a4ac`（`main` 分支 2026-12-28 提交，已与 MyGo `v1.0.0-beta.14` 实测共同编译） |
+| 配套 MyGo | `github.com/egoist/mygo v1.0.0-beta.14`（与库 `main` 的 `go.mod` 一致） |
+
+**关于版本，务必知道：**
+
+- 上游 tag `v2.0.0` **目前不能作为 Go 模块拉取**：该 tag 的 `samples/testdata/golden/` 目录下存在全角括号、顿号等文件名的截图，Go 生成模块 zip 时会报 `malformed file path ... invalid char '（'`（`go get ...@v2.0.0` 直接失败，与代理无关）。`main` 分支已把这些文件改为 ASCII 名称，因此先固定 `main` 的伪版本。
+- 拉取方式（首次解析 `main` 需要经代理下载约 18 MB 的模块 zip，可能较慢；代理已缓存后会很快）：
+
+  ```sh
+  go get github.com/lishuangquan1987/mygo-antdesign/v2@main
+  # 或直接指定伪版本
+  go get github.com/lishuangquan1987/mygo-antdesign/v2@v2.0.1-0.20261228133457-27204d15a4ac
+  ```
+
+- 上游发布下一个可用 tag（如 `v2.0.1`）后再升级：改 `go.mod` → 读库的 `CHANGELOG.md` 与 `docs/design/15-v2-migration.md` → `go build` / `go test` → 按亮/暗 × 紧凑密度走查界面 → 更新本节版本号。
+- v2 与 v1 是两条互不兼容的线（v1 绑定 MyGo v0.11.1），**不要**导入不带 `/v2` 的旧路径。
+
+### 6.2 使用约定
+
+- **控件优先用 ant**：按钮、输入、选择、复选、开关、分段/标签页、下拉、树、弹窗、抽屉、消息、空态、骨架屏等一律使用 ant 对应控件；列表用 `ant.List`（底层为虚拟化 `ui.List`，签名一致并返回 `*ui.ListElement`），固定行高。
+- **只有专用区域直接用 MyGo**：提交图泳道、`ui/editor.DiffView`、少量自绘行。颜色与间距取 ant 主题 Token（`ui.Current().Theme().Space(n)`、`s.Palette.*` 等），不写死色值。
+- **主题初始化**：根视图调用一次
+
+  ```go
+  ant.Apply(ant.Light(ant.WithDensity(ant.Compact))) // 或 ant.Dark(...)
+  ```
+
+- **运行时切换主题/密度**（如跟随系统外观）：按库文档的最小方案——`themeMode` 信号变化 → `ui.Watch` 中 `ant.Apply(next)` → 主题修订号 `themeRev++` → `ui.DynamicOn(themeRev, …)` 重建根视图。ant 控件的度量与派生色在构建期求值，只调 `Apply` 不会更新已建控件；重建只在切换瞬间发生，滚动等状态用独立信号或 `ui.ScrollState` 保留。
+- **图标**：使用 ant 内置图标（`ant.Icon` 与图标常量），不引入第二套图标库。
+- **反馈**：短消息用 `Message`/`Notify`，失败详情与危险确认用 `Modal`，轻量操作用 `Popconfirm`；不再手写底部 Toast 组件。
+- **Locale**：默认简体中文；M2 用 `ant.SetLocale` 切换英文。
+- **常见坑**：
+  - 信号只在视图/组件体内创建一次，不要在绑定或事件处理器的重跑路径里创建 `ui.NewSignal`。
+  - ant v2 中传入的静态切片变化不会自动刷新控件；需要 `*ui.Signal[[]T]` 或 `ui.Dynamic` 重建。
+  - 不要在 `Draw` 回调里换主题或重建视图。
+  - 局部主题 `ant.Sub(...)` 仅用于预览（如设置页亮/暗对照），主界面一律 `ant.Apply`。
+
+参考：库仓库的 `README.zh-CN.md`、`docs/design/04-theme-system.md`（主题与运行时切换）、`docs/design/15-v2-migration.md`（v2 API 差异与绑定签名）、`docs/guides/faq.md`。
+
+## 7. 提交与协作
 
 - 分支：`main` 为稳定分支；功能分支 `feat/…`、修复 `fix/…`、文档 `docs/…`。
 - 提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/zh-hans/)：
@@ -134,7 +184,7 @@ go tool mygo vet .
 - 每个 PR 需说明：动机、行为变化、验证方式（测试命令 / 截图 / 性能数据）；界面改动附浅色与深色截图。
 - 文档先行：行为或架构变化时同一 PR 更新 `docs/` 与 `CHANGELOG.md` 的 `[Unreleased]`。
 
-## 7. 完成定义（DoD）
+## 8. 完成定义（DoD）
 
 - [ ] `go test ./...` 与 `go tool mygo vet .` 通过（`CGO_ENABLED=0`）。
 - [ ] 新逻辑有测试；界面改动在浅色/深色下自查，并附截图。
@@ -142,7 +192,7 @@ go tool mygo vet .
 - [ ] 错误路径有可读提示与恢复方式。
 - [ ] 相关文档、CHANGELOG 已更新。
 
-## 8. 排障
+## 9. 排障
 
 | 现象 | 排查 |
 |---|---|
@@ -152,3 +202,6 @@ go tool mygo vet .
 | 列表滚动卡 | 是否用了 `ui.ScrollView` 全量构建？改用 `ui.List` + `RowHeight` |
 | 界面在 git 操作时卡住 | 检查是否在处理器里直接执行了 git；改走服务层 goroutine |
 | 中文路径状态错乱 | 检查解析是否用了 `-z` 与 `core.quotepath=false`，并补单测 |
+| `go get .../mygo-antdesign/v2@v2.0.0` 报 `malformed file path ... invalid char` | 正常现象：该 tag 含不可打包的中文标点文件名；改用 `@main` 或 §6.1 的伪版本 |
+| 运行时调用 `ant.Apply` 后界面没换肤 | v2 需配合根视图重建（`themeRev` + `ui.DynamicOn`），见 §6.2 |
+| ant 控件不随切片变化刷新 | 改为 `*ui.Signal[[]T]` 或用 `ui.Dynamic` 重建该区域 |
