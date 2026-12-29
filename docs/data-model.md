@@ -15,12 +15,14 @@
 
 ```go
 type RepoInfo struct {
-    Root   string // 工作区根目录绝对路径（git rev-parse --show-toplevel）
-    GitDir string // 绝对 git 目录（git rev-parse --absolute-git-dir；worktree / 子模块下不是 <Root>/.git）
-    Name   string // filepath.Base(Root)，顶栏展示与窗口标题用
+    Root      string // 工作区根目录绝对路径（git rev-parse --show-toplevel）
+    GitDir    string // 当前 worktree 的绝对 git 目录（git rev-parse --absolute-git-dir；链接 worktree 下为 <主仓>/.git/worktrees/<name>）
+    CommonDir string // 共享的绝对 git 公共目录（git rev-parse --git-common-dir；引用与对象实际位于此）
+    Name      string // filepath.Base(Root)，顶栏展示与窗口标题用
 }
 ```
 
+- 字段都是绝对路径：`GitDir` 来自 `git rev-parse --absolute-git-dir`，`CommonDir` 来自 `git rev-parse --git-common-dir`（相对路径相对 `Root` 解析）。链接 worktree 的 `GitDir` 是 `<主仓>/.git/worktrees/<name>`，引用与对象实际位于 `CommonDir`；普通仓库/子模块下两者通常相同。监听同时覆盖 `GitDir` 根（HEAD/index/进行中标记）与 `CommonDir` 根层 + `CommonDir/refs`；进行中标记仍只查 `GitDir`。
 - `repoGen int`：每次打开/切换仓库自增（App 级信号）。所有异步结果、监听事件与迟到回调都带 `repoGen`，不一致即丢弃。
 - 仓库身份以 `Root` 为准（`filepath.Clean` 后比较）。同一仓库通过符号链接或 Windows 不同大小写打开，按 `Root` 字符串去重（M1 不做 realpath 归一）。
 
@@ -31,6 +33,7 @@ type Meta struct {
     Repo    RepoInfo
     Branch  BranchInfo
     Refs    []Ref
+    Remotes []string // git remote 名称，按字节序排序
     Stashes []Stash
     Changes []Change // 已按分组与路径排序
     Ops     OpsState // 进行中的合并/变基/拣选/回退
@@ -63,6 +66,8 @@ type OpsState struct {
 | 分离 HEAD | 空（顶栏显示 `detached @ <ShortOID>`） | HEAD 缩写 | true | true | HEAD |
 | 空仓库（未出生分支） | `status` 的 `branch.head`（如 `main`） | 空 | false | false | 空 |
 | 裸库 / 非仓库 | — | — | — | — | 打开时即以 `ErrNotRepo` 拒绝 |
+
+- `Meta.Remotes` 由 `git remote` 逐行读取，按字节序升序排序；首次 Push 选择 `origin` 或唯一远程时以此为准。不能从 `refs/remotes/*` 推断远程配置：刚 `git remote add`、尚未 Fetch 时没有任何远程跟踪引用。`Refs` 仍只保存展示用的远程跟踪引用。
 
 **Change 与分组**
 
@@ -165,6 +170,7 @@ type Stash struct {
   - 远程分支：按 `Name` 字节序升序；
   - 标签：按 `Name` 字节序升序；
   - 贮藏：按 `Index` 升序（`stash@{0}` 最新在最前）。
+- 远程名称（`Meta.Remotes`）：按字节序升序。
 - Sidebar 每行 key：本地 `b:<FullName>`，远程 `r:<FullName>`，标签 `t:<FullName>`，贮藏 `st:<Selector>`，Workspace 行固定 `history` / `working`。
 
 ## 5. 提交日志与提交图
@@ -240,6 +246,7 @@ type LogModel struct {
 }
 ```
 
+- **日志读取格式**：`git log --topo-order -n <limit> --decorate=full -z --format=%H%x00%h%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%D%x00%s%x00%b <ref> --`；用 NUL 分字段，每条提交恰好 12 个字段，依次对应 Hash、ShortHash、Parents、AuthorName、AuthorEmail、AuthorTime、CommitterName、CommitterEmail、CommitTime、Decorations（`%D`）、Subject（`%s`）、Body（`%b`）。Subject/Body 原样放最后，不 Trim、不推导；提交消息中的 `\x1e`/`\x1f` 不是记录分隔符。按 NUL 切分并去掉末尾空分片后，长度须为 12 的倍数，异常显式报错。
 - 网格布局常量：`RowHeight = 28 DIP`，`LaneWidth = 14 DIP`，`GraphDisplayLanes = 8`，泳道调色板 8 色，`Color = 槽位下标 % 8`。
 - 调色板（`ui_theme.go` 集中定义；优先取 ant 主题 Token，取不到时用下列回退值；自绘代码不得另写色值）：
 
@@ -254,12 +261,13 @@ type LogModel struct {
 | 6 | 火山橙 | `#fa541c` | `#ff7a45` |
 | 7 | 极客蓝 | `#2f54eb` | `#597ef7` |
 
-- 装饰解析（`%D`）：按 `, ` 切分；每项去掉首尾空白：
-  - `HEAD -> <name>`：产出两条 `Decoration`——`{DecHead, "HEAD", Target:<name>, Current:true}` 与 `{DecLocalBranch, <name>, Target:"", Current:true}`；
-  - `tag: <name>`：`{DecTag, <name>, "", false}`；
-  - 含 `/` 且不含 `HEAD ->`：`{DecRemoteBranch, <name>, "", false}`（形式 `origin/main`）；
-  - 其他（如 `HEAD` 单独出现、未知引用）：`{DecHead, "HEAD", "", false}` 或 `{DecOther, <原字符串>, "", false}`，界面忽略 `DecOther` 徽标。
-  - `origin/HEAD -> origin/main` 这类远程符号引用跳过，不产徽标。
+- 装饰解析（`%D`，命令带 `--decorate=full`）：按 `, ` 切分，每项去掉首尾空白。只按 `refs/...` 完整前缀判断类型，不能按名字里是否含 `/` 猜：
+  - `HEAD -> refs/heads/<name>`：产出两条 `Decoration`——`{DecHead, "HEAD", Target:<name>, Current:true}` 与 `{DecLocalBranch, <name>, Target:"", Current:true}`；
+  - `refs/heads/<name>`：`{DecLocalBranch, <name>, "", false}`（例如本地 `refs/heads/feature/x` 不能误判为远程）；
+  - `refs/remotes/<name>`：`{DecRemoteBranch, <name>, "", false}`（如 `refs/remotes/origin/main` → `origin/main`）；
+  - `tag: refs/tags/<name>` 或 `refs/tags/<name>`：`{DecTag, <name>, "", false}`；
+  - 单独的 `HEAD`：`{DecHead, "HEAD", "", false}`；`refs/stash` 等未知引用：`{DecOther, <原字符串>, "", false}`，界面忽略 `DecOther` 徽标；
+  - `refs/remotes/origin/HEAD -> refs/remotes/origin/main` 这类远程符号引用跳过，不产徽标。
 - 布局算法与绘制细节见[架构设计 §6](architecture.md#6-提交图布局算法)。
 - **续载**：`Limit += 400` 后以相同 `Ref` 重新取全量已加载范围并**从头完整重算布局**（不保留增量状态）；已有行的行号不变，列表按 key（`Hash`）保留选中与滚动位置。400 → 800 的重算在毫秒级，不构成性能风险。
 
@@ -319,6 +327,7 @@ type FileDiff struct {
   - 未暂存/未跟踪：`"\x01" + path`
   - 已暂存：`"\x02" + path`
   - 提交：`"\x03" + hash + "\x00" + path`
+- **缓存键**：差异文本缓存的键是 `{RepoGen, Rev, FileDiff.Key}`；`FileDiff.Key` 本身只是文件身份，不含 `rev`。刷新会重新读取（`Rev` 变、缓存不命中），但选中文件的身份不变。
 - **上限与判定**：
   - 每侧读取上限 **2 MiB**；超过即 `DiffTooLarge`，只保留前 2 MiB 文本并置对应 `Truncated`。
   - 二进制判定：先看扩展名白名单（`png jpg jpeg gif bmp ico webp tiff psd pdf zip gz tgz bz2 xz 7z rar exe dll so dylib a o class jar war wasm mp3 mp4 m4a mov avi mkv woff woff2 ttf otf eot sqlite db`），命中直接 `DiffBinary`（不读内容）；否则读取前最多 8000 字节，含 NUL 字节判定为二进制。
@@ -344,6 +353,7 @@ const (
     ErrNetwork      // 解析/连接/传输失败
     ErrNonFastForward // 推被拒（需要先拉取）
     ErrDirtyOverwrite // 本地改动会被覆盖，git 拒绝切换/合并
+    ErrBranchUnmerged // git branch -d 被拒：分支尚未合并
     ErrNothingToDo  // nothing to commit / no changes added
     ErrTimeout      // 超过单命令超时
     ErrCanceled     // 用户主动取消
@@ -351,12 +361,16 @@ const (
 
 type GitError struct {
     Kind     ErrorKind
-    Op       string // 操作标识，如 "status" "commit" "fetch"
+    Op       string   // 操作标识，如 "status" "commit" "fetch"
     Args     []string
-    ExitCode int    // 被取消/超时为 -1
-    Stderr   string // 原始 stderr（已按 §9 脱敏），≤ 64 KiB
+    ExitCode int      // 被取消/超时为 -1
+    Stderr   string   // 原始 stderr（已按 §9 脱敏），≤ 64 KiB
+    LockPath string   // 可选：锁分类时提取的锁文件路径；无则空
+    Version  string   // 可选：git --version 预检解析的版本（如 ErrGitOld）；无则空
 }
 ```
+
+- `LockPath` 由锁分类从已匹配的 stderr 中一次性提取；`Version` 由 `git --version` 预检填写。两者只供展示与建议，UI 不再解析 stderr，也不得填入原始用户输入或环境变量。
 
 **分类规则**（按顺序匹配；分类在 `gitx` 执行器完成，UI 不解析 stderr）：
 
@@ -369,13 +383,16 @@ type GitError struct {
 | `ErrConflict` | 非零退出且操作属 merge/rebase/cherry-pick/revert 且刷新后 `Meta.Changes` 含冲突，或 stderr 含 `CONFLICT` | 不弹 Modal；Message 提示“已产生冲突，请解决后继续或中止”；触发刷新 |
 | `ErrNotRepo` | 打开仓库预检失败（非仓库、裸库） | 欢迎页/打开流程内联或 Message；不进错误 Modal |
 | `ErrUnsafeRepo` | stderr 含 `detected dubious ownership` / `safe.directory` | 错误 Modal，附 `git config --global --add safe.directory <path>` 与复制按钮；**不自动改全局配置** |
-| `ErrLocked` | stderr 含 `index.lock` / `Unable to create '...lock'` / `Another git process` | 错误 Modal，解释“另一个 git 进程正在操作此仓库”，附锁文件路径；**不自动删锁** |
+| `ErrLocked` | stderr 含 `index.lock` / `Unable to create '...lock'` / `Another git process` | 错误 Modal，解释“另一个 git 进程正在操作此仓库”，附 `LockPath`；**不自动删锁** |
 | `ErrAuth` | stderr 含 `Authentication failed` / `could not read Username` / `terminal prompts disabled` / `Permission denied (publickey)` / `Host key verification failed` / `access denied` | 错误 Modal，下一步“检查凭据助手或 SSH 密钥配置” |
 | `ErrNetwork` | stderr 含 `Could not resolve host` / `Connection timed out` / `Connection refused` / `unable to access` / `Could not read from remote repository` / `SSL` / `TLS` / `The remote end hung up` | 错误 Modal，下一步“检查网络与远程地址” |
 | `ErrNonFastForward` | stderr 含 `non-fast-forward` / `fetch first` / `Updates were rejected` / `failed to push some refs` | 错误 Modal，下一步“先拉取（Pull）再推送；需要覆盖时 M2 提供强制推送（with-lease）” |
 | `ErrDirtyOverwrite` | stderr 含 `Your local changes to the following files would be overwritten` / `Please commit your changes or stash them` | 错误 Modal，下一步“先提交或贮藏改动” |
+| `ErrBranchUnmerged` | `git branch -d` 非零退出且 stderr 含 `is not fully merged`（不区分大小写） | 不弹普通错误；弹出强制删除确认框（交互 §8.2），确认后执行 `git branch -D`，取消不做任何修改 |
 | `ErrNothingToDo` | stderr 含 `nothing to commit` / `no changes added to commit` | 不弹 Modal，Message 提示“没有可提交的改动” |
 | `ErrGit` | 其余非零退出（兜底） | 错误 Modal（可读说明取 stderr 首个 `fatal:` / `error:` 行） |
+
+结构化 `status`/`log` 输出超过 16 MiB 归 `ErrGit`（不截断后继续解析）；诊断 stderr 统一截断到 64 KiB。
 
 **脱敏**（构造 `GitError` 前执行）：
 

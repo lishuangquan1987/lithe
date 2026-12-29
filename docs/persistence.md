@@ -37,7 +37,7 @@
 | `version` | int | `1` | 配置结构版本；当前只接受 `1` |
 | `recentRepos` | []string | `[]` | 最近仓库，MRU：最新在前，去重（按 `filepath.Clean` 后字符串相等），最多 10 条 |
 | `lastRepo` | string | `""` | 上次成功打开的仓库根目录；空表示启动进欢迎页 |
-| `theme` | string | `"system"` | `system` / `light` / `dark`。M1 启动时按该值应用（默认跟随系统并在系统切换时实时重建；手动切换界面在 M2 提供，M1 修改需手动编辑配置） |
+| `theme` | string | `"system"` | `system` / `light` / `dark`。M1 在启动时按该值应用一次：`system` 读取当时的系统亮暗，`light`/`dark` 为固定值；运行中不跟随系统变化、不轮询，修改后需重启生效。手动切换界面在 M2 提供，M1 修改需编辑配置。实时跟随系统亮暗依赖 MyGo 上游提供外观变化信号，移到 M2。 |
 | `diffLayout` | string | `"split"` | `split` 并排 / `unified` 统一；用户切换后立即记录 |
 | `sidebarWidth` | float64 | `260` | DIP，夹取到 `[180, 480]` |
 | `historySplit` | float64 | `0.45` | History 视图上方提交列表占比，夹取到 `[0.25, 0.8]` |
@@ -47,6 +47,7 @@
 
 - 字段名固定小驼峰，与 Go 结构体 `json` tag 一致。实现用 `encoding/json`；**未知字段忽略**，**缺失字段取默认值**。
 - 配置只存上面这些；不存选中项、滚动位置、提交信息草稿、历史过滤词等会话状态。
+- `sidebarWidth` 为 DIP；`historySplit`/`workcopySplit` 是 0–1 的 `float64` 分数（不是百分比）。应用层分栏信号为 `float32`：侧栏仍为 DIP，两个比例在界面上用 0–100 百分比；只在启动读取配置时乘 100、拖动结束写配置时除 100，不把 0.45 直接传给 `ui.SplitPercent`。
 - JSON 文件不写注释；修改方式 M1 为手动编辑（关闭应用后编辑）或由应用写入，M2 提供设置界面。
 
 ## 3. 读：加载与校验
@@ -60,6 +61,7 @@
 5. 逐字段做类型与范围校验：类型不符用默认值；数值越界按上表夹取；`diffLayout`/`theme` 非法值用默认值。**校验永不失败**（单个坏字段不影响其他字段）。
 6. `recentRepos` 清理：去除空串与重复项，截断到 10 条。启动时**不**对所有最近仓库执行 git 校验（避免启动变慢）。
 7. 启动恢复：`lastRepo` 非空时按正常打开流程尝试打开（`git --version` 预检 + 仓库预检 + 进入主界面 + 立即刷新）。打开失败：不进入主界面，回欢迎页并提示原因（`ErrUnsafeRepo`、`ErrGitMissing`、`ErrGitOld` 用错误 Modal）。其中仅“路径不存在”或 `ErrNotRepo`（不是工作区/裸库）时把该路径从 `recentRepos` 移除、`lastRepo` 置空并立即保存；可修复错误（`ErrUnsafeRepo`、`ErrGitMissing`、`ErrGitOld`）保留 `recentRepos` 与 `lastRepo`，用户修复后可直接再次打开。
+8. 主题在启动构建根视图前解析一次：`theme: system` 读取当时的系统亮暗并选择 `ant.Light`/`ant.Dark`，`light`/`dark` 直接使用固定主题，随后在根视图 `ant.Apply` 一次。运行中不重新读取、不设置定时器；改 `theme` 配置后需重启。`ant.WithFollowSystem()` 只叠加强调色/高对比/字号偏好，不提供亮暗变化通知，不用它或轮询来跟随系统。
 
 **手动点击最近仓库**：同样走打开流程；失败时留在欢迎页并显示原因。若目录已不存在，`Message` 提示“仓库路径不存在：<path>”，该行保留，用户可通过行尾移除按钮删除。
 

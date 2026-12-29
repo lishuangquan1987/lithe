@@ -10,7 +10,8 @@
 | Go | 1.27+ | `go.mod` 中声明 |
 | git | 2.30+（建议最新） | 运行时引擎；开发测试也会用到 |
 | MyGo CLI | 由 `go tool mygo` 自动使用 `go.mod` 中固定的版本 | 无需单独安装 |
-| mygo-antdesign | v2 线（`.../mygo-antdesign/v2`），当前固定到 `main` 的伪版本 | Ant Design 风格控件库；版本固定见 §6.1 |
+| mygo-antdesign | `github.com/lishuangquan1987/mygo-antdesign/v2`：`v2.0.1-0.20261228133457-27204d15a4ac` | Ant Design 风格控件库；版本固定见 §6.1 |
+| fsnotify | `github.com/fsnotify/fsnotify v1.10.1` | 工作区文件监听（三端显式递归，10,000 目录上限）；版本固定见 §6.1 |
 | 操作系统 | Windows 10/11、macOS 12+、Linux（需 GTK3） | 纯原生 UI，无 WebView 依赖 |
 
 首次拉取依赖：
@@ -29,6 +30,7 @@ go tool mygo vet .      # MyGo 专用静态检查（信号误读、元素误建�
 CGO_ENABLED=0 go test ./...
 go tool mygo build      # 打包当前平台，产物在 build/
 go tool mygo build -platform darwin/universal,windows/amd64,linux/amd64
+go mod tidy             # 仅依赖变更后：整理 go.mod/go.sum，完成后核对 go.sum
 ```
 
 说明：
@@ -84,11 +86,11 @@ go doc github.com/egoist/mygo/ui.List
 
 ### 4.3 Git 调用约定（强制）
 
-- 统一走 `gitx` 执行器：`exec.CommandContext(ctx, "git", args...)`，**不经过 shell**；路径参数前加 `--`。
-- 读取命令带 `--no-pager`、`GIT_TERMINAL_PROMPT=0`、`GIT_OPTIONAL_LOCKS=0`；写命令带 `GIT_TERMINAL_PROMPT=0`、`GIT_MERGE_AUTOEDIT=no`；统一 `LC_ALL=C`。
+- 统一走 `gitx` 执行器：`exec.CommandContext(ctx, "git", args...)`，**不经过 shell**；所有 git 调用设置 `GIT_LITERAL_PATHSPECS=1`，路径参数前加 `--`，防止 `:(magic)` 与通配符展开。
+- 读取命令带 `--no-pager`、`GIT_TERMINAL_PROMPT=0`、`GIT_OPTIONAL_LOCKS=0`；写命令带 `GIT_TERMINAL_PROMPT=0`、`GIT_MERGE_AUTOEDIT=no`；所有命令统一 `LC_ALL=C`、`GIT_LITERAL_PATHSPECS=1`。
 - 解析一律使用机器可读格式（`--porcelain=v2 -z`、`for-each-ref --format=…`、自定义 `--format`），**禁止**解析人类可读输出。
-- 单次读文件 / 读 blob 上限 2 MiB；错误输出保留 ≤ 64 KiB；日志单批 400 条。
-- 所有写操作经服务层串行队列；操作成功统一 `refreshRev++`，不在各处自行刷新。
+- 诊断 stderr 保留 ≤ 64 KiB；结构化 `status`/`log` 成功输出上限 16 MiB，超限以 `ErrGit` 失败、绝不截断后解析；diff/blob 每侧读 2 MiB；日志单批 400 条。
+- 所有写操作经服务层串行队列；无论成功失败都在返回后由应用层统一 `refreshRev++` 一次（失败也可能改变工作区），不在各处自行刷新。
 - 不直接读写 `.git` 目录下的文件（`HEAD`、`index` 等），一律通过 git 命令。
 - 新增 git 子命令前，先在 `gitstatus_test.go` / 对应测试里用真实 git 验证输出格式假设。
 
@@ -143,6 +145,10 @@ Lithe 的界面控件统一来自 [mygo-antdesign](https://github.com/lishuangqu
 | 导入包 | `github.com/lishuangquan1987/mygo-antdesign/v2/ant`（唯一公开包） |
 | 当前固定版本 | `v2.0.1-0.20261228133457-27204d15a4ac`（`main` 分支 2026-12-28 提交，已与 MyGo `v1.0.0-beta.14` 实测共同编译） |
 | 配套 MyGo | `github.com/egoist/mygo v1.0.0-beta.14`（与库 `main` 的 `go.mod` 一致） |
+| 文件监听模块 | `github.com/fsnotify/fsnotify` |
+| 文件监听固定版本 | `v1.10.1`（Windows ReadDirectoryChangesW / Linux inotify / macOS kqueue；三端显式递归，共用 10,000 目录上限） |
+
+- `mygo-antdesign` 与 `fsnotify` 在 M1 任务 1 加入 `go.mod`，使用上表固定版本；不要手改模块缓存（`GOMODCACHE`），只用 `go get`/`go mod tidy`，完成后核对 `go.sum` 只包含预期变更。
 
 **关于版本，务必知道：**
 
@@ -168,7 +174,7 @@ Lithe 的界面控件统一来自 [mygo-antdesign](https://github.com/lishuangqu
   ant.Apply(ant.Light(ant.WithDensity(ant.Compact))) // 或 ant.Dark(...)
   ```
 
-- **运行时切换主题/密度**（如跟随系统外观）：按库文档的最小方案——`themeMode` 信号变化 → `ui.Watch` 中 `ant.Apply(next)` → 主题修订号 `themeRev++` → `ui.DynamicOn(themeRev, …)` 重建根视图。ant 控件的度量与派生色在构建期求值，只调 `Apply` 不会更新已建控件；重建只在切换瞬间发生，滚动等状态用独立信号或 `ui.ScrollState` 保留。
+- **主题应用与运行时切换**：M1 只在启动时应用一次：构建根视图前解析系统外观（`system` 读取启动时系统亮暗，`light`/`dark` 固定），在根视图开头调用 `ant.Apply(themeToken(...))`；不轮询、运行中不切换，改主题需重启。`themeToken` 对三种模式都带 `ant.WithDensity(ant.Compact)`，不要调用 `ant.WithFollowSystem()` 冒充亮暗跟随（它只叠加强调色/高对比/字号偏好）。运行中切换主题/密度属于 M2（待 MyGo 上游提供系统外观变化信号）：按库文档的最小方案——`themeMode` 信号变化 → `ui.Watch` 中 `ant.Apply(next)` → 主题修订号 `themeRev++` → `ui.DynamicOn(themeRev, …)` 重建根视图。ant 控件的度量与派生色在构建期求值，只调 `Apply` 不会更新已建控件；重建只在切换瞬间发生，滚动等状态用独立信号或 `ui.ScrollState` 保留。
 - **图标**：使用 ant 内置图标（`ant.Icon` 与图标常量），不引入第二套图标库。
 - **反馈**：短消息用 `Message`，失败详情与确认统一用 `Modal`（不使用 `Notify` / `Popconfirm`）；不再手写底部 Toast 组件。
 - **Locale**：默认简体中文；M2 用 `ant.SetLocale` 切换英文。
@@ -214,7 +220,7 @@ Lithe 的界面控件统一来自 [mygo-antdesign](https://github.com/lishuangqu
 | 界面在 git 操作时卡住 | 检查是否在处理器里直接执行了 git；改走服务层 goroutine |
 | 中文路径状态错乱 | 检查解析是否用了 `-z` 与 `core.quotepath=false`，并补单测 |
 | `go get .../mygo-antdesign/v2@v2.0.0` 报 `malformed file path ... invalid char` | 正常现象：该 tag 含不可打包的中文标点文件名；改用 `@main` 或 §6.1 的伪版本 |
-| 运行时调用 `ant.Apply` 后界面没换肤 | v2 需配合根视图重建（`themeRev` + `ui.DynamicOn`），见 §6.2 |
+| 运行时调用 `ant.Apply` 后界面没换肤（M2 运行时切换） | v2 需配合根视图重建（`themeRev` + `ui.DynamicOn`），见 §6.2 |
 | ant 控件不随切片变化刷新 | 改为 `*ui.Signal[[]T]` 或用 `ui.Dynamic` 重建该区域 |
 | 外部改动后界面约 3 s 才刷新 | 正常：文件监听尾部去抖默认 3 s（`watch.debounceMs`）；手动刷新/窗口聚焦/自身写操作是立即刷新。见[架构 §4.5](architecture.md#45-文件监听与刷新调度) |
 | 配置文件异常后启动回到默认 | 看配置目录下是否有 `config.json.bak-*`；结构见[持久化设计](persistence.md) |

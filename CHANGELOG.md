@@ -15,6 +15,10 @@
 - 基于 MyGo 原生 UI 的最小可运行骨架，应用名与标识符更新为 Lithe。
 - 无窗口视图测试 `TestWelcomeView`。
 
+### Changed
+
+- M1 implementation decisions（2026-12-29）：所有写操作无论成功失败返回后只递增一次 `refreshRev`；输出限额明确为诊断 stderr 64 KiB、结构化 `status`/`log` 16 MiB（超限以 `ErrGit` 失败，不截断解析）、diff/blob 每侧 2 MiB；`git log` 使用 `-z` 的 NUL 字段、每条固定 12 字段与 `--decorate=full`；工作区监听改用 `fsnotify v1.10.1` 并显式递归（三端共用 10,000 目录上限，超限或失败降级）；`RepoInfo` 增加 `CommonDir`，`Meta` 增加排序后的 `Remotes`；所有 git 调用设置 `GIT_LITERAL_PATHSPECS=1`，`GitError` 增加 `ErrBranchUnmerged` 与可选 `LockPath`/`Version`；`FileDiff.Key` 保持文件身份，差异缓存键为 `{RepoGen, Rev, FileDiff.Key}`；M1 主题在启动时解析（`system` 读取启动时亮暗，切换需重启；实时跟随依赖 MyGo 上游信号，移到 M2，不用轮询）；分栏信号改用 `float32`（侧栏 DIP，History/Working Copy 为 0–100 百分比，配置仍为 `float64` 分数并在边界换算）；固定 `mygo-antdesign` 与 `fsnotify` 依赖版本。
+
 ## [0.0.1] - 2026-12-28
 
 ### Added
