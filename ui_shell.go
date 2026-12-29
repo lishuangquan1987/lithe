@@ -33,6 +33,8 @@ func (a *app) view() {
 	a.watchStartup()
 	a.watchWindowVisibility()
 	a.watchSplits()
+	a.registerShortcuts()
+	a.mountDialogs()
 }
 
 func (a *app) watchStartup() {
@@ -412,6 +414,20 @@ func (a *app) workspaceError(err error) {
 }
 
 func (a *app) workspaceLoaded(meta *ui.Async[Meta]) {
+	type metaDigest struct {
+		Root, GitDir, CommonDir string
+		Branch                  BranchInfo
+		Refs, Remotes, Changes  int
+	}
+	ui.Watch(func() metaDigest {
+		m := meta.Get()
+		return metaDigest{
+			Root: m.Repo.Root, GitDir: m.Repo.GitDir, CommonDir: m.Repo.CommonDir,
+			Branch: m.Branch, Refs: len(m.Refs), Remotes: len(m.Remotes), Changes: len(m.Changes),
+		}
+	}, func(_, _ metaDigest) {
+		a.dialogs().noteMeta(meta.Peek())
+	})
 	pick := ui.NewMemo(func() string {
 		if p := a.sidebarPick.Get(); p != "" {
 			return p

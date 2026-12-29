@@ -412,59 +412,7 @@ func firstLine(s string) string {
 
 // describeAppError builds the error dialog's text for a failed action.
 func describeAppError(action string, err error, repoPath string) dialogSpec {
-	if err == nil {
-		return dialogSpec{}
-	}
-	spec := dialogSpec{Title: action + "失败", Summary: firstLine(err.Error()), Next: "", Raw: rawGitError(err)}
-	if kind, ok := gitErrorKind(err); ok {
-		switch kind {
-		case ErrCanceled:
-			return dialogSpec{}
-		case ErrTimeout:
-			spec.Summary = "操作超时"
-			spec.Next = "检查网络或稍后重试"
-		case ErrGitMissing:
-			spec.Summary = "未找到 git 命令，请安装 Git 2.30 或更新版本，并确认其在 PATH 中"
-		case ErrGitOld:
-			var ge *GitError
-			_ = errors.As(err, &ge)
-			if ge != nil && ge.Version != "" {
-				spec.Summary = "当前 git 版本为 " + ge.Version + "，Lithe 需要 2.30 或更新版本"
-			} else {
-				spec.Summary = "当前 git 版本过低，Lithe 需要 2.30 或更新版本"
-			}
-		case ErrUnsafeRepo:
-			spec.Summary = "Git 拒绝了此仓库，疑似所有者不匹配（dubious ownership）"
-			if repoPath != "" {
-				spec.Next = "执行 git config --global --add safe.directory " + quotePath(repoPath)
-			} else {
-				spec.Next = "执行 git config --global --add safe.directory <仓库路径>"
-			}
-		case ErrLocked:
-			var ge *GitError
-			_ = errors.As(err, &ge)
-			spec.Summary = "另一个 git 进程正在操作此仓库"
-			if ge != nil && ge.LockPath != "" {
-				spec.Next = "等待其他操作结束；Lithe 不会自动删除 " + ge.LockPath
-			}
-		case ErrAuth:
-			spec.Summary = "远程仓库认证失败，请检查凭据助手或 SSH 密钥。"
-		case ErrNetwork:
-			spec.Summary = "网络连接失败，请检查网络与远程地址。"
-			spec.Next = "检查网络与远程地址"
-		case ErrNonFastForward:
-			spec.Summary = "推送被拒绝：远程有本地没有的提交"
-			spec.Next = "先拉取（Pull）再推送；需要覆盖时 M2 提供强制推送（with-lease）"
-		case ErrDirtyOverwrite:
-			spec.Summary = "本地改动会被覆盖"
-			spec.Next = "先提交或贮藏改动"
-		case ErrBranchUnmerged:
-			spec.Summary = "分支尚未合并到当前分支"
-		case ErrNotRepo:
-			spec.Summary = "所选目录不是 Git 工作区"
-		}
-	}
-	return spec
+	return explainGitError(action, err, repoPath)
 }
 
 func quotePath(p string) string {
