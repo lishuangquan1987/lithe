@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -198,6 +199,10 @@ func diffPane(a *app, req DiffRequest, status ChangeStatus) {
 		return
 	}
 	diff := a.newFileDiffAsync(req)
+	var patch *ui.Async[DiffPatch]
+	if req.Source == DiffUnstaged || req.Source == DiffStaged {
+		patch = a.newDiffPatchAsync(req)
+	}
 	ui.Errored(func(err error, _ func()) {
 		diffErrorView(a, err)
 	}, func() {
@@ -209,7 +214,7 @@ func diffPane(a *app, req DiffRequest, status ChangeStatus) {
 			ui.DynamicOn(func() diffRenderKey {
 				return diffRenderKey{Layout: a.diffLayout.Get(), Diff: diff.Get()}
 			}, func(key diffRenderKey) {
-				diffLoaded(a, req, status, diff, key)
+				diffLoaded(a, req, status, diff, patch, key)
 			})
 		})
 	})
@@ -227,7 +232,7 @@ func diffErrorView(a *app, err error) {
 	})
 }
 
-func diffLoaded(a *app, req DiffRequest, status ChangeStatus, diff *ui.Async[FileDiff], key diffRenderKey) {
+func diffLoaded(a *app, req DiffRequest, status ChangeStatus, diff *ui.Async[FileDiff], patch *ui.Async[DiffPatch], key diffRenderKey) {
 	t := ui.Untrack(ui.Current().Theme)
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1)).Children(func() {
 		ui.Row().Style(
@@ -256,11 +261,11 @@ func diffLoaded(a *app, req DiffRequest, status ChangeStatus, diff *ui.Async[Fil
 				btn.Disabled(func() bool { return !openWorktreeAllowed(req, key.Diff) })
 			}
 		})
-		diffBody(a, req, key)
+		diffBody(a, req, key, patch)
 	})
 }
 
-func diffBody(a *app, req DiffRequest, key diffRenderKey) {
+func diffBody(a *app, req DiffRequest, key diffRenderKey, patch *ui.Async[DiffPatch]) {
 	t := ui.Untrack(ui.Current().Theme)
 	d := key.Diff
 	switch d.Kind {
@@ -289,9 +294,19 @@ func diffBody(a *app, req DiffRequest, key diffRenderKey) {
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 			alert := ant.Alert("文件过大，仅显示前 2 MiB（截断）", ant.AlertType(ant.StatusWarning), ant.AlertShowIcon(true), ant.AlertBanner())
 			alert.Style(s.Padding(4, 8), s.Shrink(0))
+			if patch != nil {
+				a.hunkPatchArea(req, patch)
+			}
 			diffEditor(req, d, key.Layout)
 		})
 	default:
+		if patch != nil {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1)).Children(func() {
+				a.hunkPatchArea(req, patch)
+				diffEditor(req, d, key.Layout)
+			})
+			return
+		}
 		diffEditor(req, d, key.Layout)
 	}
 }
@@ -323,4 +338,235 @@ func diffStateFor(req DiffRequest, d FileDiff, layout string) *editor.DiffState 
 		state.Layout = editor.DiffSplit
 	}
 	return state
+}
+
+// diffPatchKey is the comparable identity of the rendered hunk panel. Digest
+// covers every hunk's fingerprint; the unsupported note and the request decide
+// the rest, so an unchanged refresh does not remount the panel.
+type diffPatchKey struct {
+	Request DiffRequest
+	Digest  string
+	Note    string
+}
+
+// hunkPatchArea is the top half of a working-copy text diff. It loads its own
+// DiffPatch async so a hunk action always works from a fresh patch, and keeps
+// the read-only file diff below it usable while the patch loads.
+func (a *app) hunkPatchArea(req DiffRequest, patch *ui.Async[DiffPatch]) {
+	t := ui.Untrack(ui.Current().Theme)
+	ui.Errored(func(err error, reset func()) {
+		ui.Column().Style(s.Width(s.Fill), s.Shrink(0), s.Gap(4), s.Padding(4, 8)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Text("加载可操作的差异块失败").Style(s.FontSize(12), s.TextColor(t.Danger))
+				if reset != nil {
+					ant.Button("重试", ant.ButtonText(), ant.Size(ant.Small), ant.OnClick(reset))
+				}
+			})
+			ui.Text(readableError(err)).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.SingleLine(true), s.Grow(1))
+		})
+	}, func() {
+		ui.Loading(func() {
+			ui.Row().Style(s.Padding(4, 8), s.Align(s.Center), s.Gap(4)).Children(func() {
+				ant.Spinner()
+				ui.Text("正在加载差异块…").Style(s.FontSize(12), s.TextColor(t.TextMuted))
+			})
+		}, func() {
+			ui.Show(func() bool { return ui.IsPending(func() { patch.Get() }) }, func() {
+				ui.Row().Style(s.Padding(2, 8), s.Align(s.Center), s.Gap(4)).Children(func() {
+					ant.Spinner()
+					ui.Text("正在刷新差异块…").Style(s.FontSize(12), s.TextColor(t.TextMuted))
+				})
+			})
+			ui.DynamicOn(func() diffPatchKey {
+				p := patch.Get()
+				return diffPatchKey{Request: req, Digest: p.Digest, Note: p.UnsupportedNote}
+			}, func(key diffPatchKey) {
+				a.hunkPatchPanel(req, patch.Peek())
+			})
+		})
+	})
+}
+
+func hunkLineText(line DiffHunkLine) string {
+	switch line.Kind {
+	case '+', '-':
+		return string(line.Kind) + line.Text
+	case ' ':
+		return " " + line.Text
+	case '\\':
+		return "\\" + line.Text
+	default:
+		return line.Text
+	}
+}
+
+func hunkLineTone(t *ui.Theme, kind byte) s.Color {
+	switch kind {
+	case '+':
+		return t.Success
+	case '-':
+		return t.Danger
+	case '\\':
+		return t.TextMuted
+	default:
+		return t.Text
+	}
+}
+
+func (a *app) hunkPatchPanel(req DiffRequest, p DiffPatch) {
+	t := ui.Untrack(ui.Current().Theme)
+	if p.UnsupportedNote != "" {
+		ui.Text(p.UnsupportedNote).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(4, 8))
+		return
+	}
+	if len(p.Hunks) == 0 {
+		ui.Text("没有可按块操作的差异").Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(4, 8))
+		return
+	}
+	ui.Column().Style(
+		s.Width(s.Fill), s.Shrink(0), s.Gap(4), s.Padding(4, 8),
+		s.Background(t.Background),
+	).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Text(fmt.Sprintf("差异块 (%d)", len(p.Hunks))).Style(
+				s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(t.Text),
+			)
+			ui.Box().Style(s.Grow(1)).Children(func() {})
+			ui.Text("丢弃此块需要确认，且不可恢复").Style(s.FontSize(11), s.TextColor(t.TextMuted))
+		})
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(220)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+				for i := range p.Hunks {
+					a.hunkBlock(req, p.Hunks[i])
+				}
+			})
+		})
+	})
+}
+
+func (a *app) hunkBlock(req DiffRequest, h DiffHunk) {
+	t := ui.Untrack(ui.Current().Theme)
+	ui.Column().Style(
+		s.Width(s.Fill), s.Gap(1), s.Padding(4, 6),
+		s.Background(t.Surface), s.Radius(t.Radius),
+	).Children(func() {
+		ui.Text(h.Header).Style(
+			s.Font("monospace"), s.FontSize(12), s.TextColor(t.TextMuted),
+			s.SingleLine(true), s.Grow(1),
+		).Tooltip(h.Header)
+		for _, line := range h.Lines {
+			ui.Text(hunkLineText(line)).Style(
+				s.Font("monospace"), s.FontSize(12), s.TextColor(hunkLineTone(t, line.Kind)),
+				s.Width(s.Fill),
+			)
+		}
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(2, 0)).Children(func() {
+			fp := h.Fingerprint
+			switch req.Source {
+			case DiffUnstaged:
+				stage := ant.Button("暂存此块", ant.ButtonText(), ant.Size(ant.Small), ant.OnClick(func() {
+					a.applyHunk(req, fp, HunkStage)
+				}))
+				stage.Disabled(func() bool { return a.busyCount.Get() > 0 })
+				discard := ant.Button("丢弃此块", ant.ButtonText(), ant.Size(ant.Small), ant.Danger(), ant.OnClick(func() {
+					a.openHunkDiscard(req, fp, h.Header)
+				}))
+				discard.Disabled(func() bool { return a.busyCount.Get() > 0 })
+			case DiffStaged:
+				unstage := ant.Button("取消暂存此块", ant.ButtonText(), ant.Size(ant.Small), ant.OnClick(func() {
+					a.applyHunk(req, fp, HunkUnstage)
+				}))
+				unstage.Disabled(func() bool { return a.busyCount.Get() > 0 })
+			}
+		})
+	})
+}
+
+// workcopyApplyHunk is the service call behind a hunk button; tests replace it
+// to observe the exact fingerprint and action the write queue received.
+var workcopyApplyHunk = func(ctx context.Context, a *app, rr RepoInfo, req DiffRequest, fingerprint string, action HunkAction) error {
+	return a.svc.ApplyHunk(ctx, rr, req, fingerprint, action)
+}
+
+func hunkWriteText(action HunkAction) (op, label, done string) {
+	switch action {
+	case HunkStage:
+		return "hunk-stage", "暂存差异块中…", "已暂存此块"
+	case HunkUnstage:
+		return "hunk-unstage", "取消暂存差异块中…", "已取消暂存此块"
+	default:
+		return "hunk-discard", "丢弃差异块中…", "已丢弃此块"
+	}
+}
+
+func (a *app) applyHunk(req DiffRequest, fingerprint string, action HunkAction) {
+	if a.busyCount.Peek() > 0 {
+		return
+	}
+	rr := a.repoInfo.Peek()
+	if req.Repo.Root != "" {
+		rr = req.Repo
+	}
+	op, label, done := hunkWriteText(action)
+	workcopyWrite(a, op, label, false, func() {
+		a.notifySuccess(done)
+	}, func(ctx context.Context) error {
+		return workcopyApplyHunk(ctx, a, rr, req, fingerprint, action)
+	})
+}
+
+// hunkDiscardState is the confirmation modal of "丢弃此块". The dialog lives
+// in the shared file area so both File Status and History's uncommitted view
+// get it; only the discard action needs confirmation.
+type hunkDiscardState struct {
+	open        *ui.Signal[bool]
+	req         DiffRequest
+	fingerprint string
+	header      string
+}
+
+func newHunkDiscardState() *hunkDiscardState {
+	return &hunkDiscardState{open: ui.NewSignal(false)}
+}
+
+func (a *app) openHunkDiscard(req DiffRequest, fingerprint, header string) {
+	if a.busyCount.Peek() > 0 {
+		return
+	}
+	st := a.hunkDiscard
+	st.req, st.fingerprint, st.header = req, fingerprint, header
+	st.open.Set(true)
+}
+
+func (a *app) acceptHunkDiscard() {
+	st := a.hunkDiscard
+	if a.busyCount.Peek() > 0 {
+		return
+	}
+	req, fp := st.req, st.fingerprint
+	st.open.Set(false)
+	st.req, st.fingerprint, st.header = DiffRequest{}, "", ""
+	a.applyHunk(req, fp, HunkDiscard)
+}
+
+func (a *app) mountHunkDiscardDialog() {
+	st := a.hunkDiscard
+	if st == nil {
+		return
+	}
+	a.dialogBase(st.open, "丢弃此块", 460, func() {
+		t := ui.Untrack(ui.Current().Theme)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Text("将撤销该块在工作区的改动，且无法恢复；未暂存的其他块保持不变。").Style(
+				s.FontSize(13), s.TextColor(t.Text),
+			)
+			ui.Text(st.header).Style(
+				s.Font("monospace"), s.FontSize(12), s.TextColor(t.TextMuted), s.Width(s.Fill),
+			)
+		})
+	},
+		modalAction{label: "取消", autoFocus: true, onClick: func() { st.open.Set(false) }},
+		modalAction{label: "确认丢弃", primary: true, danger: true, onClick: func() { a.acceptHunkDiscard() },
+			disabled: func() bool { return a.busyCount.Get() > 0 }},
+	)
 }

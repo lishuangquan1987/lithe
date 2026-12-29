@@ -23,6 +23,12 @@ type tabUIState struct {
 	SelectedDetFile    string
 	CommitMessage      string
 	Amend              bool
+	WorkcopyFilter     string
+	WorkcopySort       string
+	WorkcopyViewMode   string
+	WorkcopyQuery      string
+	WorkcopyCollapsed  map[string]bool
+	PushImmediately    bool
 	SidebarCollapsed   map[string]bool
 }
 
@@ -34,7 +40,12 @@ type repoTab struct {
 }
 
 func newTabUIState() tabUIState {
-	return tabUIState{HistoryAllBranches: true, LogLimit: 400, SidebarCollapsed: map[string]bool{}}
+	return tabUIState{
+		HistoryAllBranches: true, LogLimit: 400,
+		WorkcopyFilter: workcopyFilterAll, WorkcopySort: workcopySortPath, WorkcopyViewMode: workcopyViewTree,
+		WorkcopyCollapsed: map[string]bool{},
+		SidebarCollapsed:  map[string]bool{},
+	}
 }
 
 func cloneBoolMap(in map[string]bool) map[string]bool {
@@ -67,6 +78,12 @@ func (a *app) currentTabUIState() tabUIState {
 		SelectedDetFile:    a.selectedDetFile.Peek(),
 		CommitMessage:      a.commitMessage.Peek(),
 		Amend:              a.amend.Peek(),
+		WorkcopyFilter:     a.workcopyFilter.Peek(),
+		WorkcopySort:       a.workcopySort.Peek(),
+		WorkcopyViewMode:   a.workcopyViewMode.Peek(),
+		WorkcopyQuery:      a.workcopyQuery.Peek(),
+		WorkcopyCollapsed:  cloneBoolMap(a.workcopyCollapsed.Peek()),
+		PushImmediately:    a.pushImmediately.Peek(),
 		SidebarCollapsed:   cloneBoolMap(a.sidebarCollapsed.Peek()),
 	}
 }
@@ -87,6 +104,21 @@ func (a *app) applyTabUIState(st tabUIState) {
 	a.selectedDetFile.Set(st.SelectedDetFile)
 	a.commitMessage.Set(st.CommitMessage)
 	a.amend.Set(st.Amend)
+	if st.WorkcopyFilter == "" {
+		st.WorkcopyFilter = workcopyFilterAll
+	}
+	if st.WorkcopySort == "" {
+		st.WorkcopySort = workcopySortPath
+	}
+	if st.WorkcopyViewMode == "" {
+		st.WorkcopyViewMode = workcopyViewTree
+	}
+	a.workcopyFilter.Set(st.WorkcopyFilter)
+	a.workcopySort.Set(st.WorkcopySort)
+	a.workcopyViewMode.Set(st.WorkcopyViewMode)
+	a.workcopyQuery.Set(st.WorkcopyQuery)
+	a.workcopyCollapsed.Set(cloneBoolMap(st.WorkcopyCollapsed))
+	a.pushImmediately.Set(st.PushImmediately)
 	a.sidebarCollapsed.Set(cloneBoolMap(st.SidebarCollapsed))
 }
 

@@ -705,6 +705,64 @@ func TestTabSidebarCollapsedStateIsPerTab(t *testing.T) {
 	}
 }
 
+func TestTabWorkcopyFilterAndViewStateIsPerTab(t *testing.T) {
+	a, _, rrA, rrB := tabTestApp(t, nil, nil)
+	a.acceptRepo(rrA)
+	a.acceptRepo(rrB)
+	if a.repoPath.Peek() != rrB.Root {
+		t.Fatalf("active after accepts = %q, want B", a.repoPath.Peek())
+	}
+	a.workcopyFilter.Set(workcopyFilterStaged)
+	a.workcopySort.Set(workcopySortStatus)
+	a.workcopyViewMode.Set(workcopyViewFlat)
+	a.workcopyQuery.Set("src")
+	a.workcopyCollapsed.Set(map[string]bool{"d:0:src": true})
+	a.activateTab(rrA.Root)
+	if a.workcopyFilter.Peek() != workcopyFilterAll || a.workcopySort.Peek() != workcopySortPath ||
+		a.workcopyViewMode.Peek() != workcopyViewTree || a.workcopyQuery.Peek() != "" ||
+		len(a.workcopyCollapsed.Peek()) != 0 {
+		t.Fatalf("B workcopy state leaked into A: filter=%q sort=%q view=%q query=%q collapsed=%v",
+			a.workcopyFilter.Peek(), a.workcopySort.Peek(), a.workcopyViewMode.Peek(),
+			a.workcopyQuery.Peek(), a.workcopyCollapsed.Peek())
+	}
+	a.workcopyFilter.Set(workcopyFilterConflict)
+	a.workcopySort.Set(workcopySortStatus)
+	a.workcopyViewMode.Set(workcopyViewFlat)
+	a.workcopyQuery.Set("app")
+	a.workcopyCollapsed.Set(map[string]bool{"d:1:docs": true})
+	a.activateTab(rrB.Root)
+	if a.workcopyFilter.Peek() != workcopyFilterStaged || a.workcopySort.Peek() != workcopySortStatus ||
+		a.workcopyViewMode.Peek() != workcopyViewFlat || a.workcopyQuery.Peek() != "src" ||
+		!a.workcopyCollapsed.Peek()["d:0:src"] {
+		t.Fatalf("B workcopy state not restored: filter=%q sort=%q view=%q query=%q collapsed=%v",
+			a.workcopyFilter.Peek(), a.workcopySort.Peek(), a.workcopyViewMode.Peek(),
+			a.workcopyQuery.Peek(), a.workcopyCollapsed.Peek())
+	}
+	a.workcopyCollapsed.Set(map[string]bool{"d:0:src": false})
+	a.activateTab(rrA.Root)
+	if a.workcopyFilter.Peek() != workcopyFilterConflict || a.workcopySort.Peek() != workcopySortStatus ||
+		a.workcopyViewMode.Peek() != workcopyViewFlat || a.workcopyQuery.Peek() != "app" ||
+		!a.workcopyCollapsed.Peek()["d:1:docs"] || a.workcopyCollapsed.Peek()["d:0:src"] {
+		t.Fatalf("A workcopy state not restored: filter=%q sort=%q view=%q query=%q collapsed=%v",
+			a.workcopyFilter.Peek(), a.workcopySort.Peek(), a.workcopyViewMode.Peek(),
+			a.workcopyQuery.Peek(), a.workcopyCollapsed.Peek())
+	}
+	a.activateTab(rrB.Root)
+	if a.workcopyCollapsed.Peek()["d:0:src"] || a.workcopyFilter.Peek() != workcopyFilterStaged {
+		t.Fatalf("B workcopy state was mutated after switching away: %v filter=%q",
+			a.workcopyCollapsed.Peek(), a.workcopyFilter.Peek())
+	}
+}
+
+func TestMapsEqualDistinguishesFalseKeys(t *testing.T) {
+	if mapsEqual(map[string]bool{"branch": false}, map[string]bool{"remote": false}) {
+		t.Fatal("mapsEqual treated different false-valued keys as equal")
+	}
+	if !mapsEqual(map[string]bool{"branch": true}, map[string]bool{"branch": true}) {
+		t.Fatal("mapsEqual rejected identical maps")
+	}
+}
+
 func waitTabTest(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	for i := 0; i < 20000; i++ {

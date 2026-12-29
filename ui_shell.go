@@ -310,10 +310,12 @@ func (a *app) dialogAction(hook func(*app, Meta), m Meta) func() {
 	return func() { hook(a, m) }
 }
 
-// openWorkingWorkspace switches to File Status. Task 7 adds focus on the
-// commit-message input after the rebuilt workcopy view exposes that handle.
+// openWorkingWorkspace switches to File Status and asks the commit box to put
+// the keyboard focus in its message field. commitFocusSeq is what the rebuilt
+// view watches, so this works even when the view does not exist yet.
 func (a *app) openWorkingWorkspace() {
 	a.sidebarPick.Set("working")
+	a.commitFocusSeq.Set(a.commitFocusSeq.Peek() + 1)
 }
 
 func selectedTextIn(root ui.Element) string {

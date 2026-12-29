@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 
@@ -10,13 +11,15 @@ import (
 )
 
 type diffFixture struct {
-	t      *testing.T
-	a      *app
-	tt     *ui.Tester
-	req    DiffRequest
-	calls  atomic.Int32
-	saved  []Config
-	answer func(ctx context.Context, call int32, req DiffRequest) (FileDiff, error)
+	t           *testing.T
+	a           *app
+	tt          *ui.Tester
+	req         DiffRequest
+	calls       atomic.Int32
+	patchCalls  atomic.Int32
+	saved       []Config
+	answer      func(ctx context.Context, call int32, req DiffRequest) (FileDiff, error)
+	patchAnswer func(ctx context.Context, req DiffRequest) (DiffPatch, error)
 }
 
 func newDiffFixture(t *testing.T, req DiffRequest, status ChangeStatus, answer ...func(ctx context.Context, call int32, req DiffRequest) (FileDiff, error)) *diffFixture {
@@ -43,6 +46,13 @@ func newDiffFixture(t *testing.T, req DiffRequest, status ChangeStatus, answer .
 			return f.answer(ctx, n, r)
 		}
 		return FileDiff{Key: diffKeyFor(r), Kind: DiffText, Old: "old line\n", New: "new line\n"}, nil
+	}
+	a.hooks.loadDiffPatch = func(ctx context.Context, _ *gitRunner, _ RepoInfo, r DiffRequest) (DiffPatch, error) {
+		f.patchCalls.Add(1)
+		if f.patchAnswer != nil {
+			return f.patchAnswer(ctx, r)
+		}
+		return wcTestPatch(r), nil
 	}
 	f.tt = ui.NewTester(func() { diffPane(a, f.req, status) }, 900, 600)
 	t.Cleanup(f.tt.Close)
@@ -262,5 +272,296 @@ func TestDiffOpenOnlyForExistingWorktree(t *testing.T) {
 	commit := commitDiffRequest(Commit{Hash: "abc"}, FileChange{Status: 'M', Path: "main.go"})
 	if openWorktreeAllowed(commit, FileDiff{Kind: DiffText}) {
 		t.Fatal("a commit diff can be opened")
+	}
+}
+
+// hunkProbe replaces the two write hooks of the hunk panel and records what
+// the button click asked the queue to do.
+type hunkProbe struct {
+	t      *testing.T
+	writes []wcWriteCall
+	req    DiffRequest
+	fp     string
+	action HunkAction
+	calls  int
+	err    error
+}
+
+func newHunkProbe(t *testing.T) *hunkProbe {
+	t.Helper()
+	p := &hunkProbe{t: t}
+	oldWrite, oldApply := workcopyWrite, workcopyApplyHunk
+	t.Cleanup(func() {
+		workcopyWrite, workcopyApplyHunk = oldWrite, oldApply
+	})
+	workcopyWrite = func(a *app, op, label string, network bool, onSuccess func(), fn func(context.Context) error) {
+		p.writes = append(p.writes, wcWriteCall{op: op, label: label, network: network, onSuccess: onSuccess, fn: fn})
+	}
+	workcopyApplyHunk = func(_ context.Context, _ *app, _ RepoInfo, req DiffRequest, fp string, action HunkAction) error {
+		p.calls++
+		p.req, p.fp, p.action = req, fp, action
+		return p.err
+	}
+	return p
+}
+
+func TestHunkButtonsBySourceAndFingerprint(t *testing.T) {
+	rr := fakeRepo("/repo/diff")
+	t.Run("unstaged", func(t *testing.T) {
+		req := DiffRequest{Source: DiffUnstaged, Path: "main.go", Repo: rr}
+		f := newDiffFixture(t, req, 'M')
+		waitTesterUntil(t, f.tt, "patch loaded", func() bool { return f.tt.HasText("差异块 (1)") })
+		if b, ok := f.tt.AccessByRole(ui.RoleButton, "暂存此块"); !ok || b.Disabled {
+			t.Fatalf("stage hunk button = %+v ok=%v", b, ok)
+		}
+		if b, ok := f.tt.AccessByRole(ui.RoleButton, "丢弃此块"); !ok || b.Disabled {
+			t.Fatalf("discard hunk button = %+v ok=%v", b, ok)
+		}
+		if _, ok := f.tt.AccessByRole(ui.RoleButton, "取消暂存此块"); ok {
+			t.Fatal("unstaged hunk offered an unstage button")
+		}
+
+		p := newHunkProbe(t)
+		if err := f.tt.Click("暂存此块"); err != nil {
+			t.Fatalf("click stage hunk: %v", err)
+		}
+		if len(p.writes) != 1 || p.writes[0].op != "hunk-stage" || p.writes[0].network {
+			t.Fatalf("stage hunk write = %+v", p.writes)
+		}
+		if err := p.writes[0].fn(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		wantFP := wcTestPatch(req).Hunks[0].Fingerprint
+		if p.calls != 1 || p.fp != wantFP || p.action != HunkStage || p.req != req {
+			t.Fatalf("ApplyHunk got fp=%q action=%v req=%+v", p.fp, p.action, p.req)
+		}
+	})
+
+	t.Run("staged", func(t *testing.T) {
+		req := DiffRequest{Source: DiffStaged, Path: "main.go", Repo: rr}
+		f := newDiffFixture(t, req, 'M')
+		waitTesterUntil(t, f.tt, "staged patch loaded", func() bool { return f.tt.HasText("差异块 (1)") })
+		if b, ok := f.tt.AccessByRole(ui.RoleButton, "取消暂存此块"); !ok || b.Disabled {
+			t.Fatalf("unstage hunk button = %+v ok=%v", b, ok)
+		}
+		if _, ok := f.tt.AccessByRole(ui.RoleButton, "暂存此块"); ok {
+			t.Fatal("staged hunk offered a stage button")
+		}
+		if _, ok := f.tt.AccessByRole(ui.RoleButton, "丢弃此块"); ok {
+			t.Fatal("staged hunk offered a discard button")
+		}
+		p := newHunkProbe(t)
+		if err := f.tt.Click("取消暂存此块"); err != nil {
+			t.Fatalf("click unstage hunk: %v", err)
+		}
+		if len(p.writes) != 1 || p.writes[0].op != "hunk-unstage" {
+			t.Fatalf("unstage hunk write = %+v", p.writes)
+		}
+		if err := p.writes[0].fn(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if p.action != HunkUnstage || p.fp != wcTestPatch(req).Hunks[0].Fingerprint {
+			t.Fatalf("unstage ApplyHunk = %v %q", p.action, p.fp)
+		}
+	})
+}
+
+func TestHunkDiscardNeedsConfirmation(t *testing.T) {
+	f := newWCFixture(t, wcTestMeta())
+	p := newHunkProbe(t)
+	if err := f.tt.Click("main.go"); err != nil {
+		t.Fatal(err)
+	}
+	waitTesterUntil(t, f.tt, "hunk loaded", func() bool { return f.tt.HasText("差异块 (1)") })
+	if _, ok := f.tt.AccessByRole(ui.RoleButton, "确认丢弃"); ok {
+		t.Fatal("discard confirmation is already open")
+	}
+	if err := f.tt.Click("丢弃此块"); err != nil {
+		t.Fatalf("click discard hunk: %v", err)
+	}
+	waitTesterUntil(t, f.tt, "discard confirm", func() bool {
+		_, ok := f.tt.AccessByRole(ui.RoleButton, "确认丢弃")
+		return ok
+	})
+	if len(p.writes) != 0 {
+		t.Fatalf("discard ran before confirmation: %+v", p.writes)
+	}
+	if err := f.tt.Click("取消"); err != nil {
+		t.Fatalf("cancel discard: %v", err)
+	}
+	f.tt.Frame()
+	if _, ok := f.tt.AccessByRole(ui.RoleButton, "确认丢弃"); ok {
+		t.Fatal("cancel left the discard confirmation open")
+	}
+	if len(p.writes) != 0 {
+		t.Fatal("cancel started a hunk write")
+	}
+
+	if err := f.tt.Click("丢弃此块"); err != nil {
+		t.Fatal(err)
+	}
+	waitTesterUntil(t, f.tt, "discard confirm again", func() bool {
+		_, ok := f.tt.AccessByRole(ui.RoleButton, "确认丢弃")
+		return ok
+	})
+	if err := f.tt.Click("确认丢弃"); err != nil {
+		t.Fatalf("confirm discard: %v", err)
+	}
+	if len(p.writes) != 1 || p.writes[0].op != "hunk-discard" {
+		t.Fatalf("discard write = %+v", p.writes)
+	}
+	if err := p.writes[0].fn(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if p.action != HunkDiscard {
+		t.Fatalf("discard action = %v", p.action)
+	}
+}
+
+func TestHunkStaleFailureDoesNotRetryOldFingerprint(t *testing.T) {
+	f := newWCFixture(t, wcTestMeta())
+	var applies atomic.Int32
+	oldApply := workcopyApplyHunk
+	t.Cleanup(func() { workcopyApplyHunk = oldApply })
+	workcopyApplyHunk = func(context.Context, *app, RepoInfo, DiffRequest, string, HunkAction) error {
+		applies.Add(1)
+		return &GitError{Kind: ErrGit, Op: "hunk-stage", ExitCode: 1, Stderr: "所选差异块已变化或不再存在，请刷新后重试"}
+	}
+	if err := f.tt.Click("main.go"); err != nil {
+		t.Fatal(err)
+	}
+	waitTesterUntil(t, f.tt, "hunk loaded", func() bool { return f.tt.HasText("差异块 (1)") })
+	oldFP := wcTestPatch(f.patchReqs[len(f.patchReqs)-1]).Hunks[0].Fingerprint
+	if err := f.tt.Click("暂存此块"); err != nil {
+		t.Fatalf("click stale hunk: %v", err)
+	}
+	waitTesterUntil(t, f.tt, "stale error dialog", func() bool { return f.a.errorDialogOpen.Peek() })
+	if title := f.a.errorDialog.Peek().Title; title != "暂存差异块失败" {
+		t.Fatalf("stale error title = %q", title)
+	}
+	if applies.Load() != 1 {
+		t.Fatalf("stale apply ran %d times", applies.Load())
+	}
+	beforePatch := len(f.patchReqs)
+	f.loadPatch = func(_ context.Context, req DiffRequest) (DiffPatch, error) {
+		p := wcTestPatch(req)
+		p.Digest = "updated"
+		p.Hunks[0].Fingerprint = "new-fingerprint"
+		return p, nil
+	}
+	f.a.refreshRev.Set(f.a.refreshRev.Peek() + 1)
+	waitTesterUntil(t, f.tt, "patch reloaded after stale failure", func() bool {
+		return len(f.patchReqs) > beforePatch
+	})
+	for i := 0; i < 6; i++ {
+		f.tt.Frame()
+	}
+	if applies.Load() != 1 {
+		t.Fatalf("a stale fingerprint was retried automatically: applies=%d", applies.Load())
+	}
+	if oldFP == "new-fingerprint" {
+		t.Fatal("test fixture produced an unchanged fingerprint")
+	}
+	if _, ok := f.tt.AccessByRole(ui.RoleButton, "暂存此块"); !ok {
+		t.Fatal("reloaded patch lost its hunk action")
+	}
+}
+
+func TestHunkUnsupportedNoteHasNoButtons(t *testing.T) {
+	meta := wcTestMeta()
+	meta.Changes = []Change{{Group: GroupUnstaged, Status: '?', Path: "notes.txt", Key: "u\x00notes.txt"}}
+	f := newWCFixture(t, meta)
+	f.loadPatch = func(context.Context, DiffRequest) (DiffPatch, error) {
+		return DiffPatch{UnsupportedNote: "未跟踪文件只能整文件暂存"}, nil
+	}
+	if err := f.tt.Click("notes.txt"); err != nil {
+		t.Fatal(err)
+	}
+	waitTesterUntil(t, f.tt, "unsupported patch note", func() bool {
+		return f.tt.HasText("未跟踪文件只能整文件暂存")
+	})
+	if _, ok := f.tt.AccessByRole(ui.RoleButton, "暂存此块"); ok {
+		t.Fatal("unsupported patch still offered a hunk stage button")
+	}
+	if _, ok := f.tt.AccessByRole(ui.RoleButton, "丢弃此块"); ok {
+		t.Fatal("unsupported patch still offered a discard button")
+	}
+}
+
+func TestHunkPatchErrorRetries(t *testing.T) {
+	f := newWCFixture(t, wcTestMeta())
+	fail := true
+	f.loadPatch = func(ctx context.Context, req DiffRequest) (DiffPatch, error) {
+		if fail {
+			return DiffPatch{}, errors.New("patch boom")
+		}
+		return wcTestPatch(req), nil
+	}
+	if err := f.tt.Click("main.go"); err != nil {
+		t.Fatal(err)
+	}
+	waitTesterUntil(t, f.tt, "patch error", func() bool { return f.tt.HasText("加载可操作的差异块失败") })
+	if !f.tt.HasText("patch boom") {
+		t.Fatalf("patch error message missing: %q", f.tt.Texts())
+	}
+	// The file diff remains available below the failed hunk panel.
+	waitTesterUntil(t, f.tt, "file diff still loaded", func() bool { return f.tt.HasText("Old text") })
+	fail = false
+	if err := f.tt.Click("重试"); err != nil {
+		t.Fatalf("retry patch: %v", err)
+	}
+	waitTesterUntil(t, f.tt, "patch retried", func() bool { return f.tt.HasText("差异块 (1)") })
+	if f.tt.HasText("加载可操作的差异块失败") {
+		t.Fatal("patch error stayed after a successful retry")
+	}
+}
+
+func TestHunkPanelKeepsScrollOnUnchangedRefresh(t *testing.T) {
+	req := DiffRequest{Source: DiffUnstaged, Path: "main.go", Repo: fakeRepo("/repo/diff")}
+	f := newDiffFixture(t, req, 'M')
+	f.patchAnswer = func(context.Context, DiffRequest) (DiffPatch, error) {
+		hunks := make([]DiffHunk, 16)
+		for i := range hunks {
+			lines := []DiffHunkLine{{Kind: '-', Text: fmt.Sprintf("old-%02d", i)}, {Kind: '+', Text: fmt.Sprintf("new-%02d", i)}}
+			hunks[i] = DiffHunk{Header: fmt.Sprintf("@@ -%d +%d @@", i+1, i+1), Lines: lines,
+				Patch:       fmt.Sprintf("@@ -%d +%d @@\n-old-%02d\n+new-%02d\n", i+1, i+1, i, i),
+				Fingerprint: fmt.Sprintf("fp-%02d", i)}
+		}
+		return DiffPatch{Digest: "stable-digest", Hunks: hunks}, nil
+	}
+	f.a.refreshRev.Set(f.a.refreshRev.Peek() + 1)
+	waitTesterUntil(t, f.tt, "many hunks loaded", func() bool { return f.tt.HasText("差异块 (16)") })
+	firstHunk, ok := f.tt.Find("-old-00")
+	if !ok {
+		t.Fatal("hunk line not found")
+	}
+	t.Logf("first hunk line rect=%+v", firstHunk)
+	if r, ok := f.tt.Find("-old-15"); ok {
+		t.Logf("last hunk line initial rect=%+v", r)
+	} else {
+		t.Logf("last hunk line not initially made")
+	}
+	f.tt.Scroll(ui.Point{X: firstHunk.X + 30, Y: firstHunk.Y + firstHunk.H/2}, 0, 600)
+	f.tt.Frame()
+	scrolled, ok := f.tt.Find("-old-00")
+	if ok && scrolled.Y >= firstHunk.Y {
+		t.Fatalf("first hunk did not move after scrolling: before=%+v after=%+v", firstHunk, scrolled)
+	}
+	beforePatch := f.patchCalls.Load()
+	f.a.refreshRev.Set(f.a.refreshRev.Peek() + 1)
+	waitTesterUntil(t, f.tt, "patch reloaded after refresh", func() bool {
+		return f.patchCalls.Load() > beforePatch
+	})
+	for i := 0; i < 6; i++ {
+		f.tt.Frame()
+	}
+	after, ok := f.tt.Find("-old-00")
+	t.Logf("after refresh first hunk rect=%+v ok=%v scrolled=%+v", after, ok, scrolled)
+	if ok && after.Y >= firstHunk.Y {
+		t.Fatalf("unchanged refresh remounted the hunk panel and reset its scroll position: before=%+v after=%+v",
+			scrolled, after)
+	}
+	if !f.tt.HasText("差异块 (16)") {
+		t.Fatalf("hunk panel disappeared after refresh: %q", f.tt.Texts())
 	}
 }

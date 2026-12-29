@@ -26,30 +26,32 @@ type dialogSpec struct {
 // appHooks are the side effects tests replace. Production points every field
 // at the real function wrapped here.
 type appHooks struct {
-	openRepo         func(context.Context, *gitRunner, string) (RepoInfo, error)
-	loadMeta         func(context.Context, *gitRunner, RepoInfo) (Meta, error)
-	loadHistory      func(context.Context, *gitRunner, RepoInfo, HistoryQuery, int, int) (LogModel, error)
-	loadDiffPatch    func(context.Context, *gitRunner, RepoInfo, DiffRequest) (DiffPatch, error)
-	loadCommitDetail func(context.Context, *gitRunner, RepoInfo, Commit) (CommitDetail, error)
-	loadFileDiff     func(context.Context, *gitRunner, RepoInfo, DiffRequest, int, int, *diffCache) (FileDiff, error)
-	initRepo         func(context.Context, *gitRunner, string) error
-	startWatcher     func(context.Context, RepoInfo, int, func(), func(error)) (<-chan struct{}, func(), error)
-	chooseDir        func() (string, bool)
-	quitApp          func()
+	openRepo           func(context.Context, *gitRunner, string) (RepoInfo, error)
+	loadMeta           func(context.Context, *gitRunner, RepoInfo) (Meta, error)
+	loadHistory        func(context.Context, *gitRunner, RepoInfo, HistoryQuery, int, int) (LogModel, error)
+	loadDiffPatch      func(context.Context, *gitRunner, RepoInfo, DiffRequest) (DiffPatch, error)
+	loadAuthorIdentity func(context.Context, *gitRunner, RepoInfo) (AuthorIdentity, error)
+	loadCommitDetail   func(context.Context, *gitRunner, RepoInfo, Commit) (CommitDetail, error)
+	loadFileDiff       func(context.Context, *gitRunner, RepoInfo, DiffRequest, int, int, *diffCache) (FileDiff, error)
+	initRepo           func(context.Context, *gitRunner, string) error
+	startWatcher       func(context.Context, RepoInfo, int, func(), func(error)) (<-chan struct{}, func(), error)
+	chooseDir          func() (string, bool)
+	quitApp            func()
 }
 
 func defaultAppHooks() appHooks {
 	return appHooks{
-		openRepo:         openRepo,
-		loadMeta:         loadMeta,
-		loadHistory:      loadHistory,
-		loadDiffPatch:    loadDiffPatch,
-		loadCommitDetail: loadCommitDetail,
-		loadFileDiff:     loadFileDiff,
-		initRepo:         initGitRepo,
-		startWatcher:     startRepoWatcher,
-		chooseDir:        chooseDirDialog,
-		quitApp:          mygo.App.Quit,
+		openRepo:           openRepo,
+		loadMeta:           loadMeta,
+		loadHistory:        loadHistory,
+		loadDiffPatch:      loadDiffPatch,
+		loadAuthorIdentity: readAuthorIdentity,
+		loadCommitDetail:   loadCommitDetail,
+		loadFileDiff:       loadFileDiff,
+		initRepo:           initGitRepo,
+		startWatcher:       startRepoWatcher,
+		chooseDir:          chooseDirDialog,
+		quitApp:            mygo.App.Quit,
 	}
 }
 
@@ -77,6 +79,13 @@ type diffKey struct {
 	RepoGen int
 	Rev     int
 	Request DiffRequest
+}
+
+// identityKey carries the repository generation and the explicit identity
+// revision: ordinary meta refreshes must not start a new git process.
+type identityKey struct {
+	RepoGen int
+	Rev     int
 }
 
 type app struct {
@@ -122,6 +131,14 @@ type app struct {
 	selectedWCFile     *ui.Signal[string]
 	selectedDetFile    *ui.Signal[string]
 	diffLayout         *ui.Signal[string]
+	workcopyFilter     *ui.Signal[string]
+	workcopySort       *ui.Signal[string]
+	workcopyViewMode   *ui.Signal[string]
+	workcopyQuery      *ui.Signal[string]
+	workcopyCollapsed  *ui.Signal[map[string]bool]
+	pushImmediately    *ui.Signal[bool]
+	identityRev        *ui.Signal[int]
+	commitFocusSeq     *ui.Signal[int]
 	sidebarWidth       *ui.Signal[float32]
 	historySplit       *ui.Signal[float32]
 	workcopySplit      *ui.Signal[float32]
@@ -129,6 +146,7 @@ type app struct {
 	amend              *ui.Signal[bool]
 	errorDialogOpen    *ui.Signal[bool]
 	errorDialog        *ui.Signal[dialogSpec]
+	hunkDiscard        *hunkDiscardState
 	lastNotice         *ui.Signal[string]
 	watchStop          func()
 	openSeq            int
@@ -150,12 +168,13 @@ type app struct {
 	hooks        appHooks
 	configNotice configNotice
 
-	startupPending bool
-	visInit        bool
-	windowHidden   bool
-	windowActive   bool
-	splitInit      bool
-	busySeq        int
+	startupPending  bool
+	visInit         bool
+	windowHidden    bool
+	windowActive    bool
+	splitInit       bool
+	busySeq         int
+	commitFocusSeen int
 }
 
 // realSchedulerClock is the production clock behind the refresh scheduler and
@@ -242,6 +261,14 @@ func newApp(cfg Config, saver *configSaver, runner *gitRunner, svc *gitService, 
 	a.selectedWCFile = ui.NewSignal("")
 	a.selectedDetFile = ui.NewSignal("")
 	a.diffLayout = ui.NewSignal(cfg.DiffLayout)
+	a.workcopyFilter = ui.NewSignal(workcopyFilterAll)
+	a.workcopySort = ui.NewSignal(workcopySortPath)
+	a.workcopyViewMode = ui.NewSignal(workcopyViewTree)
+	a.workcopyQuery = ui.NewSignal("")
+	a.workcopyCollapsed = ui.NewSignalFunc(map[string]bool{}, mapsEqual)
+	a.pushImmediately = ui.NewSignal(false)
+	a.identityRev = ui.NewSignal(0)
+	a.commitFocusSeq = ui.NewSignal(0)
 	sidebar, historyPercent, workcopyPercent := splitsFromConfig(cfg)
 	a.sidebarWidth = ui.NewSignal(sidebar)
 	a.historySplit = ui.NewSignal(historyPercent)
@@ -250,6 +277,7 @@ func newApp(cfg Config, saver *configSaver, runner *gitRunner, svc *gitService, 
 	a.amend = ui.NewSignal(false)
 	a.errorDialogOpen = ui.NewSignal(false)
 	a.errorDialog = ui.NewSignal(dialogSpec{})
+	a.hunkDiscard = newHunkDiscardState()
 	a.lastNotice = ui.NewSignal("")
 	a.sidebarCollapsed = ui.NewSignalFunc(map[string]bool{}, mapsEqual)
 	a.repoTabScroll = ui.NewScrollState()
@@ -272,7 +300,7 @@ func mapsEqual(a, b map[string]bool) bool {
 		return false
 	}
 	for k, v := range a {
-		if b[k] != v {
+		if bv, ok := b[k]; !ok || bv != v {
 			return false
 		}
 	}
@@ -789,6 +817,46 @@ func (a *app) newDiffPatchAsync(req DiffRequest) *ui.Async[DiffPatch] {
 	)
 }
 
+// authorIdentityState is what the commit box shows: an identity, the explicit
+// "not configured" sentinel of readAuthorIdentity, or any other failure. Only
+// the sentinel may be worded as "unconfigured".
+type authorIdentityState struct {
+	Identity     AuthorIdentity
+	Unconfigured bool
+	Failed       string
+	Loading      bool
+}
+
+// newAuthorIdentityAsync reads the author identity behind its own key. It is
+// deliberately not part of meta: a status refresh must not spawn git.
+func (a *app) newAuthorIdentityAsync() *ui.Async[authorIdentityState] {
+	rr := a.repoInfo.Peek()
+	return ui.NewAsync(
+		func() identityKey {
+			return identityKey{RepoGen: a.repoGen.Get(), Rev: a.identityRev.Get()}
+		},
+		func(fctx context.Context, key identityKey) (authorIdentityState, error) {
+			if rr.Root == "" {
+				return authorIdentityState{}, nil
+			}
+			id, err := a.hooks.loadAuthorIdentity(fctx, a.runner, rr)
+			if err != nil {
+				if errors.Is(err, errAuthorIdentityUnconfigured) {
+					return authorIdentityState{Unconfigured: true}, nil
+				}
+				return authorIdentityState{Failed: readableError(err)}, nil
+			}
+			return authorIdentityState{Identity: id}, nil
+		},
+	)
+}
+
+// reloadAuthorIdentity refreshes the identity read after git config changes
+// (for example from the settings dialog) without reloading the whole meta.
+func (a *app) reloadAuthorIdentity() {
+	a.identityRev.Set(a.identityRev.Peek() + 1)
+}
+
 // --- write helper -----------------------------------------------------------
 
 func writeActionName(op string) string {
@@ -823,6 +891,12 @@ func writeActionName(op string) string {
 		return "删除贮藏"
 	case "init":
 		return "初始化仓库"
+	case "hunk-stage":
+		return "暂存差异块"
+	case "hunk-unstage":
+		return "取消暂存差异块"
+	case "hunk-discard":
+		return "丢弃差异块"
 	default:
 		return op
 	}
@@ -928,6 +1002,144 @@ func (a *app) finishWrite(seq int, ownerPath string, ownerToken int, op string, 
 	// A write belongs to its tab, not to a transient activation token. If its
 	// tab is still visible, always refresh using the current generation, even
 	// after A → B → A (the old token must never schedule against its old gen).
+	if belongsCurrent {
+		a.scheduler.Immediate(a.repoGen.Peek())
+	} else if ownerPath != "" {
+		if tab, ok := a.tabs[ownerPath]; ok {
+			tab.AfterWrite = true
+		}
+	}
+}
+
+// pushAfterCommit is the network step of the immediate-push two-phase task.
+// Tests may replace it to observe the request and its context without a remote.
+var pushAfterCommit = func(ctx context.Context, a *app, rr RepoInfo, req PushRequest) error {
+	return a.svc.PushWithOptions(ctx, rr, req)
+}
+
+// runCommitThenPush runs a local commit and, only after it succeeded, a push
+// in the same busy sequence. The commit has no cancel handle and no network
+// timeout; the push phase alone is cancelable and gets its own 120 s deadline.
+// Both steps keep busyCount at 1 so no other write can slip between them.
+func (a *app) runCommitThenPush(commitFn func(context.Context) error, pushReq PushRequest, onCommitSuccess func()) {
+	if a.busyCount.Peek() > 0 {
+		return
+	}
+	ownerPath := repoTabKey(a.repoPath.Peek())
+	ownerToken := a.tabToken
+	rr := a.repoInfo.Peek()
+	base := a.backgroundCtx
+	a.busySeq++
+	seq := a.busySeq
+	a.activeWrite = true
+	a.writeOwnerPath = ownerPath
+	a.writeOwnerToken = ownerToken
+	a.busyCount.Set(1)
+	a.busyLabel.Set("提交中…")
+	a.busyVisible.Set(false)
+	a.busyNetwork.Set(false)
+	a.busyCanceling.Set(false)
+	a.cancelNetwork = nil
+
+	timer := a.clock.AfterFunc(150*time.Millisecond, func() {
+		a.post(func() {
+			if a.busySeq == seq && a.busyCount.Peek() > 0 {
+				a.busyVisible.Set(true)
+			}
+		})
+	})
+
+	go func() {
+		err := commitFn(base)
+		a.post(func() {
+			if err != nil {
+				a.finishWrite(seq, ownerPath, ownerToken, "commit", false, onCommitSuccess, timer, err)
+				return
+			}
+			a.beginCommitPushPhase(seq, ownerPath, ownerToken, rr, pushReq, onCommitSuccess, timer)
+		})
+	}()
+}
+
+// beginCommitPushPhase is the UI-thread callback that records the commit
+// success and enters the push phase without clearing busy state.
+func (a *app) beginCommitPushPhase(seq int, ownerPath string, ownerToken int, rr RepoInfo, pushReq PushRequest, onCommitSuccess func(), timer schedulerTimer) {
+	if seq != a.busySeq {
+		return
+	}
+	currentPath := repoTabKey(a.repoPath.Peek())
+	belongsCurrent := currentPath == ownerPath
+	sameActivation := belongsCurrent && a.tabToken == ownerToken
+	if sameActivation {
+		if onCommitSuccess != nil {
+			onCommitSuccess()
+		} else {
+			a.notifySuccess("已提交")
+		}
+	} else {
+		a.notifySuccess("提交完成")
+	}
+	if belongsCurrent {
+		a.scheduler.Immediate(a.repoGen.Peek())
+	} else if ownerPath != "" {
+		if tab, ok := a.tabs[ownerPath]; ok {
+			tab.AfterWrite = true
+		}
+	}
+
+	nctx, cancel := context.WithTimeout(a.backgroundCtx, networkTimeout)
+	a.busyLabel.Set("推送中…")
+	a.busyNetwork.Set(true)
+	a.busyCanceling.Set(false)
+	a.cancelNetwork = cancel
+	go func() {
+		err := pushAfterCommit(nctx, a, rr, pushReq)
+		a.post(func() { a.finishCommitPush(seq, ownerPath, ownerToken, timer, err) })
+	}()
+}
+
+// finishCommitPush clears the shared busy state and reports only the push
+// outcome: the commit already succeeded and is never re-run or undone.
+func (a *app) finishCommitPush(seq int, ownerPath string, ownerToken int, timer schedulerTimer, err error) {
+	if timer != nil {
+		timer.Stop()
+	}
+	if seq != a.busySeq {
+		return
+	}
+	a.busyCount.Set(0)
+	a.busyVisible.Set(false)
+	a.busyLabel.Set("")
+	a.busyNetwork.Set(false)
+	a.busyCanceling.Set(false)
+	a.activeWrite = false
+	a.writeOwnerPath = ""
+	a.writeOwnerToken = 0
+	if a.cancelNetwork != nil {
+		a.cancelNetwork()
+		a.cancelNetwork = nil
+	}
+
+	currentPath := repoTabKey(a.repoPath.Peek())
+	belongsCurrent := currentPath == ownerPath
+	if err != nil {
+		kind, _ := gitErrorKind(err)
+		if errors.Is(err, context.Canceled) {
+			kind = ErrCanceled
+		} else if errors.Is(err, context.DeadlineExceeded) {
+			kind = ErrTimeout
+		}
+		switch {
+		case kind == ErrCanceled:
+			a.notifyInfo("已取消推送，提交已保留")
+		case belongsCurrent:
+			a.showErrorDialog("推送", err)
+		default:
+			a.notifyWarning("推送失败（" + filepath.Base(ownerPath) + "）：" + firstLine(err.Error()))
+		}
+	} else {
+		a.notifySuccess("推送完成")
+	}
 	if belongsCurrent {
 		a.scheduler.Immediate(a.repoGen.Peek())
 	} else if ownerPath != "" {

@@ -466,7 +466,9 @@ func TestSidebarFilterAndCollapseAffectOnlyTheTree(t *testing.T) {
 	if !tt.HasText("feature") || !tt.HasText("x") {
 		t.Fatalf("matching branch missing: %q", tt.Texts())
 	}
-	if tt.HasText("v0.9") || tt.HasText("stash@{0}") || tt.HasText("origin") {
+	// Exact labels: the commit box also words "立即推送变更到 origin/main",
+	// which must not make the filtered sidebar look unfiltered.
+	if tt.HasExactText("v0.9") || tt.HasExactText("stash@{0}") || tt.HasExactText("origin") {
 		t.Fatalf("filter did not hide non-matching references: %q", tt.Texts())
 	}
 	if !tt.HasText("没有标签") || !tt.HasText("没有远程分支") || !tt.HasText("没有贮藏") {
@@ -486,14 +488,14 @@ func TestSidebarFilterAndCollapseAffectOnlyTheTree(t *testing.T) {
 		t.Fatalf("collapse branch group: %v", err)
 	}
 	tt.Frame()
-	if tt.HasText("x") {
+	if tt.HasExactText("x") {
 		t.Fatalf("collapsed branch group still shows its child: %q", tt.Texts())
 	}
 	if err := tt.Click("feature"); err != nil {
 		t.Fatalf("expand branch group: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("x") {
+	if !tt.HasExactText("x") {
 		t.Fatalf("expanded branch group lost its child: %q", tt.Texts())
 	}
 }

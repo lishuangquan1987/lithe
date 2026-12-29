@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -11,19 +12,37 @@ import (
 	"github.com/lishuangquan1987/mygo-antdesign/v2/ant"
 )
 
+const (
+	workcopyFilterAll      = "全部"
+	workcopyFilterStaged   = "仅已暂存"
+	workcopyFilterUnstaged = "仅未暂存"
+	workcopyFilterConflict = "仅冲突"
+
+	workcopySortPath   = "按路径"
+	workcopySortStatus = "按状态"
+
+	workcopyViewTree = "树"
+	workcopyViewFlat = "平铺"
+)
+
 type workRowKind uint8
 
 const (
 	workHeading workRowKind = iota
+	workFolder
 	workFile
 )
 
 type workRow struct {
-	Key    string // h:staged / h:unstaged / Change.Key
-	Kind   workRowKind
-	Title  string
-	Count  int
-	Change Change
+	Key       string // h:staged / h:unstaged / folder key / Change.Key
+	Kind      workRowKind
+	Title     string
+	Count     int
+	Change    Change
+	Group     ChangeGroup
+	Folder    string
+	Depth     int
+	Collapsed bool
 }
 
 const (
@@ -38,39 +57,183 @@ func workPathLabel(c Change) string {
 	return c.Path
 }
 
-// buildWorkRows is the fixed row order of the working-copy list: the staged
-// section (by Path), then the unstaged section (by Path). Empty sections
-// contribute no heading.
-func buildWorkRows(changes []Change) []workRow {
-	staged := make([]Change, 0, len(changes))
-	unstaged := make([]Change, 0, len(changes))
+// filterChanges narrows the displayed files only. It never touches the model
+// slice the caller passes.
+func filterChanges(changes []Change, filter, query string) []Change {
+	q := strings.ToLower(strings.TrimSpace(query))
+	out := make([]Change, 0, len(changes))
 	for _, c := range changes {
-		switch c.Group {
-		case GroupStaged:
+		switch filter {
+		case workcopyFilterStaged:
+			if c.Group != GroupStaged {
+				continue
+			}
+		case workcopyFilterUnstaged:
+			if c.Group != GroupUnstaged {
+				continue
+			}
+		case workcopyFilterConflict:
+			if !c.Conflict {
+				continue
+			}
+		}
+		if q != "" {
+			hay := strings.ToLower(strings.Join([]string{
+				c.Path, c.OrigPath, string(c.Status), changeStatusName(c.Status),
+			}, "\n"))
+			if !strings.Contains(hay, q) {
+				continue
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// sortChanges is the ordering inside a section: path is the model's default,
+// status sorts by the displayed status letter and then the path.
+func sortChanges(changes []Change, order string) []Change {
+	out := append([]Change(nil), changes...)
+	if order == workcopySortStatus {
+		sort.SliceStable(out, func(i, j int) bool {
+			if out[i].Status != out[j].Status {
+				return out[i].Status < out[j].Status
+			}
+			return out[i].Path < out[j].Path
+		})
+		return out
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
+func workFolderKey(group ChangeGroup, folder string) string {
+	return fmt.Sprintf("d:%d:%s", group, folder)
+}
+
+// workTreeFileName is the label of a file inside the tree: its own name, or
+// the full old → new label for a rename so the moved from path stays visible.
+func workTreeFileName(c Change) string {
+	if c.OrigPath != "" && c.OrigPath != c.Path {
+		return workPathLabel(c)
+	}
+	name := c.Path
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	return name
+}
+
+type fileTreeEntry struct {
+	dir    *fileTreeNode
+	change Change
+}
+
+type fileTreeNode struct {
+	prefix  string
+	name    string
+	entries []*fileTreeEntry
+}
+
+// buildFileTreeRows turns one section's already filtered, sorted changes into
+// foldable folder rows plus their files. Sibling order is the input order.
+func buildFileTreeRows(changes []Change, group ChangeGroup, collapsed map[string]bool) []workRow {
+	root := &fileTreeNode{}
+	nodes := map[string]*fileTreeNode{"": root}
+	for _, c := range changes {
+		parts := strings.Split(c.Path, "/")
+		node := root
+		prefix := ""
+		for i, part := range parts {
+			if i == len(parts)-1 {
+				node.entries = append(node.entries, &fileTreeEntry{change: c})
+				continue
+			}
+			if prefix == "" {
+				prefix = part
+			} else {
+				prefix += "/" + part
+			}
+			child := nodes[prefix]
+			if child == nil {
+				child = &fileTreeNode{prefix: prefix, name: part}
+				nodes[prefix] = child
+				node.entries = append(node.entries, &fileTreeEntry{dir: child})
+			}
+			node = child
+		}
+	}
+	rows := make([]workRow, 0, len(changes))
+	var walk func(n *fileTreeNode, depth int)
+	walk = func(n *fileTreeNode, depth int) {
+		for _, e := range n.entries {
+			if e.dir != nil {
+				collapsedNow := collapsed[workFolderKey(group, e.dir.prefix)]
+				rows = append(rows, workRow{
+					Key: workFolderKey(group, e.dir.prefix), Kind: workFolder,
+					Title: e.dir.name, Group: group, Folder: e.dir.prefix,
+					Depth: depth, Collapsed: collapsedNow,
+				})
+				if !collapsedNow {
+					walk(e.dir, depth+1)
+				}
+				continue
+			}
+			c := e.change
+			rows = append(rows, workRow{
+				Key: c.Key, Kind: workFile, Title: workTreeFileName(c),
+				Change: c, Group: group, Depth: depth,
+			})
+		}
+	}
+	walk(root, 0)
+	return rows
+}
+
+func buildFlatWorkRows(changes []Change, group ChangeGroup) []workRow {
+	rows := make([]workRow, 0, len(changes))
+	for _, c := range changes {
+		rows = append(rows, workRow{
+			Key: c.Key, Kind: workFile, Title: workPathLabel(c), Change: c, Group: group,
+		})
+	}
+	return rows
+}
+
+// buildWorkRows is the fixed rendering order: the staged section first, the
+// unstaged section second. Both headings stay visible while any change
+// exists; with no changes there are no rows at all (the view shows its empty
+// state instead).
+func buildWorkRows(changes []Change, filter, order, mode, query string, collapsed map[string]bool) []workRow {
+	if len(changes) == 0 {
+		return nil
+	}
+	visible := sortChanges(filterChanges(changes, filter, query), order)
+	staged := make([]Change, 0, len(visible))
+	unstaged := make([]Change, 0, len(visible))
+	for _, c := range visible {
+		if c.Group == GroupStaged {
 			staged = append(staged, c)
-		case GroupUnstaged:
+		} else {
 			unstaged = append(unstaged, c)
 		}
 	}
-	sort.SliceStable(staged, func(i, j int) bool { return staged[i].Path < staged[j].Path })
-	sort.SliceStable(unstaged, func(i, j int) bool { return unstaged[i].Path < unstaged[j].Path })
-
-	rows := make([]workRow, 0, len(changes)+2)
-	if len(staged) > 0 {
-		rows = append(rows, workRow{
-			Key: workStagedHeading, Kind: workHeading, Title: "已暂存", Count: len(staged),
-		})
-		for _, c := range staged {
-			rows = append(rows, workRow{Key: c.Key, Kind: workFile, Title: workPathLabel(c), Change: c})
-		}
+	rows := make([]workRow, 0, len(visible)+2)
+	rows = append(rows, workRow{
+		Key: workStagedHeading, Kind: workHeading, Title: "已暂存文件", Count: len(staged), Group: GroupStaged,
+	})
+	if mode == workcopyViewTree {
+		rows = append(rows, buildFileTreeRows(staged, GroupStaged, collapsed)...)
+	} else {
+		rows = append(rows, buildFlatWorkRows(staged, GroupStaged)...)
 	}
-	if len(unstaged) > 0 {
-		rows = append(rows, workRow{
-			Key: workUnstagedHeading, Kind: workHeading, Title: "未暂存", Count: len(unstaged),
-		})
-		for _, c := range unstaged {
-			rows = append(rows, workRow{Key: c.Key, Kind: workFile, Title: workPathLabel(c), Change: c})
-		}
+	rows = append(rows, workRow{
+		Key: workUnstagedHeading, Kind: workHeading, Title: "未暂存文件", Count: len(unstaged), Group: GroupUnstaged,
+	})
+	if mode == workcopyViewTree {
+		rows = append(rows, buildFileTreeRows(unstaged, GroupUnstaged, collapsed)...)
+	} else {
+		rows = append(rows, buildFlatWorkRows(unstaged, GroupUnstaged)...)
 	}
 	return rows
 }
@@ -96,6 +259,8 @@ func workGroupCounts(changes []Change) (staged, unstaged int) {
 	return staged, unstaged
 }
 
+// canCommit is the pure availability table of the basic commit conditions.
+// commitBlockReason below layers identity and conflict reasons on top.
 func canCommit(hasHead bool, amend bool, staged, unstaged int, message string, busy bool) bool {
 	if busy || strings.TrimSpace(message) == "" {
 		return false
@@ -104,22 +269,6 @@ func canCommit(hasHead bool, amend bool, staged, unstaged int, message string, b
 		return hasHead
 	}
 	return staged > 0
-}
-
-func commitBlockReason(hasHead bool, amend bool, staged, unstaged int, message string, busy bool) string {
-	if canCommit(hasHead, amend, staged, unstaged, message, busy) {
-		return ""
-	}
-	switch {
-	case busy:
-		return "正在执行其他写操作"
-	case strings.TrimSpace(message) == "":
-		return "请输入提交信息"
-	case amend && !hasHead:
-		return "当前仓库还没有提交，不能修订上次提交"
-	default:
-		return "请先暂存文件"
-	}
 }
 
 // wcDiffRequest maps one working-copy change to the diff request loaded by
@@ -146,23 +295,6 @@ func wcDiffRequest(rr RepoInfo, c Change, branch BranchInfo) (DiffRequest, bool)
 		return DiffRequest{}, false
 	}
 	return req, true
-}
-
-// applyAmendCheck is the pure rule of the 修订上次提交 checkbox: checking an
-// empty box (or one still holding the previous HEAD message) fills the HEAD
-// message; unchecking clears only a box still equal to it. baseline is the
-// HEAD message the caller remembers for the next uncheck.
-func applyAmendCheck(was, now bool, message, headMessage string) (newMessage, baseline string) {
-	if now {
-		if strings.TrimSpace(message) == "" || message == headMessage {
-			message = headMessage
-		}
-		return message, headMessage
-	}
-	if was && message == headMessage {
-		return "", ""
-	}
-	return message, ""
 }
 
 // workMenuItem is the pure M1 working-copy context-menu table.
@@ -223,35 +355,40 @@ func workFilePresent(c Change) bool {
 	return c.Status != 'D'
 }
 
-// The task 20 dialog file installs these two confirmations; until then the
-// destructive menu items do nothing, never delete anything directly.
+// These two confirmations are installed by the dialog file; until they exist
+// the destructive menu items do nothing, never delete anything directly.
 var (
 	confirmDiscardChanges  func(a *app, rr RepoInfo, paths []string)
 	confirmDeleteUntracked func(a *app, rr RepoInfo, paths []string)
 )
 
-// HeadMessage is read off the write queue. Tests replace the reader.
-var fetchWorkcopyHeadMessage = func(ctx context.Context, a *app, rr RepoInfo) (string, error) {
-	return a.svc.HeadMessage(ctx, rr)
-}
-
-type workcopyState struct {
-	amendBaseline string
-	amendSeq      int
-}
-
-// workcopyWrite is the one write entry of this view; tests replace it to
-// observe which serialised operation a click asked for.
-var workcopyWrite = func(a *app, op, label string, network bool, onSuccess func(), fn func(context.Context) error) {
-	a.runWrite(op, label, network, onSuccess, fn)
-}
-
-// workingCopyView is the left file list and commit form plus the right diff
-// pane. It is built only after the first Meta landed (the shell owns the
-// loading and error boundary of the snapshot).
+// workingCopyView is the File Status main area: the shared file list + diff
+// region and the commit box below it.
 func workingCopyView(a *app, meta *ui.Async[Meta]) {
 	st := &workcopyState{}
+	ui.Watch(func() bool {
+		return a.amend.Get() && meta.Get().Branch.HasHead
+	}, func(now, was bool) {
+		a.onWorkcopyAmend(meta, st, now, was)
+	})
+	ui.Watch(func() bool {
+		_, _, reason := immediatePushPlan(meta.Get())
+		return reason == ""
+	}, func(ok, _ bool) {
+		if !ok && a.pushImmediately.Peek() {
+			a.pushImmediately.Set(false)
+		}
+	})
+	identity := a.newAuthorIdentityAsync()
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.Shrink(1)).Children(func() {
+		a.workingCopyChanges(meta)
+		a.commitPanel(meta, st, identity)
+	})
+}
 
+// workingCopyChanges is the reusable file list + diff area. History's
+// uncommitted row uses it without the commit box.
+func (a *app) workingCopyChanges(meta *ui.Async[Meta]) {
 	ui.Watch(func() bool {
 		_, ok := changeByKey(meta.Get().Changes, a.selectedWCFile.Get())
 		return ok
@@ -260,22 +397,65 @@ func workingCopyView(a *app, meta *ui.Async[Meta]) {
 			a.selectedWCFile.Set("")
 		}
 	})
-	ui.Watch(func() bool {
-		return a.amend.Get() && meta.Get().Branch.HasHead
-	}, func(now, was bool) {
-		a.onWorkcopyAmend(meta, st, now, was)
+	a.mountHunkDiscardDialog()
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1)).Children(func() {
+		a.workcopyToolbar()
+		ui.SplitPercent(a.workcopySplit,
+			func() { a.workingCopyLeft(meta) },
+			func() { a.workingCopyDiff(meta) },
+		).LimitsFunc(func(room float32) ui.SplitLimits {
+			return ui.SplitLimits{FirstMin: room * 0.30, FirstMax: room * 0.75}
+		}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1))
 	})
-
-	ui.SplitPercent(a.workcopySplit,
-		func() { a.workingCopyLeft(meta, st) },
-		func() { a.workingCopyDiff(meta) },
-	).LimitsFunc(func(room float32) ui.SplitLimits {
-		return ui.SplitLimits{FirstMin: room * 0.30, FirstMax: room * 0.75}
-	}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1))
 }
 
-func (a *app) workingCopyLeft(meta *ui.Async[Meta], st *workcopyState) {
+func workcopyViewIndex(mode string) int {
+	if mode == workcopyViewFlat {
+		return 1
+	}
+	return 0
+}
+
+func (a *app) workcopyToolbar() {
 	t := ui.Untrack(ui.Current().Theme)
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(5, 10), s.Shrink(0)).Children(func() {
+		ui.Text("状态筛选").Style(s.FontSize(12), s.TextColor(t.TextMuted))
+		ant.Select(a.workcopyFilter, []string{
+			workcopyFilterAll, workcopyFilterStaged, workcopyFilterUnstaged, workcopyFilterConflict,
+		}, ant.AriaLabel("状态筛选"))
+		ui.Text("排序").Style(s.FontSize(12), s.TextColor(t.TextMuted))
+		ant.Select(a.workcopySort, []string{workcopySortPath, workcopySortStatus}, ant.AriaLabel("排序"))
+		ui.Text("文件视图").Style(s.FontSize(12), s.TextColor(t.TextMuted))
+		idx := ui.NewSignal(workcopyViewIndex(a.workcopyViewMode.Peek()))
+		ui.Watch(func() string { return a.workcopyViewMode.Get() }, func(mode, _ string) {
+			idx.Set(workcopyViewIndex(mode))
+		})
+		ant.Segmented(idx, []string{workcopyViewTree, workcopyViewFlat}, ant.AriaLabel("文件视图"), ant.OnChange(func() {
+			if idx.Peek() == 1 {
+				a.workcopyViewMode.Set(workcopyViewFlat)
+			} else {
+				a.workcopyViewMode.Set(workcopyViewTree)
+			}
+		}))
+		ui.Box().Style(s.Grow(1)).Children(func() {})
+		input := ui.TextInput(a.workcopyQuery)
+		input.Placeholder("搜索文件…")
+		input.Label("搜索文件")
+		input.Style(s.Width(200))
+	})
+}
+
+func (a *app) workingCopyLeft(meta *ui.Async[Meta]) {
+	t := ui.Untrack(ui.Current().Theme)
+	rows := ui.NewMemoFunc(func() []workRow {
+		return buildWorkRows(
+			meta.Get().Changes, a.workcopyFilter.Get(), a.workcopySort.Get(),
+			a.workcopyViewMode.Get(), a.workcopyQuery.Get(), a.workcopyCollapsed.Get(),
+		)
+	}, func(a, b []workRow) bool { return slices.Equal(a, b) })
+	hasVisible := ui.NewMemo(func() bool {
+		return len(filterChanges(meta.Get().Changes, a.workcopyFilter.Get(), a.workcopyQuery.Get())) > 0
+	})
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.Shrink(1)).Children(func() {
 		ui.Show(func() bool { return ui.IsPending(func() { meta.Get() }) }, func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Padding(4, 10)).Children(func() {
@@ -295,27 +475,45 @@ func (a *app) workingCopyLeft(meta *ui.Async[Meta], st *workcopyState) {
 				)
 			})
 		}, func() {
-			a.workingCopyList(meta)
+			ui.Show(func() bool { return !hasVisible.Get() }, func() {
+				ui.Box().Style(
+					s.Width(s.Fill), s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(12),
+				).Children(func() {
+					ui.Column().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+						ant.Empty(ant.EmptyDescription("没有匹配的文件"))
+						ant.Button("清除筛选", ant.OnClick(func() {
+							a.workcopyFilter.Set(workcopyFilterAll)
+							a.workcopyQuery.Set("")
+						}))
+					})
+				})
+			}, func() {
+				a.workingCopyList(meta, rows)
+			})
 		})
-		a.workingCopyCommit(meta, st)
 	})
 }
 
-func (a *app) workingCopyList(meta *ui.Async[Meta]) {
+func (a *app) workingCopyList(meta *ui.Async[Meta], rows *ui.Memo[[]workRow]) {
 	t := ui.Untrack(ui.Current().Theme)
+	listPick := ui.NewSignal(a.selectedWCFile.Peek())
 	list := ui.List(
-		func() []workRow { return buildWorkRows(meta.Get().Changes) },
+		func() []workRow { return rows.Get() },
 		func(r workRow) string { return r.Key },
 		func(r workRow, lr ui.ListRow) { a.workingCopyRow(meta, r, lr) },
 	)
-	list.Select(a.selectedWCFile)
+	list.Select(listPick)
 	list.RowHeight(28)
 	list.Header(func(r workRow) bool { return r.Kind == workHeading })
 	list.RowLabel(func(r workRow) string {
-		if r.Kind == workHeading {
-			return fmt.Sprintf("%s (%d)", r.Title, r.Count)
+		switch r.Kind {
+		case workHeading:
+			return fmt.Sprintf("%s (%d 文件)", r.Title, r.Count)
+		case workFolder:
+			return r.Title
+		default:
+			return string(r.Change.Status) + " " + workPathLabel(r.Change)
 		}
-		return string(r.Change.Status) + " " + workPathLabel(r.Change)
 	})
 	list.Label("工作区文件")
 	list.SelectionColor(t.SurfacePressed).SelectionTextColor(t.Text)
@@ -324,31 +522,108 @@ func (a *app) workingCopyList(meta *ui.Async[Meta]) {
 		s.Hover(s.Background(t.SurfaceHover)),
 	))
 	list.Style(s.Width(s.Fill), s.Grow(1))
+	ui.Watch(func() string { return a.selectedWCFile.Get() }, func(now, _ string) {
+		if listPick.Peek() != now {
+			listPick.Set(now)
+		}
+	})
+	ui.Watch(func() string { return listPick.Get() }, func(now, _ string) {
+		if now == "" {
+			return
+		}
+		if _, ok := changeByKey(meta.Peek().Changes, now); !ok {
+			// Folder rows toggle without becoming the selected file. Headers
+			// are skipped by List itself, but a folder row is still a normal
+			// row so restore the previously selected change.
+			if previous := a.selectedWCFile.Peek(); listPick.Peek() != previous {
+				listPick.Set(previous)
+			}
+			return
+		}
+		a.selectedWCFile.Set(now)
+	})
+	list.OnKey(func(k ui.KeyEvent) bool {
+		if k.Mods != 0 {
+			return false
+		}
+		switch k.Key {
+		case ui.KeyDown, ui.KeyUp, ui.KeyHome, ui.KeyEnd, ui.KeyPageDown, ui.KeyPageUp:
+		default:
+			return false
+		}
+		all := rows.Get()
+		files := make([]string, 0, len(all))
+		for _, row := range all {
+			if row.Kind == workFile {
+				files = append(files, row.Key)
+			}
+		}
+		if len(files) == 0 {
+			return false
+		}
+		cur := slices.Index(files, listPick.Peek())
+		next := cur
+		switch k.Key {
+		case ui.KeyDown:
+			if cur < 0 {
+				next = 0
+			} else if cur < len(files)-1 {
+				next = cur + 1
+			} else {
+				return true
+			}
+		case ui.KeyUp:
+			if cur < 0 {
+				next = len(files) - 1
+			} else if cur > 0 {
+				next = cur - 1
+			} else {
+				return true
+			}
+		case ui.KeyHome:
+			next = 0
+		case ui.KeyEnd:
+			next = len(files) - 1
+		case ui.KeyPageDown:
+			next = min(len(files)-1, max(cur, 0)+8)
+		case ui.KeyPageUp:
+			next = max(0, cur-8)
+		}
+		target := files[next]
+		listPick.Set(target)
+		a.selectedWCFile.Set(target)
+		return true
+	})
 }
 
 func (a *app) workingCopyRow(meta *ui.Async[Meta], row workRow, lr ui.ListRow) {
 	t := ui.Untrack(ui.Current().Theme)
-	line := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(8))
 	if row.Kind == workHeading {
-		label := "全部暂存"
-		if row.Key == workStagedHeading {
-			label = "全部取消暂存"
-		}
-		headingKey := row.Key
+		a.workcopyHeadingRow(meta, row)
+		return
+	}
+	if row.Kind == workFolder {
+		line := ui.Row().Style(
+			s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(6),
+			s.Padding(0, float32(row.Depth*14)),
+		)
+		line.OnClick(func() { a.toggleWorkcopyFolder(row.Group, row.Folder) })
 		line.Children(func() {
-			ui.Text(fmt.Sprintf("%s (%d)", row.Title, row.Count)).Style(
-				s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(t.Text),
-			)
-			ui.Box().Style(s.Grow(1)).Children(func() {})
-			btn := ant.Button(label, ant.ButtonText(), ant.Size(ant.Small), ant.OnClick(func() {
-				a.clickWorkHeading(meta.Peek(), headingKey)
-			}))
-			btn.Disabled(func() bool { return a.busyCount.Get() > 0 })
+			chevron := "▾"
+			if row.Collapsed {
+				chevron = "▸"
+			}
+			ui.Text(chevron).Style(s.FontSize(11), s.TextColor(t.TextMuted), s.Shrink(0))
+			ui.Text(row.Title).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(t.Text), s.SingleLine(true), s.Grow(1))
 		})
 		return
 	}
 
 	c := row.Change
+	line := ui.Row().Style(
+		s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(8),
+		s.Padding(0, float32(row.Depth*14)),
+	)
 	line.Children(func() {
 		checked := ui.NewSignal(c.Group == GroupStaged)
 		checkbox := ant.Checkbox(checked, "", ant.AriaLabel("暂存 "+workPathLabel(c)), ant.OnChange(func() {
@@ -359,7 +634,7 @@ func (a *app) workingCopyRow(meta *ui.Async[Meta], row workRow, lr ui.ListRow) {
 		ui.Text(string(c.Status)).Style(
 			s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(changeStatusTone(t, c.Status)),
 		)
-		ui.Text(workPathLabel(c)).Style(
+		ui.Text(row.Title).Style(
 			s.Font("monospace"), s.SingleLine(true), s.Grow(1), s.TextColor(t.Text),
 		).TruncateMiddle().Tooltip(workPathLabel(c))
 	})
@@ -370,6 +645,61 @@ func (a *app) workingCopyRow(meta *ui.Async[Meta], row workRow, lr ui.ListRow) {
 		}
 	})
 	lr.Element().ContextMenu(func(m *ui.Menu) { a.buildWorkcopyMenu(meta, c, m) })
+}
+
+func (a *app) workcopyHeadingRow(meta *ui.Async[Meta], row workRow) {
+	t := ui.Untrack(ui.Current().Theme)
+	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+		ui.Text(fmt.Sprintf("%s (%d 文件)", row.Title, row.Count)).Style(
+			s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(t.Text), s.Shrink(0),
+		)
+		ui.Box().Style(s.Grow(1)).Children(func() {})
+		if row.Key == workStagedHeading {
+			all := ant.Button("取消所有暂存", ant.ButtonText(), ant.Size(ant.Small), ant.OnClick(func() {
+				a.clickWorkHeading(meta.Peek(), workStagedHeading)
+			}))
+			all.Disabled(func() bool {
+				staged, _ := workGroupCounts(meta.Get().Changes)
+				return a.busyCount.Get() > 0 || staged == 0
+			})
+			sel := ant.Button("取消选定暂存", ant.ButtonText(), ant.Size(ant.Small), ant.OnClick(func() {
+				a.unstageSelected(meta.Peek())
+			}))
+			sel.Disabled(func() bool {
+				c, ok := changeByKey(meta.Get().Changes, a.selectedWCFile.Get())
+				return a.busyCount.Get() > 0 || !ok || c.Group != GroupStaged
+			})
+		} else {
+			all := ant.Button("暂存所有", ant.ButtonText(), ant.Size(ant.Small), ant.OnClick(func() {
+				a.clickWorkHeading(meta.Peek(), workUnstagedHeading)
+			}))
+			all.Disabled(func() bool {
+				_, unstaged := workGroupCounts(meta.Get().Changes)
+				return a.busyCount.Get() > 0 || unstaged == 0
+			})
+			sel := ant.Button("暂存所选", ant.ButtonText(), ant.Size(ant.Small), ant.OnClick(func() {
+				a.stageSelected(meta.Peek())
+			}))
+			sel.Disabled(func() bool {
+				c, ok := changeByKey(meta.Get().Changes, a.selectedWCFile.Get())
+				return a.busyCount.Get() > 0 || !ok || c.Group != GroupUnstaged
+			})
+		}
+	})
+}
+
+func (a *app) toggleWorkcopyFolder(group ChangeGroup, folder string) {
+	key := workFolderKey(group, folder)
+	next := map[string]bool{}
+	for k, v := range a.workcopyCollapsed.Peek() {
+		next[k] = v
+	}
+	if next[key] {
+		delete(next, key)
+	} else {
+		next[key] = true
+	}
+	a.workcopyCollapsed.Set(next)
 }
 
 func (a *app) buildWorkcopyMenu(meta *ui.Async[Meta], c Change, m *ui.Menu) {
@@ -432,6 +762,28 @@ func (a *app) clickWorkHeading(m Meta, key string) {
 	}
 }
 
+func (a *app) stageSelected(m Meta) {
+	if a.busyCount.Peek() > 0 {
+		return
+	}
+	c, ok := changeByKey(m.Changes, a.selectedWCFile.Peek())
+	if !ok || c.Group != GroupUnstaged {
+		return
+	}
+	a.stagePaths(m, []string{c.Path})
+}
+
+func (a *app) unstageSelected(m Meta) {
+	if a.busyCount.Peek() > 0 {
+		return
+	}
+	c, ok := changeByKey(m.Changes, a.selectedWCFile.Peek())
+	if !ok || c.Group != GroupStaged {
+		return
+	}
+	a.unstagePaths(m, unstagePathList(c))
+}
+
 func (a *app) toggleWorkChange(m Meta, c Change) {
 	if a.busyCount.Peek() > 0 {
 		return
@@ -480,125 +832,6 @@ func unstagePathList(c Change) []string {
 		return []string{c.OrigPath, c.Path}
 	}
 	return []string{c.Path}
-}
-
-func (a *app) workingCopyCommit(meta *ui.Async[Meta], st *workcopyState) {
-	t := ui.Untrack(ui.Current().Theme)
-	ui.Column().Style(s.Width(s.Fill), s.Padding(10), s.Gap(6), s.Shrink(0)).Children(func() {
-		ui.Text("提交信息").Style(s.FontSize(12), s.TextColor(t.TextMuted))
-		area := ant.TextArea(
-			a.commitMessage,
-			ant.TextAreaRows(4),
-			ant.Placeholder("提交信息（Ctrl/Cmd+Enter 提交）"),
-			ant.AriaLabel("提交信息"),
-			ant.OnSubmit(func() { a.submitWorkcopy(meta, st) }),
-		)
-		area.Style(s.Width(s.Fill))
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			amend := ant.Checkbox(a.amend, "修订上次提交")
-			amend.Disabled(func() bool {
-				return !meta.Get().Branch.HasHead || a.busyCount.Get() > 0
-			})
-			ui.Box().Style(s.Grow(1)).Children(func() {})
-			a.workcopyCommitButton(meta, st)
-		})
-	})
-}
-
-func (a *app) workcopyCommitButton(meta *ui.Async[Meta], st *workcopyState) {
-	reason := ui.NewMemo(func() string {
-		m := meta.Get()
-		staged, unstaged := workGroupCounts(m.Changes)
-		return commitBlockReason(
-			m.Branch.HasHead, a.amend.Get(), staged, unstaged,
-			a.commitMessage.Get(), a.busyCount.Get() > 0,
-		)
-	})
-	build := func(reason string) {
-		btn := ant.Button("提交", ant.Primary(), ant.OnClick(func() { a.submitWorkcopy(meta, st) }))
-		btn.Disabled(func() bool {
-			m := meta.Get()
-			staged, unstaged := workGroupCounts(m.Changes)
-			return !canCommit(
-				m.Branch.HasHead, a.amend.Get(), staged, unstaged,
-				a.commitMessage.Get(), a.busyCount.Get() > 0,
-			)
-		})
-		_ = reason
-	}
-	ui.Dynamic(func() {
-		r := reason.Get()
-		if r == "" {
-			build("")
-			return
-		}
-		ant.Tooltip(r, func() { build(r) })
-	})
-}
-
-func (a *app) submitWorkcopy(meta *ui.Async[Meta], st *workcopyState) {
-	m := meta.Peek()
-	staged, unstaged := workGroupCounts(m.Changes)
-	if !canCommit(
-		m.Branch.HasHead, a.amend.Get(), staged, unstaged,
-		a.commitMessage.Get(), a.busyCount.Get() > 0,
-	) {
-		return
-	}
-	message, amend, rr := a.commitMessage.Peek(), a.amend.Peek(), m.Repo
-	workcopyWrite(a, "commit", "提交中…", false, func() {
-		a.commitMessage.Set("")
-		a.amend.Set(false)
-		st.amendBaseline = ""
-		a.notifySuccess("已提交")
-	}, func(ctx context.Context) error {
-		return a.svc.Commit(ctx, rr, message, amend)
-	})
-}
-
-// onWorkcopyAmend is the Watch apply for the amend checkbox. Checking starts
-// one independent HEAD-message read (not on the write queue); its answer is
-// written back only if the same repository is still showing and amend is still
-// checked. Unchecking keeps any user-edited text.
-func (a *app) onWorkcopyAmend(meta *ui.Async[Meta], st *workcopyState, now, was bool) {
-	if now {
-		st.amendSeq++
-		seq := st.amendSeq
-		gen := a.repoGen.Peek()
-		rr := meta.Peek().Repo
-		ctx := a.repoCtx
-		if ctx == nil {
-			ctx = a.backgroundCtx
-		}
-		go func() {
-			head, err := fetchWorkcopyHeadMessage(ctx, a, rr)
-			if err != nil {
-				return
-			}
-			a.post(func() {
-				if seq != st.amendSeq || gen != a.repoGen.Peek() || !a.amend.Peek() {
-					return
-				}
-				msg := a.commitMessage.Peek()
-				next, base := applyAmendCheck(false, true, msg, head)
-				st.amendBaseline = base
-				if next != msg {
-					a.commitMessage.Set(next)
-				}
-			})
-		}()
-		return
-	}
-	if !was {
-		return
-	}
-	st.amendSeq++
-	msg := a.commitMessage.Peek()
-	next, base := applyAmendCheck(true, false, msg, st.amendBaseline)
-	st.amendBaseline = base
-	if next != msg {
-		a.commitMessage.Set(next)
-	}
 }
 
 // workDiffSelection is the comparable key of the right-hand diff area. It

@@ -55,10 +55,27 @@ func historyCommitFallback(rows []CommitRow, selected string) string {
 			return selected
 		}
 	}
+	for _, r := range rows {
+		if r.Uncommitted {
+			continue
+		}
+		return r.Hash
+	}
 	if len(rows) > 0 {
 		return rows[0].Hash
 	}
 	return ""
+}
+
+// historyUncommittedHash is the synthetic key of the "未提交的更改" row. It is
+// not a hash, so it can never collide with a real commit.
+const historyUncommittedHash = "uncommitted"
+
+func historyUncommittedRow(m Meta, now time.Time) CommitRow {
+	return CommitRow{
+		Commit:      Commit{Hash: historyUncommittedHash, Subject: "未提交的更改", CommitTime: now},
+		Uncommitted: true,
+	}
 }
 
 func historyFileFallback(files []FileChange, selected string) string {
@@ -153,7 +170,14 @@ func historyLoadedView(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel]) {
 	t := ui.Untrack(ui.Current().Theme)
 	rows := ui.NewMemoFunc(func() []CommitRow {
 		byAuthor := filterHistoryByAuthor(log.Get().Commits, a.historyAuthor.Get())
-		return filterCommits(byAuthor, a.logQuery.Get())
+		visible := filterCommits(byAuthor, a.logQuery.Get())
+		if m := meta.Get(); len(m.Changes) > 0 {
+			next := make([]CommitRow, 0, len(visible)+1)
+			next = append(next, historyUncommittedRow(m, time.Now()))
+			next = append(next, visible...)
+			return next
+		}
+		return visible
 	}, func(a, b []CommitRow) bool { return reflect.DeepEqual(a, b) })
 	ui.Watch(func() historySelection {
 		rs := rows.Get()
@@ -207,7 +231,7 @@ func historyLoadedView(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel]) {
 		ui.SplitVerticalPercent(a.historySplit, func() {
 			historyList(a, meta, log, rows, t)
 		}, func() {
-			historyDetailPane(a, log)
+			historyDetailPane(a, meta, log)
 		}).Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1))
 	})
 }
@@ -260,17 +284,19 @@ func historyRow(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel], r CommitR
 			a.selectedCommit.Set(r.Hash)
 		}
 	})
-	row.ContextMenu(func(m *ui.Menu) {
-		busy := a.busyCount.Peek() > 0
-		item := m.Item("检出此提交")
-		item.Disabled(busy)
-		item.OnClick(func() { a.doCheckoutCommit(meta.Peek(), r.Hash) })
-		item = m.Item("从此提交创建分支…")
-		item.Disabled(busy)
-		item.OnClick(func() { a.openBranchDialogForCommit(r.Hash, r.Subject) })
-		m.Item("复制哈希").OnClick(func() { a.copyText(r.Hash) })
-		m.Item("复制提交信息").OnClick(func() { a.copyText(r.Subject + "\n\n" + r.Body) })
-	})
+	if !r.Uncommitted {
+		row.ContextMenu(func(m *ui.Menu) {
+			busy := a.busyCount.Peek() > 0
+			item := m.Item("检出此提交")
+			item.Disabled(busy)
+			item.OnClick(func() { a.doCheckoutCommit(meta.Peek(), r.Hash) })
+			item = m.Item("从此提交创建分支…")
+			item.Disabled(busy)
+			item.OnClick(func() { a.openBranchDialogForCommit(r.Hash, r.Subject) })
+			m.Item("复制哈希").OnClick(func() { a.copyText(r.Hash) })
+			m.Item("复制提交信息").OnClick(func() { a.copyText(r.Subject + "\n\n" + r.Body) })
+		})
+	}
 	row.Children(func() {
 		width := graphWidth(log.Peek().MaxLanes)
 		dark := t.Dark
@@ -298,6 +324,11 @@ func historyRow(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel], r CommitR
 			ant.Tag(fmt.Sprintf("+%d", more)).Tooltip(decorationsTooltip(r.Commit))
 		}
 		ui.Text(r.Subject).Style(s.FontSize(13), s.TextColor(t.Text), s.Grow(1), s.SingleLine(true)).Tooltip(r.Subject)
+		if r.Uncommitted {
+			ui.Text(fmt.Sprintf("%d 个文件", len(meta.Peek().Changes))).Style(
+				s.FontSize(12), s.TextColor(t.TextMuted), s.Shrink(0),
+			)
+		}
 		ui.Text(r.AuthorName).Style(s.Width(160), s.Shrink(0), s.FontSize(12), s.TextColor(t.TextMuted), s.SingleLine(true))
 		ui.Text(historyRelativeTime(time.Now(), r.CommitTime)).Style(
 			s.Width(110), s.Shrink(0), s.FontSize(12), s.TextColor(t.TextMuted),
@@ -337,6 +368,13 @@ func historyGraphDraw(p *ui.Painter, row CommitRow, maxLanes int, dark bool, bac
 		}
 		p.StrokePolyline([][2]float32{{x1, y1}, {x2, y2}}, 1.5, colors[col%len(colors)])
 	}
+	if row.Uncommitted {
+		path := &ui.Path{}
+		path.Circle(x(row.Lane), 14, 4)
+		p.FillPath(path, background)
+		p.StrokePath(path, 1.5, colors[0])
+		return
+	}
 	for i, in := range row.In {
 		var out LaneSlot
 		if i < len(row.Out) {
@@ -372,10 +410,14 @@ func historyGraphDraw(p *ui.Painter, row CommitRow, maxLanes int, dark bool, bac
 	}
 }
 
-func historyDetailPane(a *app, log *ui.Async[LogModel]) {
+func historyDetailPane(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel]) {
 	ui.DynamicOn(func() string { return a.selectedCommit.Get() }, func(hash string) {
 		if hash == "" {
 			diffPane(a, DiffRequest{}, 0)
+			return
+		}
+		if hash == historyUncommittedHash {
+			a.workingCopyChanges(meta)
 			return
 		}
 		var row CommitRow

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -65,6 +66,9 @@ func newAppTestEnv(t *testing.T, cfg Config) (*app, *fakeSchedulerClock, *testPo
 	t.Helper()
 	clock := &fakeSchedulerClock{now: time.Unix(1_000_000, 0)}
 	a := newApp(cfg, nil, newGitRunner(), nil, clock)
+	a.hooks.loadAuthorIdentity = func(context.Context, *gitRunner, RepoInfo) (AuthorIdentity, error) {
+		return AuthorIdentity{Name: "Lithe Test", Email: "lithe-test@example.invalid"}, nil
+	}
 	q := &testPostQueue{}
 	a.postFn = q.post
 	return a, clock, q
@@ -79,6 +83,9 @@ func appTestConfig() Config {
 func newViewTestApp(cfg Config) (*app, *fakeSchedulerClock) {
 	clock := &fakeSchedulerClock{now: time.Unix(1_000_000, 0)}
 	a := newApp(cfg, nil, newGitRunner(), nil, clock)
+	a.hooks.loadAuthorIdentity = func(context.Context, *gitRunner, RepoInfo) (AuthorIdentity, error) {
+		return AuthorIdentity{Name: "Lithe Test", Email: "lithe-test@example.invalid"}, nil
+	}
 	return a, clock
 }
 
@@ -519,5 +526,429 @@ func TestInitMissingDirectoryDoesNotRunGitInit(t *testing.T) {
 	}
 	if !a.errorDialogOpen.Peek() && a.lastNotice.Peek() == "" {
 		t.Fatal("missing directory showed no notice or error")
+	}
+}
+
+// --- immediate push two-phase task -----------------------------------------
+
+func newTwoPhaseApp(t *testing.T) (*app, *fakeSchedulerClock, *testPostQueue, RepoInfo) {
+	t.Helper()
+	a, clock, q := newAppTestEnv(t, appTestConfig())
+	rr := fakeRepo(filepath.Join(t.TempDir(), "repo"))
+	a.repoInfo.Set(rr)
+	a.repoPath.Set(rr.Root)
+	a.repoGen.Set(1)
+	a.tabToken = 1
+	a.tabs[rr.Root] = &repoTab{Path: rr.Root, Info: rr, UI: newTabUIState()}
+	a.scheduler.Switch(1)
+	a.scheduler.Complete(1)
+	return a, clock, q, rr
+}
+
+func TestCommitThenPushPhases(t *testing.T) {
+	a, clock, q, rr := newTwoPhaseApp(t)
+	defer func() {
+		if a.busyCount.Peek() != 0 {
+			t.Logf("busy state left at end: %d", a.busyCount.Peek())
+		}
+	}()
+	oldPush := pushAfterCommit
+	t.Cleanup(func() { pushAfterCommit = oldPush })
+	pushStarted := make(chan struct{})
+	releasePush := make(chan struct{})
+	var pushCalls atomic.Int32
+	var pushDeadline time.Time
+	var pushHasDeadline bool
+	pushAfterCommit = func(ctx context.Context, _ *app, got RepoInfo, req PushRequest) error {
+		pushCalls.Add(1)
+		if got.Root != rr.Root || req.Remote != "origin" || len(req.Branches) != 1 {
+			t.Errorf("push request = %+v rr=%+v", req, got)
+		}
+		pushDeadline, pushHasDeadline = ctx.Deadline()
+		close(pushStarted)
+		<-releasePush
+		return nil
+	}
+	commitStarted := make(chan struct{})
+	releaseCommit := make(chan struct{})
+	var commitCalls, onSuccess atomic.Int32
+	var commitCtx context.Context
+	a.runCommitThenPush(func(ctx context.Context) error {
+		commitCalls.Add(1)
+		commitCtx = ctx
+		close(commitStarted)
+		<-releaseCommit
+		return nil
+	}, PushRequest{Remote: "origin", Branches: []PushBranchPlan{{Local: "main", RemoteBranch: "main"}}},
+		func() { onSuccess.Add(1) })
+	<-commitStarted
+	if a.busyCount.Peek() != 1 || a.busyLabel.Peek() != "提交中…" || a.busyVisible.Peek() {
+		t.Fatalf("commit phase initial busy = count %d label %q visible %v",
+			a.busyCount.Peek(), a.busyLabel.Peek(), a.busyVisible.Peek())
+	}
+	if a.busyNetwork.Peek() || a.cancelNetwork != nil {
+		t.Fatal("commit phase exposed the network cancel handle")
+	}
+	if _, ok := commitCtx.Deadline(); ok {
+		t.Fatal("commit phase got a network deadline")
+	}
+	if commitCtx.Err() != nil {
+		t.Fatal("commit context was already cancelled")
+	}
+	clock.Advance(150 * time.Millisecond)
+	q.drain()
+	if !a.busyVisible.Peek() {
+		t.Fatal("commit phase never showed its delayed busy indicator")
+	}
+
+	close(releaseCommit)
+	q.waitFor(t, "push phase", func() bool {
+		return a.busyLabel.Peek() == "推送中…" && a.busyNetwork.Peek()
+	})
+	select {
+	case <-pushStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("push phase did not start its push")
+	}
+	if a.busyCount.Peek() != 1 {
+		t.Fatalf("busyCount dropped between commit and push: %d", a.busyCount.Peek())
+	}
+	if a.cancelNetwork == nil {
+		t.Fatal("push phase has no cancel handle")
+	}
+	if !pushHasDeadline {
+		t.Fatal("push phase has no deadline")
+	}
+	if left := time.Until(pushDeadline); left <= 0 || left > networkTimeout {
+		t.Fatalf("push deadline is %v away, want within %v", left, networkTimeout)
+	}
+	if commitCalls.Load() != 1 || pushCalls.Load() != 1 || onSuccess.Load() != 1 {
+		t.Fatalf("phase calls commit=%d push=%d onSuccess=%d", commitCalls.Load(), pushCalls.Load(), onSuccess.Load())
+	}
+
+	close(releasePush)
+	q.waitFor(t, "two-phase completion", func() bool { return a.busyCount.Peek() == 0 })
+	if a.busyLabel.Peek() != "" || a.busyNetwork.Peek() || a.busyVisible.Peek() || a.cancelNetwork != nil {
+		t.Fatalf("busy state not cleared: label=%q network=%v visible=%v cancel=%v",
+			a.busyLabel.Peek(), a.busyNetwork.Peek(), a.busyVisible.Peek(), a.cancelNetwork != nil)
+	}
+	if commitCalls.Load() != 1 || pushCalls.Load() != 1 || onSuccess.Load() != 1 {
+		t.Fatalf("final phase calls commit=%d push=%d onSuccess=%d", commitCalls.Load(), pushCalls.Load(), onSuccess.Load())
+	}
+	if a.errorDialogOpen.Peek() {
+		t.Fatal("a successful commit+push opened the error dialog")
+	}
+	if a.lastNotice.Peek() != "推送完成" {
+		t.Fatalf("success notice = %q", a.lastNotice.Peek())
+	}
+}
+
+func TestCommitFailureDoesNotPush(t *testing.T) {
+	a, _, q, _ := newTwoPhaseApp(t)
+	oldPush := pushAfterCommit
+	t.Cleanup(func() { pushAfterCommit = oldPush })
+	var pushCalls, onSuccess atomic.Int32
+	pushAfterCommit = func(context.Context, *app, RepoInfo, PushRequest) error {
+		pushCalls.Add(1)
+		return nil
+	}
+	a.runCommitThenPush(func(context.Context) error {
+		return &GitError{Kind: ErrGit, Op: "commit", ExitCode: 1, Stderr: "fatal: commit boom"}
+	}, PushRequest{Remote: "origin", Branches: []PushBranchPlan{{Local: "main", RemoteBranch: "main"}}},
+		func() { onSuccess.Add(1) })
+	q.waitFor(t, "commit failure", func() bool { return a.busyCount.Peek() == 0 })
+	if pushCalls.Load() != 0 {
+		t.Fatal("push ran after a failed commit")
+	}
+	if onSuccess.Load() != 0 {
+		t.Fatal("commit success callback ran for a failed commit")
+	}
+	if !a.errorDialogOpen.Peek() || a.errorDialog.Peek().Title != "提交失败" {
+		t.Fatalf("commit failure dialog = %+v open=%v", a.errorDialog.Peek(), a.errorDialogOpen.Peek())
+	}
+	if a.busyNetwork.Peek() || a.cancelNetwork != nil || a.busyLabel.Peek() != "" {
+		t.Fatalf("failed commit left busy state: label=%q network=%v cancel=%v",
+			a.busyLabel.Peek(), a.busyNetwork.Peek(), a.cancelNetwork != nil)
+	}
+}
+
+func TestCancelPushKeepsCommit(t *testing.T) {
+	root := newTestRepo(t)
+	writeTestFile(t, root, "keep.txt", "keep\n")
+	testGit(t, root, "add", "--", "keep.txt")
+	rr, err := openRepo(context.Background(), newGitRunner(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _, q := newAppTestEnv(t, appTestConfig())
+	a.repoInfo.Set(rr)
+	a.repoPath.Set(rr.Root)
+	a.repoGen.Set(1)
+	a.tabToken = 1
+	a.tabs[rr.Root] = &repoTab{Path: rr.Root, Info: rr, UI: newTabUIState()}
+	a.scheduler.Switch(1)
+	a.scheduler.Complete(1)
+
+	oldPush := pushAfterCommit
+	t.Cleanup(func() { pushAfterCommit = oldPush })
+	pushStarted := make(chan struct{})
+	var pushCalls atomic.Int32
+	pushAfterCommit = func(ctx context.Context, _ *app, _ RepoInfo, _ PushRequest) error {
+		pushCalls.Add(1)
+		close(pushStarted)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	var commitCalls, onSuccess atomic.Int32
+	a.runCommitThenPush(func(ctx context.Context) error {
+		commitCalls.Add(1)
+		return a.svc.Commit(ctx, rr, "feat: keep after cancel", false)
+	}, PushRequest{Remote: "origin", Branches: []PushBranchPlan{{Local: "main", RemoteBranch: "main"}}},
+		func() { onSuccess.Add(1) })
+	q.waitFor(t, "push waiting", func() bool {
+		select {
+		case <-pushStarted:
+			return true
+		default:
+			return false
+		}
+	})
+	if a.busyCount.Peek() != 1 || !a.busyNetwork.Peek() || a.cancelNetwork == nil {
+		t.Fatalf("push phase busy = %d network=%v cancel=%v",
+			a.busyCount.Peek(), a.busyNetwork.Peek(), a.cancelNetwork != nil)
+	}
+	a.cancelActiveWrite()
+	q.waitFor(t, "cancelled push", func() bool { return a.busyCount.Peek() == 0 })
+	if a.errorDialogOpen.Peek() {
+		t.Fatal("cancelling the push opened an error dialog")
+	}
+	if a.lastNotice.Peek() != "已取消推送，提交已保留" {
+		t.Fatalf("cancel notice = %q", a.lastNotice.Peek())
+	}
+	if got := testGit(t, root, "log", "-1", "--format=%s"); got != "feat: keep after cancel" {
+		t.Fatalf("commit after cancelled push = %q", got)
+	}
+	if commitCalls.Load() != 1 || pushCalls.Load() != 1 || onSuccess.Load() != 1 {
+		t.Fatalf("cancel calls commit=%d push=%d onSuccess=%d", commitCalls.Load(), pushCalls.Load(), onSuccess.Load())
+	}
+	q.drain()
+	if commitCalls.Load() != 1 || pushCalls.Load() != 1 {
+		t.Fatal("cancelled push repeated a step")
+	}
+}
+
+func TestPushFollowupFailureKeepsCommit(t *testing.T) {
+	root := newTestRepo(t)
+	writeTestFile(t, root, "survive.txt", "survive\n")
+	testGit(t, root, "add", "--", "survive.txt")
+	rr, err := openRepo(context.Background(), newGitRunner(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _, q := newAppTestEnv(t, appTestConfig())
+	a.repoInfo.Set(rr)
+	a.repoPath.Set(rr.Root)
+	a.repoGen.Set(1)
+	a.tabToken = 1
+	a.tabs[rr.Root] = &repoTab{Path: rr.Root, Info: rr, UI: newTabUIState()}
+	a.scheduler.Switch(1)
+	a.scheduler.Complete(1)
+
+	oldPush := pushAfterCommit
+	t.Cleanup(func() { pushAfterCommit = oldPush })
+	var pushCalls atomic.Int32
+	pushAfterCommit = func(context.Context, *app, RepoInfo, PushRequest) error {
+		pushCalls.Add(1)
+		return &GitError{Kind: ErrNetwork, Op: "push", ExitCode: 128, Stderr: "fatal: unable to access 'https://example.invalid/': Could not resolve host"}
+	}
+	var commitCalls atomic.Int32
+	a.runCommitThenPush(func(ctx context.Context) error {
+		commitCalls.Add(1)
+		return a.svc.Commit(ctx, rr, "feat: survive push failure", false)
+	}, PushRequest{Remote: "origin", Branches: []PushBranchPlan{{Local: "main", RemoteBranch: "main"}}}, nil)
+	q.waitFor(t, "push failure handled", func() bool { return a.busyCount.Peek() == 0 })
+	if !a.errorDialogOpen.Peek() || a.errorDialog.Peek().Title != "推送失败" {
+		t.Fatalf("push failure dialog = %+v open=%v", a.errorDialog.Peek(), a.errorDialogOpen.Peek())
+	}
+	if got := testGit(t, root, "log", "-1", "--format=%s"); got != "feat: survive push failure" {
+		t.Fatalf("commit lost on push failure: %q", got)
+	}
+	if a.lastNotice.Peek() != "已提交" {
+		t.Fatalf("commit success notice = %q", a.lastNotice.Peek())
+	}
+	if commitCalls.Load() != 1 || pushCalls.Load() != 1 {
+		t.Fatalf("push failure calls commit=%d push=%d", commitCalls.Load(), pushCalls.Load())
+	}
+	q.drain()
+	if commitCalls.Load() != 1 || pushCalls.Load() != 1 {
+		t.Fatal("push failure repeated commit or push")
+	}
+}
+
+func clickCommitBoxButton(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	var chosen ui.AccessInfo
+	found := false
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == "提交" && info.Bounds.H > 0 {
+			if !found || info.Bounds.Y > chosen.Bounds.Y {
+				chosen, found = info, true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no commit button found")
+	}
+	tt.ClickAt(ui.Point{X: chosen.Bounds.X + chosen.Bounds.W/2, Y: chosen.Bounds.Y + chosen.Bounds.H/2})
+}
+
+func TestImmediatePushSurvivesTabSwitch(t *testing.T) {
+	rrA := fakeRepo(filepath.Join(t.TempDir(), "alpha"))
+	rrB := fakeRepo(filepath.Join(t.TempDir(), "beta"))
+	metaA := wcTestMeta()
+	metaA.Repo = rrA
+	metaA.Changes = []Change{{Group: GroupStaged, Status: 'A', Path: "alpha.go", Key: "s\x00alpha.go"}}
+	metaB := wcTestMeta()
+	metaB.Repo = rrB
+	metaB.Changes = []Change{{Group: GroupUnstaged, Status: 'M', Path: "beta.go", Key: "u\x00beta.go"}}
+	a, _ := newViewTestApp(appTestConfig())
+	a.hooks.loadMeta = func(_ context.Context, _ *gitRunner, rr RepoInfo) (Meta, error) {
+		switch rr.Root {
+		case rrA.Root:
+			return metaA, nil
+		case rrB.Root:
+			return metaB, nil
+		}
+		return Meta{}, nil
+	}
+	a.hooks.loadHistory = func(_ context.Context, _ *gitRunner, _ RepoInfo, q HistoryQuery, limit, gen int) (LogModel, error) {
+		return LogModel{RepoGen: gen, Ref: q.Ref, Query: q, Limit: limit}, nil
+	}
+	a.hooks.loadFileDiff = func(_ context.Context, _ *gitRunner, _ RepoInfo, req DiffRequest, _, _ int, _ *diffCache) (FileDiff, error) {
+		return FileDiff{Key: diffKeyFor(req), Kind: DiffText, Old: "old\n", New: "new\n"}, nil
+	}
+	a.hooks.loadDiffPatch = func(_ context.Context, _ *gitRunner, _ RepoInfo, req DiffRequest) (DiffPatch, error) {
+		return wcTestPatch(req), nil
+	}
+	a.acceptRepo(rrA)
+	a.acceptRepo(rrB)
+	a.activateTab(rrA.Root)
+	tt := ui.NewTester(a.view, 1200, 760)
+	t.Cleanup(tt.Close)
+	waitTesterUntil(t, tt, "tab A loaded", func() bool {
+		return a.repoInfo.Peek().Root == rrA.Root && a.sidebarPick.Peek() != "" && tt.HasText("alpha.go")
+	})
+	waitTesterUntil(t, tt, "tab A identity", func() bool { return tt.HasText("Lithe Test <lithe-test@example.invalid>") })
+	a.commitMessage.Set("feat: A only")
+	a.pushImmediately.Set(true)
+	a.workcopyFilter.Set(workcopyFilterStaged)
+	tt.Frame()
+
+	oldCommit, oldPush := workcopyCommit, pushAfterCommit
+	t.Cleanup(func() { workcopyCommit, pushAfterCommit = oldCommit, oldPush })
+	commitStarted := make(chan struct{})
+	releaseCommit := make(chan struct{})
+	pushStarted := make(chan struct{})
+	releasePush := make(chan struct{})
+	var commitCalls, pushCalls atomic.Int32
+	workcopyCommit = func(context.Context, *app, RepoInfo, string, bool) error {
+		commitCalls.Add(1)
+		close(commitStarted)
+		<-releaseCommit
+		return nil
+	}
+	pushAfterCommit = func(context.Context, *app, RepoInfo, PushRequest) error {
+		pushCalls.Add(1)
+		close(pushStarted)
+		<-releasePush
+		return nil
+	}
+	clickCommitBoxButton(t, tt)
+	waitTesterUntil(t, tt, "commit phase started", func() bool {
+		select {
+		case <-commitStarted:
+			return true
+		default:
+			return false
+		}
+	})
+	if a.busyCount.Peek() != 1 || a.busyLabel.Peek() != "提交中…" || a.busyNetwork.Peek() {
+		t.Fatalf("commit phase busy = %d label=%q network=%v",
+			a.busyCount.Peek(), a.busyLabel.Peek(), a.busyNetwork.Peek())
+	}
+	if a.cancelNetwork != nil {
+		t.Fatal("commit phase exposed a cancel handle")
+	}
+
+	// Switch to B while the commit is still blocked in its hook.
+	a.activateTab(rrB.Root)
+	waitTesterUntil(t, tt, "tab B loaded during commit", func() bool {
+		return a.repoInfo.Peek().Root == rrB.Root && a.sidebarPick.Peek() != "" && tt.HasText("beta.go")
+	})
+	if tt.HasText("alpha.go") {
+		t.Fatalf("B shows A's staged file: %q", tt.Texts())
+	}
+	if a.commitMessage.Peek() != "" {
+		t.Fatalf("B shows A's draft: %q", a.commitMessage.Peek())
+	}
+	if a.busyCount.Peek() != 1 {
+		t.Fatal("switching tabs dropped the busy state")
+	}
+
+	close(releaseCommit)
+	waitTesterUntil(t, tt, "push phase after commit on hidden A", func() bool {
+		select {
+		case <-pushStarted:
+			return true
+		default:
+			return false
+		}
+	})
+	if a.busyCount.Peek() != 1 || !a.busyNetwork.Peek() || a.busyLabel.Peek() != "推送中…" {
+		t.Fatalf("push phase lost busy after hidden commit: count=%d label=%q network=%v",
+			a.busyCount.Peek(), a.busyLabel.Peek(), a.busyNetwork.Peek())
+	}
+	if commitCalls.Load() != 1 || pushCalls.Load() != 1 {
+		t.Fatalf("phase calls commit=%d push=%d", commitCalls.Load(), pushCalls.Load())
+	}
+	if tab, ok := a.tabs[rrA.Root]; !ok || !tab.AfterWrite {
+		t.Fatalf("hidden A was not marked AfterWrite: %+v ok=%v", tab, ok)
+	}
+	if tt.HasText("alpha.go") || a.commitMessage.Peek() != "" || a.selectedWCFile.Peek() != "" {
+		t.Fatalf("B shows A's result: texts=%q msg=%q sel=%q",
+			tt.Texts(), a.commitMessage.Peek(), a.selectedWCFile.Peek())
+	}
+
+	close(releasePush)
+	waitTesterUntil(t, tt, "push completed while on B", func() bool { return a.busyCount.Peek() == 0 })
+	if commitCalls.Load() != 1 || pushCalls.Load() != 1 {
+		t.Fatalf("push completed calls commit=%d push=%d", commitCalls.Load(), pushCalls.Load())
+	}
+	if a.errorDialogOpen.Peek() || a.lastNotice.Peek() != "推送完成" {
+		t.Fatalf("push completion dialog=%v notice=%q", a.errorDialogOpen.Peek(), a.lastNotice.Peek())
+	}
+
+	// The real post-commit snapshot of A has no staged file; A's own staged
+	// filter was saved with the tab and must show its no-match state.
+	metaA.Changes = []Change{{Group: GroupUnstaged, Status: 'M', Path: "left.go", Key: "u\x00left.go"}}
+	a.activateTab(rrA.Root)
+	waitTesterUntil(t, tt, "A reloaded with its saved filter", func() bool {
+		return a.repoInfo.Peek().Root == rrA.Root &&
+			a.workcopyFilter.Peek() == workcopyFilterStaged && tt.HasText("没有匹配的文件")
+	})
+	if a.commitMessage.Peek() != "" || a.amend.Peek() {
+		t.Fatalf("AfterWrite did not clear A's draft: msg=%q amend=%v", a.commitMessage.Peek(), a.amend.Peek())
+	}
+	if a.sidebarPick.Peek() != "working" {
+		t.Fatalf("A did not return to File Status: %q", a.sidebarPick.Peek())
+	}
+	if tt.HasText("alpha.go") {
+		t.Fatalf("A shows the pre-commit staged file: %q", tt.Texts())
+	}
+	if tab := a.tabs[rrA.Root]; tab.AfterWrite {
+		t.Fatal("A stayed AfterWrite after its refresh")
+	}
+	if commitCalls.Load() != 1 || pushCalls.Load() != 1 {
+		t.Fatalf("tab switch repeated commit or push: commit=%d push=%d", commitCalls.Load(), pushCalls.Load())
 	}
 }

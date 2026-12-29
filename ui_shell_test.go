@@ -657,3 +657,49 @@ func TestBusyIndicatorErrorsAndNotices(t *testing.T) {
 		q.waitFor(t, "successful write", func() bool { return a.busyCount.Peek() == 0 && called })
 	})
 }
+
+func TestToolbarCommitFocusesMessageAfterViewSwitch(t *testing.T) {
+	meta := shellTestMeta()
+	a, _ := newShellFixture(t, meta)
+	tt := ui.NewTester(a.view, 1080, 700)
+	t.Cleanup(tt.Close)
+	waitTesterUntil(t, tt, "shell loaded", func() bool {
+		return a.sidebarPick.Peek() == "working" && tt.HasText("提交信息")
+	})
+
+	// Go to History, then use the toolbar's 提交 entry. The rebuilt commit
+	// box must take the keyboard because its view did not exist at click time.
+	a.openHistoryWorkspace()
+	for i := 0; i < 4; i++ {
+		tt.Frame()
+	}
+	if tt.Focused("提交信息") {
+		t.Fatal("history showed the file-status commit box")
+	}
+	if err := tt.Click("提交"); err != nil {
+		t.Fatalf("click toolbar commit: %v", err)
+	}
+	waitTesterUntil(t, tt, "working view after toolbar commit", func() bool {
+		return a.sidebarPick.Peek() == "working" && tt.HasText("提交信息")
+	})
+	focused := false
+	for i := 0; i < 400; i++ {
+		tt.Frame()
+		if tt.Focused("提交信息") {
+			focused = true
+			break
+		}
+	}
+	if !focused {
+		t.Fatalf("commit message not focused; seen=%d seq=%d", a.commitFocusSeen, a.commitFocusSeq.Peek())
+	}
+	if a.commitFocusSeq.Peek() == 0 {
+		t.Fatal("toolbar commit did not request the message focus")
+	}
+	// The same entry while already on File Status focuses the field again.
+	a.commitFocusSeen = 0
+	a.openWorkingWorkspace()
+	waitTesterUntil(t, tt, "commit message refocused", func() bool {
+		return tt.Focused("提交信息")
+	})
+}

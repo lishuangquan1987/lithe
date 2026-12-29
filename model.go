@@ -152,6 +152,9 @@ type CommitRow struct {
 	Edges    []GraphEdge
 	IsMerge  bool
 	Overflow bool
+	// Uncommitted marks the synthetic "未提交的更改" row History puts above
+	// the log. It has no commit behind it and no decorations.
+	Uncommitted bool
 }
 
 type LogModel struct {

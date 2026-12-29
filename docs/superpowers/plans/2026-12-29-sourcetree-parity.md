@@ -664,7 +664,7 @@ git push
 `ui_diff_test.go`、`ui_shell.go`（提交入口/焦点）、`app.go`（信号）、
 新 `ui_commit.go`（提交区）如需。
 
-- [ ] **步骤 1：先写视图/交互测试**
+- [x] **步骤 1：先写视图/交互测试**
   - 固定布局/顺序：已暂存段在未暂存段上；段头有四个全量/所选按钮；文件树/
     flat 模式按钮真实切换；状态过滤和排序只改变显示。
   - 文件行复选框调用 `Stage/Unstage` 的路径正确；选择行触发 diff；
@@ -682,7 +682,7 @@ git push
     点击传 hunk fingerprint 并调用 `ApplyHunk` 写队列；确认后 `HunkDiscard`。
   - 无变更/无文件 diff 空态文案按 `docs/interactions.md`；`Untracked()/StaticEffects()`
     为空。旧测试如断言 `"工作区"` 标题要更新为新语义而不是删除覆盖。
-- [ ] **步骤 2：实现文件状态 UI**
+- [x] **步骤 2：实现文件状态 UI**
   - 顶部过滤条：`状态筛选`（全部/未暂存/已暂存/冲突）、`文件视图`（树/平铺）、
     搜索；新增 `workcopyFilter`, `workcopySort/ViewMode` 信号（内存态）和纯函数
     `filterChanges` / `sortChanges` / `buildFileTreeRows`。
@@ -734,17 +734,17 @@ git push
        推送失败显示独立错误且提交保留；`TestImmediatePushSurvivesTabSwitch` 如步骤
        1；普通 `runWrite` 的单阶段行为/旧测试不改语义。
   - 迁移现有 workcopy 测试的辅助函数到新布局；每步运行聚焦测试。
-- [ ] **步骤 3：实现可操作 hunk 面板与已选文件 diff**
+- [x] **步骤 3：实现可操作 hunk 面板与已选文件 diff**
   `diffLoaded` 对 `DiffUnstaged`/`DiffStaged` 在 `diffBody` 上半部用
   `loadDiffPatch` async 显示 hunk 列表；每 hunk 有 `暂存此块`/`取消暂存此块`/
   `丢弃此块` 按钮和确认（仅丢弃需确认）。其它来源沿用旧 `editor.DiffView`
   只读渲染。避免在 `diffLoaded` 每次刷新无谓重挂：view 以 diff key + patch 比较。
   丢弃确认打开后调用 `ApplyHunk(req, fingerprint, HunkDiscard)`，失败显示错误并
   刷新 hunk，不重试旧指纹。
-- [ ] **步骤 4：接入 History 未提交行的文件区**
+- [x] **步骤 4：接入 History 未提交行的文件区**
   History 的“未提交的更改”详情调用同一个文件列表/diff 组件（可传入 `embedded`
   参数），不调用 commitPanel；普通提交仍用 CommitDetail 文档+文件树+diff。
-- [ ] **步骤 5：运行测试、截图（亮暗）、提交**
+- [x] **步骤 5：运行测试、截图（亮暗）、提交**
 
 ```powershell
 go test -run 'Test(WorkingCopy|Workcopy|Commit|Diff|Hunk|LargeWorkcopy|WriteAcceptanceScreenshots)' -count=1 -timeout 8m .
