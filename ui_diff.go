@@ -192,6 +192,16 @@ type diffRenderKey struct {
 // diffPane is the one read-only diff area for both the working copy and
 // history. An empty request Path means no file is selected.
 func diffPane(a *app, req DiffRequest, status ChangeStatus) {
+	diffPaneFor(a, req, status, false)
+}
+
+// diffPaneReadOnly renders the same file diff without loading the hunk
+// patch, so a confirmation dialog snapshot cannot present write buttons.
+func diffPaneReadOnly(a *app, req DiffRequest, status ChangeStatus) {
+	diffPaneFor(a, req, status, true)
+}
+
+func diffPaneFor(a *app, req DiffRequest, status ChangeStatus, readOnly bool) {
 	if req.Path == "" {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			ant.Empty(ant.EmptyDescription("选择文件查看差异"))
@@ -200,7 +210,7 @@ func diffPane(a *app, req DiffRequest, status ChangeStatus) {
 	}
 	diff := a.newFileDiffAsync(req)
 	var patch *ui.Async[DiffPatch]
-	if req.Source == DiffUnstaged || req.Source == DiffStaged {
+	if !readOnly && (req.Source == DiffUnstaged || req.Source == DiffStaged) {
 		patch = a.newDiffPatchAsync(req)
 	}
 	ui.Errored(func(err error, _ func()) {
@@ -515,58 +525,6 @@ func (a *app) applyHunk(req DiffRequest, fingerprint string, action HunkAction) 
 	})
 }
 
-// hunkDiscardState is the confirmation modal of "丢弃此块". The dialog lives
-// in the shared file area so both File Status and History's uncommitted view
-// get it; only the discard action needs confirmation.
-type hunkDiscardState struct {
-	open        *ui.Signal[bool]
-	req         DiffRequest
-	fingerprint string
-	header      string
-}
-
-func newHunkDiscardState() *hunkDiscardState {
-	return &hunkDiscardState{open: ui.NewSignal(false)}
-}
-
 func (a *app) openHunkDiscard(req DiffRequest, fingerprint, header string) {
-	if a.busyCount.Peek() > 0 {
-		return
-	}
-	st := a.hunkDiscard
-	st.req, st.fingerprint, st.header = req, fingerprint, header
-	st.open.Set(true)
-}
-
-func (a *app) acceptHunkDiscard() {
-	st := a.hunkDiscard
-	if a.busyCount.Peek() > 0 {
-		return
-	}
-	req, fp := st.req, st.fingerprint
-	st.open.Set(false)
-	st.req, st.fingerprint, st.header = DiffRequest{}, "", ""
-	a.applyHunk(req, fp, HunkDiscard)
-}
-
-func (a *app) mountHunkDiscardDialog() {
-	st := a.hunkDiscard
-	if st == nil {
-		return
-	}
-	a.dialogBase(st.open, "丢弃此块", 460, func() {
-		t := ui.Untrack(ui.Current().Theme)
-		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-			ui.Text("将撤销该块在工作区的改动，且无法恢复；未暂存的其他块保持不变。").Style(
-				s.FontSize(13), s.TextColor(t.Text),
-			)
-			ui.Text(st.header).Style(
-				s.Font("monospace"), s.FontSize(12), s.TextColor(t.TextMuted), s.Width(s.Fill),
-			)
-		})
-	},
-		modalAction{label: "取消", autoFocus: true, onClick: func() { st.open.Set(false) }},
-		modalAction{label: "确认丢弃", primary: true, danger: true, onClick: func() { a.acceptHunkDiscard() },
-			disabled: func() bool { return a.busyCount.Get() > 0 }},
-	)
+	a.openDiscardHunkDialog(req, fingerprint, header)
 }

@@ -397,7 +397,6 @@ func (a *app) workingCopyChanges(meta *ui.Async[Meta]) {
 			a.selectedWCFile.Set("")
 		}
 	})
-	a.mountHunkDiscardDialog()
 	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1)).Children(func() {
 		a.workcopyToolbar()
 		ui.SplitPercent(a.workcopySplit,

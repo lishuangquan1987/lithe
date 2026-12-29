@@ -373,15 +373,15 @@ func TestHunkDiscardNeedsConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitTesterUntil(t, f.tt, "hunk loaded", func() bool { return f.tt.HasText("差异块 (1)") })
-	if _, ok := f.tt.AccessByRole(ui.RoleButton, "确认丢弃"); ok {
+	if f.a.dialogs().discardDlg.open.Peek() {
 		t.Fatal("discard confirmation is already open")
 	}
 	if err := f.tt.Click("丢弃此块"); err != nil {
 		t.Fatalf("click discard hunk: %v", err)
 	}
 	waitTesterUntil(t, f.tt, "discard confirm", func() bool {
-		_, ok := f.tt.AccessByRole(ui.RoleButton, "确认丢弃")
-		return ok
+		return f.a.dialogs().discardDlg.open.Peek() && f.a.dialogs().discardDlg.hunkMode &&
+			f.tt.HasText("将丢弃以下差异块，且无法恢复：")
 	})
 	if len(p.writes) != 0 {
 		t.Fatalf("discard ran before confirmation: %+v", p.writes)
@@ -390,7 +390,7 @@ func TestHunkDiscardNeedsConfirmation(t *testing.T) {
 		t.Fatalf("cancel discard: %v", err)
 	}
 	f.tt.Frame()
-	if _, ok := f.tt.AccessByRole(ui.RoleButton, "确认丢弃"); ok {
+	if f.a.dialogs().discardDlg.open.Peek() {
 		t.Fatal("cancel left the discard confirmation open")
 	}
 	if len(p.writes) != 0 {
@@ -401,12 +401,9 @@ func TestHunkDiscardNeedsConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitTesterUntil(t, f.tt, "discard confirm again", func() bool {
-		_, ok := f.tt.AccessByRole(ui.RoleButton, "确认丢弃")
-		return ok
+		return f.a.dialogs().discardDlg.open.Peek() && f.a.dialogs().discardDlg.hunkMode
 	})
-	if err := f.tt.Click("确认丢弃"); err != nil {
-		t.Fatalf("confirm discard: %v", err)
-	}
+	clickRoleButton(t, f.tt, "丢弃更改")
 	if len(p.writes) != 1 || p.writes[0].op != "hunk-discard" {
 		t.Fatalf("discard write = %+v", p.writes)
 	}

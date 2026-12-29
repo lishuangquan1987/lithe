@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -34,28 +33,42 @@ type dialogController struct {
 	// running git on the UI thread.
 	lastMeta Meta
 
-	branch       *branchDialogState
-	discard      *confirmDialogState
-	untracked    *confirmDialogState
-	deleteBranch *confirmDialogState
-	forceDelete  *confirmDialogState
-	dropStash    *confirmDialogState
+	branch    *branchDialogState
+	untracked *confirmDialogState
+	dropStash *confirmDialogState
 
 	historyCheckout   *confirmDialogState
-	historyMerge      *confirmDialogState
 	historyRebase     *confirmDialogState
 	historyCherryPick *confirmDialogState
 	historyRevert     *confirmDialogState
 	reset             *resetDialogState
 	tag               *tagDialogState
+
+	pull       *pullDialogState
+	push       *pushDialogState
+	fetch      *fetchDialogState
+	merge      *mergeDialogState
+	stash      *stashDialogState
+	discardDlg *discardDialogState
 }
 
 type branchDialogState struct {
-	open       *ui.Signal[bool]
-	name       *ui.Signal[string]
-	err        *ui.Signal[string]
-	startLabel *ui.Signal[string]
-	start      string
+	open        *ui.Signal[bool]
+	tab         *ui.Signal[int]
+	name        *ui.Signal[string]
+	err         *ui.Signal[string]
+	startLabel  *ui.Signal[string]
+	startKind   *ui.Signal[string]
+	commitHash  *ui.Signal[string]
+	start       string
+	checkout    *ui.Signal[bool]
+	forceDelete *ui.Signal[bool]
+	deleteErr   *ui.Signal[string]
+	rev         *ui.Signal[int]
+	deleteRows  []branchDeleteRow
+	meta        Meta
+	rr          RepoInfo
+	probe       commitObjectProbe
 	// focusName lets a validation failure put the caret back in the field.
 	focusName func()
 }
@@ -63,13 +76,9 @@ type branchDialogState struct {
 type confirmKind uint8
 
 const (
-	kindDiscard confirmKind = iota
-	kindDeleteUntracked
-	kindDeleteBranch
-	kindForceDeleteBranch
+	kindDeleteUntracked confirmKind = iota
 	kindStashDrop
 	kindHistoryCheckout
-	kindHistoryMerge
 	kindHistoryRebase
 	kindHistoryCherryPick
 	kindHistoryRevert
@@ -79,7 +88,6 @@ type historyOpKind uint8
 
 const (
 	histOpCheckout historyOpKind = iota
-	histOpMerge
 	histOpRebase
 	histOpCherryPick
 	histOpRevert
@@ -125,21 +133,12 @@ func newHistoryConfirmState(kind confirmKind, title, ok string) *confirmDialogSt
 
 func newDialogController(a *app) *dialogController {
 	return &dialogController{
-		a: a,
-		branch: &branchDialogState{
-			open:       ui.NewSignal(false),
-			name:       ui.NewSignal(""),
-			err:        ui.NewSignal(""),
-			startLabel: ui.NewSignal(""),
-		},
-		discard:      newConfirmDialogState(kindDiscard, "丢弃改动", "丢弃"),
-		untracked:    newConfirmDialogState(kindDeleteUntracked, "删除文件", "删除"),
-		deleteBranch: newConfirmDialogState(kindDeleteBranch, "删除分支", "删除"),
-		forceDelete:  newConfirmDialogState(kindForceDeleteBranch, "强制删除分支", "强制删除"),
-		dropStash:    newConfirmDialogState(kindStashDrop, "删除贮藏", "删除"),
+		a:         a,
+		branch:    newBranchDialogState(),
+		untracked: newConfirmDialogState(kindDeleteUntracked, "删除文件", "删除"),
+		dropStash: newConfirmDialogState(kindStashDrop, "删除贮藏", "删除"),
 
 		historyCheckout:   newHistoryConfirmState(kindHistoryCheckout, "检出此提交", "检出"),
-		historyMerge:      newHistoryConfirmState(kindHistoryMerge, "合并到当前分支", "合并"),
 		historyRebase:     newHistoryConfirmState(kindHistoryRebase, "将当前分支变基到所选提交", "变基"),
 		historyCherryPick: newHistoryConfirmState(kindHistoryCherryPick, "拣选提交", "拣选"),
 		historyRevert:     newHistoryConfirmState(kindHistoryRevert, "回退提交", "回退"),
@@ -148,12 +147,13 @@ func newDialogController(a *app) *dialogController {
 			mode: ui.NewSignal("mixed"),
 			ack:  ui.NewSignal(false),
 		},
-		tag: &tagDialogState{
-			open:    ui.NewSignal(false),
-			name:    ui.NewSignal(""),
-			message: ui.NewSignal(""),
-			err:     ui.NewSignal(""),
-		},
+		tag:        newTagDialogState(),
+		pull:       newPullDialogState(),
+		push:       newPushDialogState(),
+		fetch:      newFetchDialogState(),
+		merge:      newMergeDialogState(),
+		stash:      newStashDialogState(),
+		discardDlg: newDiscardDialogState(),
 	}
 }
 
@@ -165,24 +165,98 @@ func (d *dialogController) noteMeta(m Meta) {
 
 // --- create branch -----------------------------------------------------------
 
+func newBranchDialogState() *branchDialogState {
+	return &branchDialogState{
+		open:        ui.NewSignal(false),
+		tab:         ui.NewSignal(0),
+		name:        ui.NewSignal(""),
+		err:         ui.NewSignal(""),
+		startLabel:  ui.NewSignal(""),
+		startKind:   ui.NewSignal("working"),
+		commitHash:  ui.NewSignal(""),
+		checkout:    ui.NewSignal(true),
+		forceDelete: ui.NewSignal(false),
+		deleteErr:   ui.NewSignal(""),
+		rev:         ui.NewSignal(0),
+		probe:       newCommitObjectProbe(),
+	}
+}
+
+func prepareBranchDialog(d *dialogController, m Meta) {
+	b := d.branch
+	rr := m.Repo
+	if rr.Root == "" {
+		rr = d.a.repoInfo.Peek()
+	}
+	b.meta, b.rr = m, rr
+	b.tab.Set(0)
+	b.name.Set("")
+	b.err.Set("")
+	b.startLabel.Set(branchDialogStartLabel(m, ""))
+	b.startKind.Set("working")
+	b.commitHash.Set("")
+	b.start = ""
+	b.checkout.Set(true)
+	b.forceDelete.Set(false)
+	b.deleteErr.Set("")
+	b.deleteRows = buildBranchDeleteRows(m)
+	b.probe.clear()
+	b.rev.Set(b.rev.Peek() + 1)
+}
+
+func branchCommitProbeReason(b *branchDialogState) string {
+	if b.startKind.Get() != "commit" {
+		return ""
+	}
+	hash := strings.TrimSpace(b.commitHash.Get())
+	if _, err := checkedRevisionArg("create-branch", hash); err != nil {
+		return ""
+	}
+	return commitProbeReason(&b.probe, hash, b.rr.Root)
+}
+
 // openCreateBranchDialog is the hook the shell and sidebar call. start is ""
 // for the current HEAD, or a branch/tag/remote name.
 func openCreateBranchDialog(a *app, start string) {
 	d := a.dialogs()
 	m := d.lastMeta
 	if m.Repo.Root == "" {
-		m = Meta{Repo: a.repoInfo.Peek(), Branch: a.dialogs().lastMeta.Branch}
+		m = Meta{Repo: a.repoInfo.Peek(), Branch: d.lastMeta.Branch}
 	}
-	d.openBranch(start, branchDialogStartLabel(m, start))
+	prepareBranchDialog(d, m)
+	b := d.branch
+	b.startLabel.Set(branchDialogStartLabel(m, start))
+	if start != "" {
+		b.startKind.Set("commit")
+		b.commitHash.Set(start)
+		b.start = start
+	}
+	b.open.Set(true)
 }
 
-func (d *dialogController) openBranch(start, label string) {
-	b := d.branch
-	b.start = start
-	b.startLabel.Set(label)
-	b.name.Set("")
-	b.err.Set("")
-	b.open.Set(true)
+// branchDialogCreatePlan maps the radio choice to the service arguments. The
+// default working-copy choice passes an empty start (git uses HEAD).
+func branchDialogCreatePlan(name, startKind, commitHash string, checkout bool, m Meta) (branchName, start string, checkOut bool, reason string) {
+	branchName = strings.TrimSpace(name)
+	if msg := branchDialogNameError(branchName, m); msg != "" {
+		return "", "", false, msg
+	}
+	if startKind == "commit" {
+		hash := strings.TrimSpace(commitHash)
+		if hash == "" {
+			return "", "", false, "请输入指定的提交"
+		}
+		if _, err := checkedRevisionArg("create-branch", hash); err != nil {
+			return "", "", false, "指定的提交无效：请输入提交哈希或引用"
+		}
+		start = hash
+	}
+	return branchName, start, checkout, ""
+}
+
+func branchDialogCreateBlockReason(name, startKind, commitHash string, m Meta) string {
+	_, _, _, reason := branchDialogCreatePlan(name, startKind, commitHash, true, m)
+	return reason
 }
 
 // branchDialogStartLabel is the read-only "起点" text of the create-branch
@@ -219,11 +293,17 @@ func shortSubject(subject string, max int) string {
 // keeps the commit hash as the git start and shows its short hash and subject.
 func openBranchFromCommit(a *app, hash, subject string) {
 	d := a.dialogs()
+	prepareBranchDialog(d, d.lastMeta)
 	label := "提交 " + shortHashLabel(hash)
 	if s := shortSubject(subject, 40); s != "" {
 		label += " · " + s
 	}
-	d.openBranch(hash, label)
+	b := d.branch
+	b.startLabel.Set(label)
+	b.startKind.Set("commit")
+	b.commitHash.Set(hash)
+	b.start = hash
+	b.open.Set(true)
 }
 
 // openBranchDialogForCommit is the method form for views that have an app.
@@ -261,50 +341,63 @@ func branchDialogNameError(name string, m Meta) string {
 // validation failure keeps the modal open; a service failure also keeps the
 // name so the user can correct it after closing the error dialog.
 func (a *app) submitCreateBranch() {
-	d := a.dialogs()
-	b := d.branch
+	b := a.dialogs().branch
 	if a.busyCount.Peek() > 0 {
 		b.open.Set(true)
 		return
 	}
-	name := strings.TrimSpace(b.name.Peek())
-	m := d.lastMeta
-	if msg := branchDialogNameError(name, m); msg != "" {
-		b.err.Set(msg)
+	name, start, checkout, reason := branchDialogCreatePlan(b.name.Peek(), b.startKind.Peek(),
+		b.commitHash.Peek(), b.checkout.Peek(), b.meta)
+	if reason != "" {
+		b.err.Set(reason)
 		b.open.Set(true)
-		if b.focusName != nil {
+		if b.focusName != nil && strings.TrimSpace(b.name.Peek()) == "" {
 			b.focusName()
 		}
 		return
 	}
-	b.err.Set("")
-	// The Modal's OK handler already closed open; keep it open while the
-	// write runs so the confirm button is visibly disabled and input stays.
-	b.open.Set(true)
-
-	rr := m.Repo
-	if rr.Root == "" {
-		rr = a.repoInfo.Peek()
+	if branchCommitProbeReason(b) != "" {
+		// The probe owns this temporary reason. Keeping it out of b.err means
+		// its result (loading → ok/error) always shows the current truth.
+		b.open.Set(true)
+		return
 	}
-	start := b.start
-	a.runWrite("create-branch", "创建分支中…", false, func() {
+	b.err.Set("")
+	b.open.Set(true)
+	rr := b.rr
+	a.runWriteResult("create-branch", "创建分支中…", false, func(err error, sameActivation bool) {
+		if !sameActivation {
+			a.notifyStaleWrite("create-branch", rr.Root, err)
+			return
+		}
+		if err != nil {
+			a.reportDialogOpError(b.open, b.err, "创建分支", err)
+			return
+		}
 		b.name.Set("")
 		b.err.Set("")
-		b.start = ""
 		b.startLabel.Set("")
+		b.commitHash.Set("")
 		b.open.Set(false)
 		a.notifySuccess("已创建分支 " + name)
 	}, func(ctx context.Context) error {
-		return a.svc.CreateBranch(ctx, rr, name, start)
+		return a.hooks.createBranchEx(ctx, a.svc, rr, name, start, checkout)
 	})
 }
 
-func (a *app) resetBranchDialog() {
-	b := a.dialogs().branch
-	b.name.Set("")
-	b.err.Set("")
-	b.start = ""
-	b.startLabel.Set("")
+func branchDialogStartText(b *branchDialogState) string {
+	if b.startKind.Get() == "commit" {
+		hash := strings.TrimSpace(b.commitHash.Get())
+		if hash == "" {
+			return "指定的提交（未输入）"
+		}
+		stored := b.startLabel.Get()
+		if stored != "" && strings.Contains(stored, shortHashLabel(hash)) {
+			return stored
+		}
+		return "指定的提交 " + hash
+	}
+	return branchDialogStartLabel(b.meta, "")
 }
 
 // dialogWidthUnits converts a DIP width to ant.ModalWidth's theme units. The
@@ -321,31 +414,150 @@ func dialogWidthUnits(dip float32) float32 {
 func (a *app) mountBranchDialog() {
 	b := a.dialogs().branch
 	t := ui.Untrack(ui.Current().Theme)
-	ui.Watch(b.open.Get, func(now, was bool) {
-		if !now && was {
-			a.resetBranchDialog()
+	ui.Watch(func() commitProbeKey {
+		return commitProbeKey{Open: b.open.Get(), RepoRoot: b.rr.Root,
+			Kind: b.startKind.Get(), Rev: strings.TrimSpace(b.commitHash.Get())}
+	}, func(now, _ commitProbeKey) {
+		if !now.Open || now.Kind != "commit" || now.Rev == "" {
+			b.probe.clear()
+			return
 		}
+		a.refreshCommitObjectProbe(&b.probe, b.rr, now.Rev)
 	})
-	a.dialogBase(b.open, "创建分支", 440, func() {
+	blockedCreate := func() bool {
+		return a.busyCount.Get() > 0 ||
+			branchDialogCreateBlockReason(b.name.Get(), b.startKind.Get(), b.commitHash.Get(), b.meta) != "" ||
+			branchCommitProbeReason(b) != ""
+	}
+	blockedDelete := func() bool {
+		return a.busyCount.Get() > 0 || len(selectedBranchDeleteRows(b.deleteRows)) == 0
+	}
+	createReason := func() string {
+		if b.err.Get() != "" {
+			return b.err.Get()
+		}
+		if reason := branchDialogCreateBlockReason(b.name.Get(), b.startKind.Get(), b.commitHash.Get(), b.meta); reason != "" {
+			return reason
+		}
+		return branchCommitProbeReason(b)
+	}
+	deleteReason := func() string {
+		if b.deleteErr.Get() != "" {
+			return b.deleteErr.Get()
+		}
+		return branchDeleteBlockReason(len(selectedBranchDeleteRows(b.deleteRows)))
+	}
+	a.dialogBase(b.open, "分支", 680, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-			ui.Text("分支名称").Style(s.FontSize(13), s.TextColor(t.Text))
-			// ant.TextInput's outer frame is not focusable and the library
-			// does not expose its inner field; use MyGo's primitive field for
-			// the one field that must autofocus and keep the caret on an error.
-			input := ui.TextInput(b.name).OnSubmit(func() { a.submitCreateBranch() })
-			input.Label("分支名称").Placeholder("例如 feature/login").Style(s.Width(s.Fill))
-			input.AutoFocus()
-			b.focusName = func() { input.Focus() }
-			ui.Show(func() bool { return b.err.Get() != "" }, func() {
-				ui.Text(func() string { return b.err.Get() }).Style(s.FontSize(12), s.TextColor(t.Danger))
+			ant.Tabs(b.tab, []ant.TabItem{ant.Tab("新分支"), ant.Tab("删除分支")},
+				ant.TabsOnChange(func(int) { b.err.Set(""); b.deleteErr.Set("") }))
+			ui.DynamicOn(func() int { _ = b.rev.Get(); return b.tab.Get() }, func(tab int) {
+				if tab == 1 {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+							ui.Text("分支名").Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Width(420))
+							ui.Text("类型").Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Width(80))
+						})
+						ui.DynamicOn(func() int { return b.rev.Get() }, func(int) {
+							ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+								for _, row := range b.deleteRows {
+									row := row
+									ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+										box := ant.Checkbox(row.checked, "", ant.AriaLabel("选择分支 "+row.Name))
+										box.Disabled(func() bool { return a.busyCount.Get() > 0 || row.Current })
+										ui.Text(row.Name).Style(s.Font("monospace"), s.FontSize(12),
+											s.TextColor(t.Text), s.Width(420), s.SingleLine(true)).Tooltip(row.Name)
+										ui.Text(func() string {
+											if row.Current {
+												return "本地（当前）"
+											}
+											if row.Kind == RefRemoteBranch {
+												return "远端"
+											}
+											return "本地"
+										}).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Width(80))
+									})
+								}
+								if len(b.deleteRows) == 0 {
+									ui.Text("没有可删除的分支").Style(s.FontSize(12), s.TextColor(t.TextMuted))
+								}
+							})
+						})
+						ant.Checkbox(b.forceDelete, "忽略合并状态强行删除")
+						ui.Text("当前分支不能删除。删除未合并的本地分支会先被拒绝；勾选“忽略合并状态强行删除”会永久丢失该分支独有的提交。远端分支删除使用真实的 push --delete。").
+							Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Width(s.Fill))
+						ui.Show(func() bool { return deleteReason() != "" }, func() {
+							ui.Text(deleteReason).Style(s.FontSize(12), s.TextColor(t.Danger))
+						})
+					})
+					return
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+					ui.Text(func() string {
+						name := b.meta.Branch.Name
+						if name == "" {
+							name = "HEAD"
+						}
+						return "当前分支：" + name
+					}).Style(s.FontSize(13), s.TextColor(t.Text))
+					ui.Text("新分支：").Style(s.FontSize(13), s.TextColor(t.Text))
+					// MyGo's primitive field is the one that can autofocus and
+					// reclaim the caret after a validation failure.
+					input := ui.TextInput(b.name).OnSubmit(func() { a.submitCreateBranch() })
+					input.Label("新分支").Placeholder("例如 feature/login").Style(s.Width(s.Fill))
+					input.AutoFocus()
+					b.focusName = func() { input.Focus() }
+					ui.Text(func() string {
+						name := strings.TrimSpace(b.name.Get())
+						if name == "" {
+							name = "<新分支>"
+						}
+						target := "当前分支 " + b.meta.Branch.Name + " 的提交 " + shortHashLabel(b.meta.Branch.OID)
+						if b.startKind.Get() == "commit" {
+							target = "指定的提交 " + b.commitHash.Get()
+						}
+						return "Preview：基于 " + target + " 创建新分支 " + name
+					}).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Width(s.Fill))
+					ui.Text("提交").Style(s.FontSize(13), s.TextColor(t.Text))
+					ant.Radio(b.startKind, "working", "工作副本原本")
+					ant.Radio(b.startKind, "commit", "指定的提交：")
+					ui.Show(func() bool { return b.startKind.Get() == "commit" }, func() {
+						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+							hash := ui.TextInput(b.commitHash)
+							hash.Label("指定的提交").Placeholder("输入提交哈希或引用")
+							hash.Style(s.Width(s.Fill))
+							browse := ant.Button("…", ant.OnClick(func() {
+								if h := strings.TrimSpace(a.selectedCommit.Peek()); h != "" {
+									b.commitHash.Set(h)
+									return
+								}
+								b.err.Set("请先在 History 中选择一个提交，再回来点击“…”")
+							}))
+							browse.Label("浏览提交")
+						})
+					})
+					ant.Checkbox(b.checkout, "检出新分支")
+					ui.Text(func() string { return "起点：" + branchDialogStartText(b) }).
+						Style(s.FontSize(12), s.TextColor(t.TextMuted))
+					ui.Show(func() bool { return createReason() != "" }, func() {
+						ui.Text(createReason).Style(s.FontSize(12), s.TextColor(t.Danger))
+					})
+					ui.Show(func() bool {
+						return b.startKind.Get() == "commit" && b.probe.state.Get() == "error"
+					}, func() {
+						ant.Button("重试", ant.ButtonText(), ant.Size(ant.Small), ant.OnClick(func() {
+							a.refreshCommitObjectProbe(&b.probe, b.rr, strings.TrimSpace(b.commitHash.Get()))
+						}))
+					})
+				})
 			})
-			ui.Text(func() string { return "起点：" + b.startLabel.Get() }).
-				Style(s.FontSize(12), s.TextColor(t.TextMuted))
 		})
 	},
-		modalAction{label: "取消", onClick: func() { b.open.Set(false) }},
-		modalAction{label: "创建", primary: true, onClick: func() { a.submitCreateBranch() },
-			disabled: func() bool { return a.busyCount.Get() > 0 }},
+		modalAction{label: "取消", onClick: func() { a.cancelDialogNetwork(b.open) }},
+		modalAction{label: "创建分支", primary: true, onClick: func() { a.submitCreateBranch() },
+			disabled: blockedCreate, visible: func() bool { return b.tab.Get() == 0 }},
+		modalAction{label: "删除分支", primary: true, danger: true, onClick: func() { a.submitDeleteBranchDialog() },
+			disabled: blockedDelete, visible: func() bool { return b.tab.Get() == 1 }},
 	)
 }
 
@@ -382,6 +594,7 @@ type modalAction struct {
 	disabled  func() bool
 	onClick   func()
 	autoFocus bool
+	visible   func() bool
 }
 
 func (a *app) dialogBase(open *ui.Signal[bool], title string, widthDIP float32, body func(), actions ...modalAction) {
@@ -405,19 +618,27 @@ func (a *app) dialogBase(open *ui.Signal[bool], title string, widthDIP float32, 
 			scroll.Children(body)
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(t.Space(2))).Children(func() {
 				for _, act := range actions {
-					opts := []ant.ControlOption{ant.OnClick(act.onClick)}
-					if act.primary {
-						opts = append(opts, ant.Primary())
+					act := act
+					build := func() {
+						opts := []ant.ControlOption{ant.OnClick(act.onClick)}
+						if act.primary {
+							opts = append(opts, ant.Primary())
+						}
+						if act.danger {
+							opts = append(opts, ant.Danger())
+						}
+						btn := ant.Button(act.label, opts...)
+						if act.disabled != nil {
+							btn.Disabled(act.disabled)
+						}
+						if act.autoFocus {
+							btn.AutoFocus()
+						}
 					}
-					if act.danger {
-						opts = append(opts, ant.Danger())
-					}
-					btn := ant.Button(act.label, opts...)
-					if act.disabled != nil {
-						btn.Disabled(act.disabled)
-					}
-					if act.autoFocus {
-						btn.AutoFocus()
+					if act.visible != nil {
+						ui.Show(act.visible, build)
+					} else {
+						build()
 					}
 				}
 			})
@@ -436,19 +657,6 @@ func (a *app) acceptConfirm(st *confirmDialogState) {
 	st.open.Set(true)
 	rr := st.rr
 	switch st.kind {
-	case kindDiscard:
-		paths := append([]string(nil), st.paths...)
-		a.runWrite("discard", "丢弃改动中…", false, func() {
-			st.open.Set(false)
-			st.paths = nil
-			a.notifySuccess("已丢弃改动")
-		}, func(ctx context.Context) error {
-			err := a.svc.Discard(ctx, rr, paths)
-			if err != nil {
-				a.post(func() { st.open.Set(false) })
-			}
-			return err
-		})
 	case kindDeleteUntracked:
 		paths := append([]string(nil), st.paths...)
 		a.runWrite("delete-untracked", "删除中…", false, func() {
@@ -462,10 +670,6 @@ func (a *app) acceptConfirm(st *confirmDialogState) {
 			}
 			return err
 		})
-	case kindDeleteBranch:
-		a.deleteBranchWrite(st, false)
-	case kindForceDeleteBranch:
-		a.deleteBranchWrite(st, true)
 	case kindStashDrop:
 		selector := st.stash.Selector
 		a.runWrite("stash-drop", "正在删除贮藏…", false, func() {
@@ -484,12 +688,6 @@ func (a *app) acceptConfirm(st *confirmDialogState) {
 		a.historyConfirmWrite(st, "checkout", "检出中…", "已检出提交 "+shortHashLabel(rev),
 			func(ctx context.Context, rr RepoInfo, rev string) error {
 				return a.svc.CheckoutCommit(ctx, rr, rev)
-			})
-	case kindHistoryMerge:
-		rev := st.rev
-		a.historyConfirmWrite(st, "merge", "合并中…", "已合并 "+shortHashLabel(rev),
-			func(ctx context.Context, rr RepoInfo, rev string) error {
-				return a.svc.Merge(ctx, rr, rev, MergeOptions{})
 			})
 	case kindHistoryRebase:
 		rev := st.rev
@@ -551,8 +749,6 @@ func (a *app) confirmHistoryOp(m Meta, kind historyOpKind, row CommitRow) {
 	switch kind {
 	case histOpCheckout:
 		st = d.historyCheckout
-	case histOpMerge:
-		st = d.historyMerge
 	case histOpRebase:
 		st = d.historyRebase
 	case histOpCherryPick:
@@ -584,8 +780,6 @@ func historyOpIntro(m Meta, kind historyOpKind, row CommitRow) string {
 	switch kind {
 	case histOpCheckout:
 		return "检出提交 " + short + " 会进入分离 HEAD 状态；若工作区改动会被覆盖，Git 将拒绝检出。"
-	case histOpMerge:
-		return "将提交 " + short + " 合并到当前分支 " + branch + "。"
 	case histOpRebase:
 		return "将当前分支 " + branch + " 变基到提交 " + short + "。"
 	case histOpCherryPick:
@@ -595,92 +789,6 @@ func historyOpIntro(m Meta, kind historyOpKind, row CommitRow) string {
 	default:
 		return ""
 	}
-}
-
-// deleteBranchWrite runs `git branch -d` (or -D) through runWrite. The
-// ordinary failure ErrBranchUnmerged is a workflow outcome, not an error: the
-// wrapper returns nil for it and the success callback opens the second
-// confirmation modal. The service's ErrBranchUnmerged carries no UI-parsed
-// stderr; all the decision uses is the classified kind.
-func (a *app) deleteBranchWrite(st *confirmDialogState, force bool) {
-	name, rr := st.name, st.rr
-	label := "删除分支中…"
-	if !force {
-		var unmerged atomic.Bool
-		a.runWrite("delete-branch", label, false, func() {
-			st.open.Set(false)
-			if unmerged.Load() {
-				a.openForceDeleteBranch(rr, name)
-				return
-			}
-			a.notifySuccess("已删除分支 " + name)
-		}, func(ctx context.Context) error {
-			err := a.svc.DeleteBranch(ctx, rr, name, false)
-			if err == nil {
-				return nil
-			}
-			if kind, _ := gitErrorKind(err); kind == ErrBranchUnmerged {
-				unmerged.Store(true)
-				return nil
-			}
-			a.post(func() { st.open.Set(false) })
-			return err
-		})
-		return
-	}
-	a.runWrite("delete-branch", label, false, func() {
-		st.open.Set(false)
-		a.notifySuccess("已删除分支 " + name)
-	}, func(ctx context.Context) error {
-		err := a.svc.DeleteBranch(ctx, rr, name, true)
-		if err != nil {
-			a.post(func() { st.open.Set(false) })
-		}
-		return err
-	})
-}
-
-func confirmDeleteBranchDialog(a *app, name string) {
-	if a.busyCount.Peek() > 0 || strings.TrimSpace(name) == "" {
-		return
-	}
-	d := a.dialogs()
-	rr := d.lastMeta.Repo
-	if rr.Root == "" {
-		rr = a.repoInfo.Peek()
-	}
-	st := d.deleteBranch
-	st.rr = rr
-	st.name = name
-	st.paths = nil
-	st.intro.Set("确定删除分支 " + name + "？")
-	st.lines.Set(nil)
-	st.open.Set(true)
-}
-
-func (a *app) openForceDeleteBranch(rr RepoInfo, name string) {
-	d := a.dialogs()
-	st := d.forceDelete
-	st.rr = rr
-	st.name = name
-	st.paths = nil
-	st.intro.Set("分支 " + name + " 尚未合并到当前分支。强制删除后，它独有的提交将不再被任何分支引用（只能通过 reflog 找回，且不保证永久保留）。")
-	st.lines.Set(nil)
-	st.open.Set(true)
-}
-
-func confirmDiscardDialog(a *app, rr RepoInfo, paths []string) {
-	if len(paths) == 0 {
-		return
-	}
-	d := a.dialogs()
-	st := d.discard
-	st.rr = rr
-	st.name = ""
-	st.paths = append([]string(nil), paths...)
-	st.intro.Set("将丢弃以下文件中尚未暂存的内容，且无法恢复：")
-	st.lines.Set(confirmListLines(paths))
-	st.open.Set(true)
 }
 
 func confirmDeleteUntrackedDialog(a *app, rr RepoInfo, paths []string) {
@@ -821,123 +929,6 @@ func (a *app) acceptHistoryReset() {
 	})
 }
 
-type tagDialogState struct {
-	open      *ui.Signal[bool]
-	name      *ui.Signal[string]
-	message   *ui.Signal[string]
-	err       *ui.Signal[string]
-	rr        RepoInfo
-	rev       string
-	label     string
-	meta      Meta
-	focusName func()
-}
-
-func tagDialogNameError(name string, m Meta) string {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return "请输入标签名称"
-	}
-	if msg := tagNameError(name); msg != "" {
-		return msg
-	}
-	for _, ref := range m.Refs {
-		if ref.Kind == RefTag && ref.Name == name {
-			return "标签已存在"
-		}
-	}
-	return ""
-}
-
-func (a *app) openTagDialogForCommit(m Meta, row CommitRow) {
-	if a.busyCount.Peek() > 0 || row.Hash == "" {
-		return
-	}
-	d := a.dialogs()
-	st := d.tag
-	rr := m.Repo
-	if rr.Root == "" {
-		rr = a.repoInfo.Peek()
-	}
-	st.rr = rr
-	st.rev = row.Hash
-	st.meta = m
-	st.label = "提交 " + shortHashLabel(row.Hash)
-	if sub := shortSubject(row.Subject, 40); sub != "" {
-		st.label += " · " + sub
-	}
-	st.name.Set("")
-	st.message.Set("")
-	st.err.Set("")
-	st.open.Set(true)
-}
-
-func (a *app) mountTagDialog() {
-	st := a.dialogs().tag
-	t := ui.Untrack(ui.Current().Theme)
-	a.dialogBase(st.open, "标签", 440, func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-			ui.Text(func() string { return "目标：" + st.label }).
-				Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Width(s.Fill))
-			ui.Text("标签名称").Style(s.FontSize(13), s.TextColor(t.Text))
-			name := ui.TextInput(st.name).OnSubmit(func() { a.submitTagDialog() })
-			name.Label("标签名称").Placeholder("例如 v1.0.0").Style(s.Width(s.Fill))
-			name.AutoFocus()
-			st.focusName = func() { name.Focus() }
-			ui.Show(func() bool { return st.err.Get() != "" }, func() {
-				ui.Text(func() string { return st.err.Get() }).Style(s.FontSize(12), s.TextColor(t.Danger))
-			})
-			ui.Text("标签说明（留空为轻量标签）").Style(s.FontSize(13), s.TextColor(t.Text))
-			area := ui.TextArea(st.message)
-			area.Label("标签说明（留空为轻量标签）")
-			area.Placeholder("附注标签的说明")
-			area.Style(s.Width(s.Fill))
-		})
-	},
-		modalAction{label: "取消", onClick: func() {
-			st.open.Set(false)
-			st.name.Set("")
-			st.message.Set("")
-			st.err.Set("")
-		}},
-		modalAction{label: "添加标签", primary: true, onClick: func() { a.submitTagDialog() },
-			disabled: func() bool {
-				return a.busyCount.Get() > 0 || strings.TrimSpace(st.name.Get()) == ""
-			}},
-	)
-}
-
-func (a *app) submitTagDialog() {
-	st := a.dialogs().tag
-	if a.busyCount.Peek() > 0 {
-		st.open.Set(true)
-		return
-	}
-	name := strings.TrimSpace(st.name.Peek())
-	if msg := tagDialogNameError(name, st.meta); msg != "" {
-		st.err.Set(msg)
-		st.open.Set(true)
-		if st.focusName != nil {
-			st.focusName()
-		}
-		return
-	}
-	st.err.Set("")
-	st.open.Set(true)
-	message := strings.TrimSpace(st.message.Peek())
-	opts := TagOptions{Name: name, Target: st.rev, Message: message, Lightweight: message == ""}
-	rr := st.rr
-	a.runWrite("tag", "正在创建标签…", false, func() {
-		st.open.Set(false)
-		st.name.Set("")
-		st.message.Set("")
-		st.err.Set("")
-		a.notifySuccess("已创建标签 " + name)
-	}, func(ctx context.Context) error {
-		return a.hooks.createTag(ctx, a.svc, rr, opts)
-	})
-}
-
 // --- error details modal ------------------------------------------------------
 
 func (a *app) mountErrorDialog() {
@@ -1058,26 +1049,28 @@ func (a *app) mountDialogs() {
 	a.mountErrorDialog()
 	a.mountBranchDialog()
 	d := a.dialogs()
-	a.mountConfirmDialog(d.discard)
 	a.mountConfirmDialog(d.untracked)
-	a.mountConfirmDialog(d.deleteBranch)
-	a.mountConfirmDialog(d.forceDelete)
 	a.mountConfirmDialog(d.dropStash)
 	a.mountConfirmDialog(d.historyCheckout)
-	a.mountConfirmDialog(d.historyMerge)
 	a.mountConfirmDialog(d.historyRebase)
 	a.mountConfirmDialog(d.historyCherryPick)
 	a.mountConfirmDialog(d.historyRevert)
 	a.mountHistoryResetDialog()
 	a.mountTagDialog()
+	a.mountPullDialog()
+	a.mountPushDialog()
+	a.mountFetchDialog()
+	a.mountMergeDialog()
+	a.mountStashDialog()
+	a.mountDiscardDialog()
 }
 
 func init() {
 	// The sidebar and workcopy files declare these hook variables; this file
 	// supplies the implementations task 20 owns.
 	openBranchDialog = openCreateBranchDialog
-	confirmDeleteBranch = confirmDeleteBranchDialog
-	confirmDiscardChanges = confirmDiscardDialog
+	confirmDeleteBranch = openDeleteBranchDialog
+	confirmDiscardChanges = openDiscardDialogForPaths
 	confirmDeleteUntracked = confirmDeleteUntrackedDialog
 	confirmStashDrop = confirmDropStashDialog
 
@@ -1086,4 +1079,12 @@ func init() {
 	// hook variables after init.
 	openPathFunc = platformOpenPath
 	revealPathFunc = platformRevealPath
+
+	parityDialogs.Pull = openPullDialog
+	parityDialogs.Push = openPushDialog
+	parityDialogs.Fetch = openFetchDialog
+	parityDialogs.Merge = openMergeDialog
+	parityDialogs.Stash = openStashDialog
+	parityDialogs.Discard = openDiscardDialog
+	parityDialogs.Tag = openTagDialog
 }

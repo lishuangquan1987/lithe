@@ -818,7 +818,7 @@ git push
 `app.go`（hooks 不增加未经测试的抽象）。对话框控制器沿用现有
 `dialogController`/`ui.Signal` 模式。
 
-- [ ] **步骤 1：先写每个对话框的字段与可用性纯函数测试**
+- [x] **步骤 1：先写每个对话框的字段与可用性纯函数测试**
   按任务 5 的请求类型逐一写最小构造/校验函数：
   - Pull 默认 `CommitMerge=true`，参数映射；Remote/Branch 空时禁用 `拉取`。
   - Push 默认仅当前分支、`Track`/远程分支映射、AllTags/Force 二次确认；
@@ -832,7 +832,7 @@ git push
   - Reset 三模式（Hard 强确认）、Rebase/CherryPick/Revert 确认；
     clone/remote/settings/Git Flow 的字段和输入校验。
   UI 测试至少逐对话框渲染字段文本（`Texts()`），或有独立 fixture。
-- [ ] **步骤 2：实现模态控件与动作回调**
+- [x] **步骤 2：实现模态控件与动作回调**
   用 `ant.Modal`/已有 `ui` 控件，保持 §8 的字段顺序/按钮；把控件值放在每
   dialog 的 signal/struct 中（关闭重新打开时按 SourceTree 默认值初始化，保留
   用户输入仅限失败可修正）。所有确认按钮调用 `runWrite`/`ApplyHunk`，
@@ -840,16 +840,16 @@ git push
   现有 Branch 对话框的 UI 重构：新分支字段 `当前分支：`、`新分支：`、
   `工作副本原本`/`指定的提交：`、`检出新分支`、`Preview`；删除 tab 用真实表。
   `trig.Conflict` 等错误由现有 explain 显示，不把 Git 原始多行错误丢到标题栏。
-- [ ] **步骤 3：连接工具栏/History/侧栏入口**
+- [x] **步骤 3：连接工具栏/History/侧栏入口**
   顶部 8 个按钮、菜单、右键菜单和提交选项都接同一对话框函数；
   不再存在旧“一键拉取/Push”路径（`doPull`/`doPush` 可保留给旧测试或删除，
   但 UI 不得调用）。`丢弃` 对话框恢复文件、重置所有与 hunk 丢弃统一确认流程。
-- [ ] **步骤 4：真实 git 验证与视图测试**
+- [x] **步骤 4：真实 git 验证与视图测试**
   每个对话框至少一个 fake hook 测试断言发出的请求；任务 5 的真实 git 测试
   验证服务层。测试 `Cancel` 不调用写；busy 时按钮禁用且原因一致。
   亮/暗主题截图经 `ui.NewTester` 生成，文件放 `docs/acceptance/parity/` 且
   显式环境变量门控。
-- [ ] **步骤 5：运行、vet、提交**
+- [x] **步骤 5：运行、vet、提交**
 
 ```powershell
 go test -run 'Test(Dialog|BranchDialog|PushDialog|PullDialog|FetchDialog|MergeDialog|StashDialog|DiscardDialog|TagDialog|ResetDialog|GitFlow)' -count=1 -timeout 8m .

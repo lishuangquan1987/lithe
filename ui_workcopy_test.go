@@ -504,6 +504,9 @@ func newWCFixture(t *testing.T, meta Meta) *wcFixture {
 		}
 		f.metaAsync = a.newMetaAsync()
 		workingCopyView(a, f.metaAsync)
+		// The hunk-discard action now uses the shared Discard dialog; the
+		// partial-view fixture must mount that dialog as the full app does.
+		a.mountDiscardDialog()
 	}, 1120, 720)
 	f.tt = tt
 	t.Cleanup(tt.Close)

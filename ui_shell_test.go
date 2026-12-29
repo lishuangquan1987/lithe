@@ -122,14 +122,14 @@ func TestTopActionState(t *testing.T) {
 
 	noUpstream := head
 	noUpstream.Branch.Upstream = ""
-	if s := topActionState(noUpstream, false, false); s.Pull.Enabled || !s.Push.Enabled || !s.Fetch.Enabled {
+	if s := topActionState(noUpstream, false, false); !s.Pull.Enabled || !s.Push.Enabled || !s.Fetch.Enabled {
 		t.Fatalf("no upstream state = %+v", s)
 	}
 	detached := head
 	detached.Branch.Detached = true
 	detached.Branch.Name = ""
 	detached.Branch.ShortOID = "abc1234"
-	if s := topActionState(detached, false, false); s.Pull.Enabled || s.Push.Enabled || !s.Branch.Enabled || !s.Fetch.Enabled {
+	if s := topActionState(detached, false, false); !s.Pull.Enabled || s.Push.Enabled || !s.Branch.Enabled || !s.Fetch.Enabled {
 		t.Fatalf("detached state = %+v", s)
 	}
 	unborn := Meta{Repo: repo, Branch: BranchInfo{Name: "main", HasHead: false}}

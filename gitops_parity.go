@@ -33,6 +33,18 @@ func checkedRevisionArg(op, rev string) (string, error) {
 	return rev, nil
 }
 
+// verifyCommitObject uses Git's own revision parser to require that rev
+// resolves to a commit object (a tag pointing at a blob must not pass as a
+// branch/tag start).
+func verifyCommitObject(ctx context.Context, g *gitRunner, rr RepoInfo, rev string) error {
+	rev, err := checkedRevisionArg("verify-commit", rev)
+	if err != nil {
+		return err
+	}
+	_, err = g.read(ctx, rr.Root, "verify-commit", 4096, "rev-parse", "--verify", rev+"^{commit}")
+	return err
+}
+
 func checkedStashSelector(op, selector string) (string, error) {
 	selector = strings.TrimSpace(selector)
 	if !stashSelectorRE.MatchString(selector) {
@@ -605,10 +617,51 @@ func (s *gitService) CreateTag(ctx context.Context, rr RepoInfo, o TagOptions) e
 			return err
 		}
 		if pushRemote != "" {
-			return s.g.networkWrite(ctx, rr.Root, "tag-push", "push", pushRemote, "refs/tags/"+name)
+			return s.pushTagRemote(ctx, rr, pushRemote, name, o.ForceMove)
 		}
 		return nil
 	})
+}
+
+// PushTag pushes an existing local tag. A force move is never pushed with a
+// bare --force: it uses --force-with-lease against the remote tag value read
+// immediately before the push, so a concurrent remote update is rejected.
+func (s *gitService) PushTag(ctx context.Context, rr RepoInfo, remote, name string, force bool) error {
+	remote, err := checkedRemoteArg("tag", remote)
+	if err != nil {
+		return err
+	}
+	name, err = checkedTagName("tag", name)
+	if err != nil {
+		return err
+	}
+	return s.writes.Do(ctx, "tag", func(ctx context.Context) error {
+		return s.pushTagRemote(ctx, rr, remote, name, force)
+	})
+}
+
+func parseRemoteTagOID(data []byte, ref string) string {
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[1] == ref && isHex(fields[0]) {
+			return fields[0]
+		}
+	}
+	return ""
+}
+
+func (s *gitService) pushTagRemote(ctx context.Context, rr RepoInfo, remote, name string, force bool) error {
+	if !force {
+		return s.g.networkWrite(ctx, rr.Root, "tag-push", "push", remote, "refs/tags/"+name)
+	}
+	ref := "refs/tags/" + name
+	out, err := s.g.read(ctx, rr.Root, "tag-push", 64*1024, "ls-remote", "--tags", remote, ref)
+	if err != nil {
+		return err
+	}
+	expected := parseRemoteTagOID(out, ref)
+	args := []string{"push", "--force-with-lease=" + ref + ":" + expected, remote, ref}
+	return s.g.networkWrite(ctx, rr.Root, "tag-push", args...)
 }
 
 func (s *gitService) DeleteTag(ctx context.Context, rr RepoInfo, name string) error {

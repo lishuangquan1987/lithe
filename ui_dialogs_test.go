@@ -70,16 +70,20 @@ func TestDialogsCreateBranchValidationAndSuccess(t *testing.T) {
 	topic := Ref{Kind: RefLocalBranch, Name: "feature/exists", FullName: "refs/heads/feature/exists"}
 	meta.Refs = append(meta.Refs, topic)
 	a, _, tt := dialogFixture(t, meta)
+	a.hooks.verifyCommit = func(context.Context, *gitRunner, RepoInfo, string) error { return nil }
 
 	a.openBranchDialog("")
 	settleDialog(tt)
-	if !tt.HasText("创建分支") {
+	if !tt.HasText("分支") || !tt.HasText("新分支") || !tt.HasText("删除分支") {
 		t.Fatalf("create-branch modal not shown; texts=%q", tt.Texts())
+	}
+	if !tt.HasText("当前分支：main") || !tt.HasText("Preview") {
+		t.Fatalf("branch dialog lacks current branch or preview: %q", tt.Texts())
 	}
 	if !tt.HasText("当前 HEAD · main (abc1234)") {
 		t.Errorf("start label missing current HEAD text: %q", tt.Texts())
 	}
-	in, ok := tt.AccessByRole(ui.RoleTextField, "分支名称")
+	in, ok := tt.AccessByRole(ui.RoleTextField, "新分支")
 	if !ok || !in.Focused {
 		t.Fatalf("branch name field should be focused on open: %+v ok=%v", in, ok)
 	}
@@ -133,19 +137,25 @@ func TestDialogsCreateBranchValidationAndSuccess(t *testing.T) {
 
 	// The confirm button is disabled whenever a write is in progress (the
 	// whole modal disables, including the footer buttons).
+	b.name.Set("feature/new")
+	b.err.Set("")
 	a.busyCount.Set(1)
 	tt.Frame()
-	if info, ok := tt.AccessByRole(ui.RoleButton, "创建"); !ok || !info.Disabled {
+	if info, ok := tt.AccessByRole(ui.RoleButton, "创建分支"); !ok || !info.Disabled {
 		t.Errorf("create button while busy: %+v ok=%v", info, ok)
 	}
 	a.busyCount.Set(0)
 	tt.Frame()
-	if info, ok := tt.AccessByRole(ui.RoleButton, "创建"); !ok || info.Disabled {
+	if info, ok := tt.AccessByRole(ui.RoleButton, "创建分支"); !ok || info.Disabled {
 		t.Errorf("create button while idle: %+v ok=%v", info, ok)
 	}
 
 	// Valid name: the dialog stays open while the write runs, then clears,
 	// closes and announces success; the current branch must not move.
+	if !b.checkout.Peek() {
+		t.Fatal("检出新分支 should default to checked")
+	}
+	b.checkout.Set(false)
 	b.name.Set("feature/new")
 	a.submitCreateBranch()
 	if a.busyCount.Peek() != 1 {
@@ -176,6 +186,11 @@ func TestDialogsCreateBranchValidationAndSuccess(t *testing.T) {
 	if !tt.HasText("feature/new") {
 		t.Fatalf("start label for a branch: %q", tt.Texts())
 	}
+	if b.startKind.Peek() != "commit" || b.commitHash.Peek() != "feature/new" {
+		t.Fatalf("branch start mode=%q hash=%q", b.startKind.Peek(), b.commitHash.Peek())
+	}
+	waitDialogUntil(t, tt, "branch start ref probe ok", func() bool { return b.probe.state.Peek() == "ok" })
+	b.checkout.Set(false)
 	b.name.Set("feature/from-new")
 	a.submitCreateBranch()
 	waitDialogUntil(t, tt, "branch from branch created", func() bool {
@@ -213,14 +228,23 @@ func TestDialogsDeleteBranchConfirmAndForce(t *testing.T) {
 
 	confirmDeleteBranch(a, "topic")
 	settleDialog(tt)
-	if !tt.HasText("删除分支") || !tt.HasText("确定删除分支 topic？") {
-		t.Fatalf("delete branch confirm texts = %q", tt.Texts())
+	b := a.dialogs().branch
+	if !b.open.Peek() || b.tab.Peek() != 1 || !tt.HasText("分支名") || !tt.HasText("类型") {
+		t.Fatalf("delete branch tab did not open: %q", tt.Texts())
+	}
+	mainInfo, ok := tt.AccessByRole(ui.RoleCheckBox, "选择分支 main")
+	if !ok || !mainInfo.Disabled || mainInfo.Checked {
+		t.Fatalf("current branch checkbox in delete table: ok=%v info=%+v", ok, mainInfo)
+	}
+	topicInfo, ok := tt.AccessByRole(ui.RoleCheckBox, "选择分支 topic")
+	if !ok || topicInfo.Disabled || !topicInfo.Checked {
+		t.Fatalf("topic checkbox in delete table: ok=%v info=%+v", ok, topicInfo)
 	}
 	// Cancel by Esc changes nothing.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.dialogs().deleteBranch.open.Peek() {
-		t.Fatal("Esc did not close the delete-branch confirm")
+	if b.open.Peek() {
+		t.Fatal("Esc did not close the branch dialog")
 	}
 	if got := testGit(t, rr.Root, "branch", "--list", "topic"); got == "" {
 		t.Fatal("cancelled delete removed the branch")
@@ -228,33 +252,34 @@ func TestDialogsDeleteBranchConfirmAndForce(t *testing.T) {
 
 	confirmDeleteBranch(a, "topic")
 	settleDialog(tt)
-	if err := tt.Click("删除"); err != nil {
-		t.Fatalf("click delete: %v", err)
-	}
-	waitDialogUntil(t, tt, "force delete modal", func() bool {
-		return a.dialogs().forceDelete.open.Peek() && a.busyCount.Peek() == 0
+	clickRoleButton(t, tt, "删除分支")
+	waitDialogUntil(t, tt, "unmerged branch rejected inline", func() bool {
+		return b.deleteErr.Peek() != "" && a.busyCount.Peek() == 0
 	})
 	if a.errorDialogOpen.Peek() {
-		t.Fatal("ErrBranchUnmerged opened the ordinary error modal")
+		t.Fatal("ErrBranchUnmerged opened the ordinary error modal instead of an inline reason")
 	}
 	settleDialog(tt)
-	if !tt.HasText("强制删除分支") {
-		t.Fatalf("force delete title missing: %q", tt.Texts())
+	if !b.open.Peek() || !strings.Contains(b.deleteErr.Peek(), "尚未合并") {
+		t.Fatalf("unmerged delete error = %q open=%v", b.deleteErr.Peek(), b.open.Peek())
 	}
-	for _, want := range []string{"分支 topic 尚未合并到当前分支", "只能通过 reflog 找回", "不保证永久保留"} {
-		if !tt.HasText(want) {
-			t.Errorf("force delete body missing %q: %q", want, tt.Texts())
-		}
+	if !tt.HasText("尚未合并") {
+		t.Fatalf("unmerged inline reason missing: %q", tt.Texts())
 	}
 	if got := testGit(t, rr.Root, "branch", "--list", "topic"); got == "" {
 		t.Fatal("first confirm (-d) deleted an unmerged branch")
 	}
 
-	if err := tt.Click("强制删除"); err != nil {
-		t.Fatalf("click force delete: %v", err)
+	if err := tt.Click("忽略合并状态强行删除"); err != nil {
+		t.Fatalf("check force delete: %v", err)
 	}
+	tt.Frame()
+	if !b.forceDelete.Peek() {
+		t.Fatal("force delete checkbox did not set state")
+	}
+	clickRoleButton(t, tt, "删除分支")
 	waitDialogUntil(t, tt, "force deleted", func() bool {
-		return a.busyCount.Peek() == 0 && !a.dialogs().forceDelete.open.Peek() && a.lastNotice.Peek() == "已删除分支 topic"
+		return a.busyCount.Peek() == 0 && !b.open.Peek() && a.lastNotice.Peek() == "已删除分支 topic"
 	})
 	if got := testGit(t, rr.Root, "branch", "--list", "topic"); got != "" {
 		t.Fatalf("force delete left the branch behind: %q", got)
@@ -263,18 +288,21 @@ func TestDialogsDeleteBranchConfirmAndForce(t *testing.T) {
 		t.Fatal("force delete left an error dialog open")
 	}
 
-	// A merged branch deletes on the first confirm without a second modal.
+	// A merged branch deletes without forcing.
 	testGit(t, rr.Root, "branch", "merged")
+	meta.Refs = append(meta.Refs, Ref{Kind: RefLocalBranch, Name: "merged", FullName: "refs/heads/merged"})
+	a.dialogs().lastMeta = meta
 	confirmDeleteBranch(a, "merged")
 	settleDialog(tt)
-	if err := tt.Click("删除"); err != nil {
-		t.Fatalf("click delete merged: %v", err)
+	if !tt.HasText("merged") {
+		t.Fatalf("merged branch is not in the real delete table: %q", tt.Texts())
 	}
+	clickRoleButton(t, tt, "删除分支")
 	waitDialogUntil(t, tt, "merged branch deleted", func() bool {
 		return a.busyCount.Peek() == 0 && a.lastNotice.Peek() == "已删除分支 merged"
 	})
-	if a.dialogs().forceDelete.open.Peek() {
-		t.Fatal("merged branch opened the force-delete modal")
+	if b.forceDelete.Peek() {
+		t.Fatal("merged branch deletion unexpectedly forced")
 	}
 	if got := testGit(t, rr.Root, "branch", "--list", "merged"); got != "" {
 		t.Fatalf("merged branch remained: %q", got)
@@ -290,25 +318,25 @@ func TestDialogsDiscardAndDeleteUntracked(t *testing.T) {
 	}
 	confirmDiscardChanges(a, rr, []string{"seed.txt"})
 	settleDialog(tt)
-	if !tt.HasText("丢弃改动") || !tt.HasText("将丢弃以下文件中尚未暂存的内容，且无法恢复：") || !tt.HasText("seed.txt") {
+	if !tt.HasText("丢弃更改") || !tt.HasText("恢复文件改动") || !tt.HasText("重置所有") || !tt.HasText("seed.txt") {
 		t.Fatalf("discard confirm texts = %q", tt.Texts())
 	}
-	if tt.HasText("永久删除") {
-		t.Fatal("discard confirm uses the untracked-delete wording")
+	if !tt.HasText("无法恢复") || tt.HasText("永久删除") {
+		t.Fatal("discard dialog lacks the irreversible warning or uses the untracked-delete wording")
 	}
 	// The confirm button disables while a write is in progress.
 	a.busyCount.Set(1)
 	tt.Frame()
-	if info, ok := tt.AccessByRole(ui.RoleButton, "丢弃"); !ok || !info.Disabled {
+	if info, ok := tt.AccessByRole(ui.RoleButton, "丢弃更改"); !ok || !info.Disabled {
 		t.Errorf("discard button while busy: %+v ok=%v", info, ok)
 	}
 	a.busyCount.Set(0)
 	tt.Frame()
-	if err := tt.Click("丢弃"); err != nil {
+	if err := tt.Click("丢弃更改"); err != nil {
 		t.Fatalf("click discard: %v", err)
 	}
 	waitDialogUntil(t, tt, "discarded", func() bool {
-		return a.busyCount.Peek() == 0 && !a.dialogs().discard.open.Peek() && a.lastNotice.Peek() == "已丢弃改动"
+		return a.busyCount.Peek() == 0 && !a.dialogs().discardDlg.open.Peek() && a.lastNotice.Peek() == "已丢弃改动"
 	})
 	if b, _ := os.ReadFile(filepath.Join(rr.Root, "seed.txt")); string(b) != "seed\n" {
 		t.Fatalf("discard did not restore the file: %q", b)

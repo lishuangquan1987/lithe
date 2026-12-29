@@ -816,7 +816,7 @@ func TestToolbarAvailabilityAfterHookWiring(t *testing.T) {
 	detached.Branch.Detached = true
 	detached.Branch.Upstream = ""
 	st = topActionState(detached, false, false)
-	if st.Pull.Enabled || st.Push.Enabled || !st.Merge.Enabled || !st.Fetch.Enabled {
+	if !st.Pull.Enabled || st.Push.Enabled || !st.Merge.Enabled || !st.Fetch.Enabled {
 		t.Fatalf("detached toolbar state = %+v", st)
 	}
 	unborn := Meta{Repo: rr, Branch: BranchInfo{Name: "main"}}

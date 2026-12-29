@@ -182,10 +182,6 @@ func topActionState(m Meta, busy, openBusy bool) topActionsState {
 		set(&st.Pull, false, busyReason)
 	case !m.Branch.HasHead:
 		set(&st.Pull, false, "先完成首次提交")
-	case m.Branch.Detached:
-		set(&st.Pull, false, "分离 HEAD 时无法拉取")
-	case m.Branch.Upstream == "":
-		set(&st.Pull, false, "当前分支没有上游")
 	default:
 		set(&st.Pull, true, "")
 	}

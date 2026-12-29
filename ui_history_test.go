@@ -87,6 +87,7 @@ func TestHistoryUncommittedRowUsesSharedFileArea(t *testing.T) {
 	a.hooks.loadHistory = func(_ context.Context, _ *gitRunner, _ RepoInfo, q HistoryQuery, limit, gen int) (LogModel, error) {
 		return LogModel{RepoGen: gen, Query: q, Limit: limit, Commits: rows, MaxLanes: maxLanes}, nil
 	}
+	a.hooks.verifyCommit = func(context.Context, *gitRunner, RepoInfo, string) error { return nil }
 	a.hooks.loadCommitDetail = func(_ context.Context, _ *gitRunner, _ RepoInfo, c Commit) (CommitDetail, error) {
 		return CommitDetail{Hash: c.Hash, Files: []FileChange{{Status: 'M', Path: "main.go"}}}, nil
 	}
@@ -628,8 +629,8 @@ func TestHistoryContextActions(t *testing.T) {
 	dialogs := []dialogCase{
 		{"检出此提交", "检出此提交", func() bool { return a.dialogs().historyCheckout.open.Peek() },
 			func() string { return a.dialogs().historyCheckout.rev }},
-		{"合并到当前分支…", "合并到当前分支", func() bool { return a.dialogs().historyMerge.open.Peek() },
-			func() string { return a.dialogs().historyMerge.rev }},
+		{"合并到当前分支…", "选择一个提交合并到当前的分支", func() bool { return a.dialogs().merge.open.Peek() },
+			func() string { return a.dialogs().merge.selectedHash.Peek() }},
 		{"将当前分支变基到所选提交…", "将当前分支变基到所选提交", func() bool { return a.dialogs().historyRebase.open.Peek() },
 			func() string { return a.dialogs().historyRebase.rev }},
 		{"拣选提交…", "拣选提交", func() bool { return a.dialogs().historyCherryPick.open.Peek() },
@@ -814,6 +815,7 @@ func newHistoryDialogStub(t *testing.T, meta *Meta) (*app, *ui.Tester, string, s
 	a.hooks.loadHistory = func(_ context.Context, _ *gitRunner, _ RepoInfo, q HistoryQuery, limit, gen int) (LogModel, error) {
 		return LogModel{RepoGen: gen, Query: q, Limit: limit, Commits: rows, MaxLanes: maxLanes}, nil
 	}
+	a.hooks.verifyCommit = func(context.Context, *gitRunner, RepoInfo, string) error { return nil }
 	a.hooks.loadCommitDetail = func(_ context.Context, _ *gitRunner, _ RepoInfo, c Commit) (CommitDetail, error) {
 		return CommitDetail{Hash: c.Hash, Files: []FileChange{{Status: 'M', Path: "main.go"}}}, nil
 	}
@@ -874,16 +876,26 @@ func TestHistoryDialogTagSubmitAndValidation(t *testing.T) {
 	}
 
 	// The name field owns the initial focus; typing goes into it rather than
-	// the Cancel button. An empty message creates a lightweight tag.
+	// the Cancel button. Annotated is the default, so an empty message is
+	// rejected inline until the user explicitly chooses a lightweight tag.
 	openTag()
 	waitTesterUntil(t, tt, "tag name focus", func() bool { return tt.Focused("标签名称") })
 	tt.Type("v1.0.0")
 	if got := a.dialogs().tag.name.Peek(); got != "v1.0.0" {
 		t.Fatalf("tag name after typing = %q", got)
 	}
-	if err := tt.Click("添加标签"); err != nil {
-		t.Fatalf("submit lightweight tag: %v", err)
+	tt.Frame()
+	if !anyDisabledButton(tt, "添加标签") || !tt.HasText("附注标签需要填写信息") {
+		t.Fatalf("annotated tag with empty message should disable Add with reason: %q", tt.Texts())
 	}
+	select {
+	case call := <-calls:
+		t.Fatalf("empty annotated tag wrote: %+v", call.opts)
+	default:
+	}
+	a.dialogs().tag.lightweight.Set(true)
+	tt.Frame()
+	clickRoleButton(t, tt, "添加标签")
 	waitTesterUntil(t, tt, "lightweight tag accepted", func() bool {
 		return !a.dialogs().tag.open.Peek() && a.lastNotice.Peek() == "已创建标签 v1.0.0"
 	})
@@ -896,11 +908,11 @@ func TestHistoryDialogTagSubmitAndValidation(t *testing.T) {
 	openTag()
 	waitTesterUntil(t, tt, "tag name focus on reopen", func() bool { return tt.Focused("标签名称") })
 	tt.Type("v1.1.0")
+	a.dialogs().tag.advanced.Set(true)
+	tt.Frame()
 	a.dialogs().tag.message.Set("release notes")
 	tt.Frame()
-	if err := tt.Click("添加标签"); err != nil {
-		t.Fatalf("submit annotated tag: %v", err)
-	}
+	clickRoleButton(t, tt, "添加标签")
 	waitTesterUntil(t, tt, "annotated tag accepted", func() bool {
 		return !a.dialogs().tag.open.Peek() && a.lastNotice.Peek() == "已创建标签 v1.1.0"
 	})
@@ -914,11 +926,13 @@ func TestHistoryDialogTagSubmitAndValidation(t *testing.T) {
 	openTag()
 	waitTesterUntil(t, tt, "tag name focus with pending failure", func() bool { return tt.Focused("标签名称") })
 	tt.Type("v1.2.0")
+	a.dialogs().tag.advanced.Set(true)
+	tt.Frame()
+	a.dialogs().tag.message.Set("bad")
+	tt.Frame()
 	fail.Store(true)
-	if err := tt.Click("添加标签"); err != nil {
-		t.Fatalf("submit failing tag: %v", err)
-	}
-	waitTesterUntil(t, tt, "tag failure error dialog", func() bool { return a.errorDialogOpen.Peek() })
+	clickRoleButton(t, tt, "添加标签")
+	waitTesterUntil(t, tt, "tag failure inline error", func() bool { return a.dialogs().tag.err.Peek() != "" })
 	if a.lastNotice.Peek() != "已创建标签 v1.1.0" {
 		t.Fatalf("failed tag wrote success notice %q", a.lastNotice.Peek())
 	}
@@ -926,7 +940,7 @@ func TestHistoryDialogTagSubmitAndValidation(t *testing.T) {
 		t.Fatalf("failed tag lost input: open=%v name=%q", a.dialogs().tag.open.Peek(), a.dialogs().tag.name.Peek())
 	}
 	got = nextTagCall()
-	if got.Name != "v1.2.0" || got.Message != "" || !got.Lightweight {
+	if got.Name != "v1.2.0" || got.Message != "bad" || got.Lightweight {
 		t.Fatalf("failing TagOptions = %+v", got)
 	}
 }
@@ -948,7 +962,7 @@ func TestTagValidationUsesTagWording(t *testing.T) {
 			t.Errorf("tag validation mentions a branch: %q", got)
 		}
 	}
-	if got := tagDialogNameError("v1", meta); got != "标签已存在" {
+	if got := tagDialogNameError("v1", meta); !strings.Contains(got, "标签已存在") {
 		t.Fatalf("existing tag error = %q", got)
 	}
 	if got := tagNameError("bad name"); strings.Contains(got, "分支") || !strings.Contains(got, "标签") {
@@ -1082,7 +1096,7 @@ func TestHistoryMenuActionRechecksLatestState(t *testing.T) {
 	if err := tt.ChooseMenuItem("合并到当前分支…"); err != nil {
 		t.Fatalf("choose stale merge item: %v", err)
 	}
-	if a.dialogs().historyMerge.open.Peek() {
+	if a.dialogs().merge.open.Peek() {
 		t.Fatal("stale merge item opened a confirmation while busy")
 	}
 	if a.busyCount.Peek() != 1 {
@@ -1099,7 +1113,7 @@ func TestHistoryMenuActionRechecksLatestState(t *testing.T) {
 	if err := tt.ChooseMenuItem("合并到当前分支…"); err != nil {
 		t.Fatalf("choose merge after busy: %v", err)
 	}
-	if !a.dialogs().historyMerge.open.Peek() {
+	if !a.dialogs().merge.open.Peek() {
 		t.Fatal("merge dialog did not open after busy cleared")
 	}
 	if err := tt.Click("取消"); err != nil {
@@ -1124,7 +1138,7 @@ func TestHistoryMenuActionRechecksLatestState(t *testing.T) {
 			t.Fatalf("choose stale merge after Ops change: %v", err)
 		}
 	}
-	if a.dialogs().historyMerge.open.Peek() {
+	if a.dialogs().merge.open.Peek() {
 		t.Fatal("stale merge item opened a confirmation after Ops started")
 	}
 	tt.CloseMenu()

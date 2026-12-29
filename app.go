@@ -26,23 +26,38 @@ type dialogSpec struct {
 // appHooks are the side effects tests replace. Production points every field
 // at the real function wrapped here.
 type appHooks struct {
-	openRepo           func(context.Context, *gitRunner, string) (RepoInfo, error)
-	loadMeta           func(context.Context, *gitRunner, RepoInfo) (Meta, error)
-	loadHistory        func(context.Context, *gitRunner, RepoInfo, HistoryQuery, int, int) (LogModel, error)
-	loadDiffPatch      func(context.Context, *gitRunner, RepoInfo, DiffRequest) (DiffPatch, error)
-	loadAuthorIdentity func(context.Context, *gitRunner, RepoInfo) (AuthorIdentity, error)
-	loadCommitDetail   func(context.Context, *gitRunner, RepoInfo, Commit) (CommitDetail, error)
-	loadStashDetail    func(context.Context, *gitRunner, RepoInfo, Stash) (StashDetail, error)
-	loadFileDiff       func(context.Context, *gitRunner, RepoInfo, DiffRequest, int, int, *diffCache) (FileDiff, error)
-	continueOp         func(context.Context, *gitService, RepoInfo, string) error
-	abortOp            func(context.Context, *gitService, RepoInfo, string) error
-	skipOp             func(context.Context, *gitService, RepoInfo, string) error
-	createTag          func(context.Context, *gitService, RepoInfo, TagOptions) error
-	resetCommit        func(context.Context, *gitService, RepoInfo, string, string) error
-	initRepo           func(context.Context, *gitRunner, string) error
-	startWatcher       func(context.Context, RepoInfo, int, func(), func(error)) (<-chan struct{}, func(), error)
-	chooseDir          func() (string, bool)
-	quitApp            func()
+	openRepo             func(context.Context, *gitRunner, string) (RepoInfo, error)
+	loadMeta             func(context.Context, *gitRunner, RepoInfo) (Meta, error)
+	loadHistory          func(context.Context, *gitRunner, RepoInfo, HistoryQuery, int, int) (LogModel, error)
+	loadDiffPatch        func(context.Context, *gitRunner, RepoInfo, DiffRequest) (DiffPatch, error)
+	loadAuthorIdentity   func(context.Context, *gitRunner, RepoInfo) (AuthorIdentity, error)
+	loadCommitDetail     func(context.Context, *gitRunner, RepoInfo, Commit) (CommitDetail, error)
+	loadStashDetail      func(context.Context, *gitRunner, RepoInfo, Stash) (StashDetail, error)
+	verifyCommit         func(context.Context, *gitRunner, RepoInfo, string) error
+	loadFileDiff         func(context.Context, *gitRunner, RepoInfo, DiffRequest, int, int, *diffCache) (FileDiff, error)
+	continueOp           func(context.Context, *gitService, RepoInfo, string) error
+	abortOp              func(context.Context, *gitService, RepoInfo, string) error
+	skipOp               func(context.Context, *gitService, RepoInfo, string) error
+	createTag            func(context.Context, *gitService, RepoInfo, TagOptions) error
+	resetCommit          func(context.Context, *gitService, RepoInfo, string, string) error
+	fetchWithOptions     func(context.Context, *gitService, RepoInfo, FetchOptions) error
+	pullWithOptions      func(context.Context, *gitService, RepoInfo, PullRequest) error
+	pushWithOptions      func(context.Context, *gitService, RepoInfo, PushRequest) error
+	remoteURLs           func(context.Context, *gitRunner, RepoInfo) (map[string]string, error)
+	mergeWithOptions     func(context.Context, *gitService, RepoInfo, string, MergeOptions) error
+	stashPush            func(context.Context, *gitService, RepoInfo, StashOptions) error
+	createBranchEx       func(context.Context, *gitService, RepoInfo, string, string, bool) error
+	deleteBranch         func(context.Context, *gitService, RepoInfo, string, bool) error
+	deleteRemoteBranch   func(context.Context, *gitService, RepoInfo, string, string) error
+	deleteTag            func(context.Context, *gitService, RepoInfo, string) error
+	deleteTagRemote      func(context.Context, *gitService, RepoInfo, string, string) error
+	pushTag              func(context.Context, *gitService, RepoInfo, string, string, bool) error
+	discard              func(context.Context, *gitService, RepoInfo, []string) error
+	stashStagedSupported func(context.Context, *gitRunner) (bool, error)
+	initRepo             func(context.Context, *gitRunner, string) error
+	startWatcher         func(context.Context, RepoInfo, int, func(), func(error)) (<-chan struct{}, func(), error)
+	chooseDir            func() (string, bool)
+	quitApp              func()
 }
 
 func defaultAppHooks() appHooks {
@@ -54,6 +69,7 @@ func defaultAppHooks() appHooks {
 		loadAuthorIdentity: readAuthorIdentity,
 		loadCommitDetail:   loadCommitDetail,
 		loadStashDetail:    loadStashDetail,
+		verifyCommit:       verifyCommitObject,
 		loadFileDiff:       loadFileDiff,
 		continueOp: func(ctx context.Context, svc *gitService, rr RepoInfo, op string) error {
 			return svc.ContinueOp(ctx, rr, op)
@@ -69,6 +85,48 @@ func defaultAppHooks() appHooks {
 		},
 		resetCommit: func(ctx context.Context, svc *gitService, rr RepoInfo, rev, mode string) error {
 			return svc.Reset(ctx, rr, rev, mode)
+		},
+		fetchWithOptions: func(ctx context.Context, svc *gitService, rr RepoInfo, o FetchOptions) error {
+			return svc.FetchWithOptions(ctx, rr, o)
+		},
+		pullWithOptions: func(ctx context.Context, svc *gitService, rr RepoInfo, req PullRequest) error {
+			return svc.PullWithOptions(ctx, rr, req)
+		},
+		pushWithOptions: func(ctx context.Context, svc *gitService, rr RepoInfo, req PushRequest) error {
+			return svc.PushWithOptions(ctx, rr, req)
+		},
+		remoteURLs: func(ctx context.Context, g *gitRunner, rr RepoInfo) (map[string]string, error) {
+			return newGitService(g).RemoteURLs(ctx, rr)
+		},
+		mergeWithOptions: func(ctx context.Context, svc *gitService, rr RepoInfo, rev string, o MergeOptions) error {
+			return svc.Merge(ctx, rr, rev, o)
+		},
+		stashPush: func(ctx context.Context, svc *gitService, rr RepoInfo, o StashOptions) error {
+			return svc.StashPush(ctx, rr, o)
+		},
+		createBranchEx: func(ctx context.Context, svc *gitService, rr RepoInfo, name, start string, checkout bool) error {
+			return svc.CreateBranchEx(ctx, rr, name, start, checkout)
+		},
+		deleteBranch: func(ctx context.Context, svc *gitService, rr RepoInfo, name string, force bool) error {
+			return svc.DeleteBranch(ctx, rr, name, force)
+		},
+		deleteRemoteBranch: func(ctx context.Context, svc *gitService, rr RepoInfo, remote, branch string) error {
+			return svc.DeleteRemoteBranch(ctx, rr, remote, branch)
+		},
+		deleteTag: func(ctx context.Context, svc *gitService, rr RepoInfo, name string) error {
+			return svc.DeleteTag(ctx, rr, name)
+		},
+		deleteTagRemote: func(ctx context.Context, svc *gitService, rr RepoInfo, remote, name string) error {
+			return svc.DeleteTagRemote(ctx, rr, remote, name)
+		},
+		pushTag: func(ctx context.Context, svc *gitService, rr RepoInfo, remote, name string, force bool) error {
+			return svc.PushTag(ctx, rr, remote, name, force)
+		},
+		discard: func(ctx context.Context, svc *gitService, rr RepoInfo, paths []string) error {
+			return svc.Discard(ctx, rr, paths)
+		},
+		stashStagedSupported: func(ctx context.Context, g *gitRunner) (bool, error) {
+			return g.supportsStashStaged(ctx)
 		},
 		initRepo:     initGitRepo,
 		startWatcher: startRepoWatcher,
@@ -174,7 +232,6 @@ type app struct {
 	amend              *ui.Signal[bool]
 	errorDialogOpen    *ui.Signal[bool]
 	errorDialog        *ui.Signal[dialogSpec]
-	hunkDiscard        *hunkDiscardState
 	lastNotice         *ui.Signal[string]
 	watchStop          func()
 	openSeq            int
@@ -305,7 +362,6 @@ func newApp(cfg Config, saver *configSaver, runner *gitRunner, svc *gitService, 
 	a.amend = ui.NewSignal(false)
 	a.errorDialogOpen = ui.NewSignal(false)
 	a.errorDialog = ui.NewSignal(dialogSpec{})
-	a.hunkDiscard = newHunkDiscardState()
 	a.lastNotice = ui.NewSignal("")
 	a.sidebarCollapsed = ui.NewSignalFunc(map[string]bool{}, mapsEqual)
 	a.repoTabScroll = ui.NewScrollState()
@@ -937,7 +993,9 @@ func writeActionName(op string) string {
 	case "reset":
 		return "重置"
 	case "tag":
-		return "标签"
+		return "创建标签"
+	case "tag-delete":
+		return "删除标签"
 	case "stash":
 		return "贮藏"
 	case "create-branch":
@@ -968,6 +1026,19 @@ func writeActionName(op string) string {
 // the UI thread with the result: success callback, one scheduler refresh (a
 // failure may change the work tree too) and the matching notice.
 func (a *app) runWrite(op, label string, network bool, onSuccess func(), fn func(context.Context) error) {
+	a.runWriteWithResult(op, label, network, onSuccess, nil, fn)
+}
+
+// runWriteResult is runWrite for writes whose completion still belongs to a
+// dialog after its activation changed. onResult always receives the real
+// error and whether the initiating activation is still current; it is
+// responsible for the notice in that case. Normal runWrite callbacks keep
+// their strict same-activation gate so stale UI state is never mutated.
+func (a *app) runWriteResult(op, label string, network bool, onResult func(err error, sameActivation bool), fn func(context.Context) error) {
+	a.runWriteWithResult(op, label, network, nil, onResult, fn)
+}
+
+func (a *app) runWriteWithResult(op, label string, network bool, onSuccess func(), onResult func(error, bool), fn func(context.Context) error) {
 	if a.busyCount.Peek() > 0 {
 		return
 	}
@@ -1003,12 +1074,12 @@ func (a *app) runWrite(op, label string, network bool, onSuccess func(), fn func
 	go func() {
 		err := fn(ctx)
 		a.post(func() {
-			a.finishWrite(seq, ownerPath, ownerToken, op, network, onSuccess, timer, err)
+			a.finishWrite(seq, ownerPath, ownerToken, op, network, onSuccess, onResult, timer, err)
 		})
 	}()
 }
 
-func (a *app) finishWrite(seq int, ownerPath string, ownerToken int, op string, network bool, onSuccess func(), timer schedulerTimer, err error) {
+func (a *app) finishWrite(seq int, ownerPath string, ownerToken int, op string, network bool, onSuccess func(), onResult func(error, bool), timer schedulerTimer, err error) {
 	if timer != nil {
 		timer.Stop()
 	}
@@ -1032,7 +1103,9 @@ func (a *app) finishWrite(seq int, ownerPath string, ownerToken int, op string, 
 	currentPath := repoTabKey(a.repoPath.Peek())
 	belongsCurrent := currentPath == ownerPath
 	sameActivation := belongsCurrent && a.tabToken == ownerToken
-	if err != nil {
+	if onResult != nil {
+		onResult(err, sameActivation)
+	} else if err != nil {
 		kind, _ := gitErrorKind(err)
 		if errors.Is(err, context.Canceled) {
 			kind = ErrCanceled
@@ -1070,6 +1143,27 @@ func (a *app) finishWrite(seq int, ownerPath string, ownerToken int, op string, 
 			tab.AfterWrite = true
 		}
 	}
+}
+
+// notifyStaleWrite reports a completion after its activation or tab is no
+// longer current. It only emits a notice: dialog inline errors and success
+// mutations must not leak onto the newly active tab.
+func (a *app) notifyStaleWrite(op, ownerPath string, err error) {
+	if err == nil {
+		a.notifySuccess(writeActionName(op) + "完成")
+		return
+	}
+	kind, _ := gitErrorKind(err)
+	if errors.Is(err, context.Canceled) {
+		kind = ErrCanceled
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		kind = ErrTimeout
+	}
+	if kind == ErrCanceled {
+		a.notifyInfo("已取消")
+		return
+	}
+	a.notifyWarning(writeActionName(op) + "失败（" + filepath.Base(ownerPath) + "）：" + firstLine(err.Error()))
 }
 
 // pushAfterCommit is the network step of the immediate-push two-phase task.
@@ -1114,7 +1208,7 @@ func (a *app) runCommitThenPush(commitFn func(context.Context) error, pushReq Pu
 		err := commitFn(base)
 		a.post(func() {
 			if err != nil {
-				a.finishWrite(seq, ownerPath, ownerToken, "commit", false, onCommitSuccess, timer, err)
+				a.finishWrite(seq, ownerPath, ownerToken, "commit", false, onCommitSuccess, nil, timer, err)
 				return
 			}
 			a.beginCommitPushPhase(seq, ownerPath, ownerToken, rr, pushReq, onCommitSuccess, timer)
@@ -1230,48 +1324,6 @@ func (a *app) refreshNow() {
 		return
 	}
 	a.scheduler.Immediate(gen)
-}
-
-func (a *app) doFetch(m Meta) {
-	if m.Repo.Root == "" {
-		return
-	}
-	if len(m.Remotes) == 0 {
-		a.notifyInfo("没有配置远程仓库")
-		return
-	}
-	rr := m.Repo
-	a.runWrite("fetch", "获取中…", true, nil, func(ctx context.Context) error {
-		return a.svc.Fetch(ctx, rr)
-	})
-}
-
-func (a *app) doPull(m Meta) {
-	if m.Repo.Root == "" {
-		return
-	}
-	if m.Branch.Upstream == "" {
-		a.notifyInfo("当前分支没有上游，先推送一次或设置上游")
-		return
-	}
-	rr := m.Repo
-	a.runWrite("pull", "拉取中…", true, nil, func(ctx context.Context) error {
-		return a.svc.Pull(ctx, rr)
-	})
-}
-
-func (a *app) doPush(m Meta) {
-	if m.Repo.Root == "" {
-		return
-	}
-	if _, blocked := pushArgsFor(m.Branch, m.Remotes); blocked != "" {
-		a.notifyInfo(blocked)
-		return
-	}
-	rr, branch, remotes := m.Repo, m.Branch, m.Remotes
-	a.runWrite("push", "推送中…", true, nil, func(ctx context.Context) error {
-		return a.svc.Push(ctx, rr, branch, remotes)
-	})
 }
 
 func (a *app) doCheckoutBranch(m Meta, name string) {

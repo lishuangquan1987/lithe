@@ -1085,7 +1085,7 @@ func (a *app) runHistoryMenuItem(meta *ui.Async[Meta], row CommitRow, id string)
 	case histMenuTag:
 		a.openTagDialogForCommit(m, row)
 	case histMenuMerge:
-		a.confirmHistoryOp(m, histOpMerge, row)
+		a.openMergeDialogForCommit(m, row)
 	case histMenuRebase:
 		a.confirmHistoryOp(m, histOpRebase, row)
 	case histMenuCherryPick:
