@@ -166,8 +166,8 @@ func historyLoadedView(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel]) {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Padding(6, 10), s.Align(s.Center)).Children(func() {
 			ui.Text(func() string { return "历史 · " + historyDisplayRef(meta.Get(), a.historyRef.Get()) }).
 				Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(t.Text))
-			input := ant.TextInput(a.logQuery, ant.Placeholder("过滤提交…"), ant.AllowClear(), ant.AriaLabel("过滤提交"))
-			input.Label("过滤提交")
+			input := ui.TextInput(a.logQuery)
+			input.Label("过滤提交").Placeholder("过滤提交…")
 			input.OnKey(func(ev ui.KeyEvent) bool {
 				if ev.Key == ui.KeyEscape && a.logQuery.Peek() != "" {
 					a.logQuery.Set("")
