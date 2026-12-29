@@ -424,7 +424,7 @@ func extractLockPath(stderr string) string {
 
 func isConflictGitOp(op string) bool {
 	op = strings.ToLower(strings.TrimSpace(op))
-	for _, name := range []string{"merge", "rebase", "cherry-pick", "revert", "pull"} {
+	for _, name := range []string{"merge", "rebase", "cherry-pick", "revert", "pull", "stash-apply", "stash-pop"} {
 		if op == name || strings.HasPrefix(op, name+" ") ||
 			strings.HasPrefix(op, name+"-") || strings.HasPrefix(op, name+"_") {
 			return true

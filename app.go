@@ -35,6 +35,7 @@ type appHooks struct {
 	initRepo         func(context.Context, *gitRunner, string) error
 	startWatcher     func(context.Context, RepoInfo, int, func(), func(error)) (<-chan struct{}, func(), error)
 	chooseDir        func() (string, bool)
+	quitApp          func()
 }
 
 func defaultAppHooks() appHooks {
@@ -48,6 +49,7 @@ func defaultAppHooks() appHooks {
 		initRepo:         initGitRepo,
 		startWatcher:     startRepoWatcher,
 		chooseDir:        chooseDirDialog,
+		quitApp:          mygo.App.Quit,
 	}
 }
 
@@ -94,6 +96,7 @@ type app struct {
 
 	repoPath           *ui.Signal[string]
 	repoInfo           *ui.Signal[RepoInfo]
+	openRepos          *ui.Signal[[]string]
 	repoGen            *ui.Signal[int]
 	refreshRev         *ui.Signal[int]
 	openBusy           *ui.Signal[bool]
@@ -106,6 +109,7 @@ type app struct {
 	recentRepos        *ui.Signal[[]string]
 	cancelNetwork      context.CancelFunc
 	sidebarPick        *ui.Signal[string]
+	sidebarFilter      *ui.Signal[string]
 	logQuery           *ui.Signal[string]
 	historyRef         *ui.Signal[string]
 	historyAllBranches *ui.Signal[bool]
@@ -114,6 +118,7 @@ type app struct {
 	historyAuthor      *ui.Signal[string]
 	logLimit           *ui.Signal[int]
 	selectedCommit     *ui.Signal[string]
+	selectedText       *ui.Signal[string]
 	selectedWCFile     *ui.Signal[string]
 	selectedDetFile    *ui.Signal[string]
 	diffLayout         *ui.Signal[string]
@@ -128,8 +133,16 @@ type app struct {
 	watchStop          func()
 	openSeq            int
 	activeWrite        bool
+	tabs               map[string]*repoTab
+	tabToken           int
+	writeOwnerPath     string
+	writeOwnerToken    int
+	restoreQueue       []string
+	restoreTarget      string
+	restoring          bool
 
 	sidebarCollapsed *ui.Signal[map[string]bool]
+	repoTabScroll    *ui.ScrollState
 
 	ctx          *ui.Context
 	postFn       func(func())
@@ -203,6 +216,8 @@ func newApp(cfg Config, saver *configSaver, runner *gitRunner, svc *gitService, 
 
 	a.repoPath = ui.NewSignal("")
 	a.repoInfo = ui.NewSignal(RepoInfo{})
+	a.openRepos = ui.NewSignalFunc([]string{}, slices.Equal)
+	a.tabs = map[string]*repoTab{}
 	a.repoGen = ui.NewSignal(0)
 	a.refreshRev = ui.NewSignal(0)
 	a.openBusy = ui.NewSignal(false)
@@ -214,6 +229,7 @@ func newApp(cfg Config, saver *configSaver, runner *gitRunner, svc *gitService, 
 	a.busyCanceling = ui.NewSignal(false)
 	a.recentRepos = ui.NewSignalFunc(append([]string{}, cfg.RecentRepos...), slices.Equal)
 	a.sidebarPick = ui.NewSignal("")
+	a.sidebarFilter = ui.NewSignal("")
 	a.logQuery = ui.NewSignal("")
 	a.historyRef = ui.NewSignal("")
 	a.historyAllBranches = ui.NewSignal(true)
@@ -222,6 +238,7 @@ func newApp(cfg Config, saver *configSaver, runner *gitRunner, svc *gitService, 
 	a.historyAuthor = ui.NewSignal("")
 	a.logLimit = ui.NewSignal(400)
 	a.selectedCommit = ui.NewSignal("")
+	a.selectedText = ui.NewSignal("")
 	a.selectedWCFile = ui.NewSignal("")
 	a.selectedDetFile = ui.NewSignal("")
 	a.diffLayout = ui.NewSignal(cfg.DiffLayout)
@@ -235,6 +252,7 @@ func newApp(cfg Config, saver *configSaver, runner *gitRunner, svc *gitService, 
 	a.errorDialog = ui.NewSignal(dialogSpec{})
 	a.lastNotice = ui.NewSignal("")
 	a.sidebarCollapsed = ui.NewSignalFunc(map[string]bool{}, mapsEqual)
+	a.repoTabScroll = ui.NewScrollState()
 
 	a.persist = func(old Config) {
 		if a.saver != nil {
@@ -370,6 +388,10 @@ func (a *app) rememberRepo(root string) {
 func (a *app) forgetRecentRepo(root string) {
 	cfg := removeRecentRepo(a.cfg, root)
 	a.recentRepos.Set(append([]string{}, cfg.RecentRepos...))
+	if a.restoring {
+		a.cfg = cfg
+		return
+	}
 	a.saveConfig(cfg)
 }
 
@@ -445,6 +467,13 @@ func (a *app) showErrorDialog(action string, err error) {
 // --- opening repositories ---------------------------------------------------
 
 func (a *app) openRepo(path string) {
+	key := repoTabKey(path)
+	if key != "" {
+		if _, ok := a.tabs[key]; ok {
+			a.activateTab(key)
+			return
+		}
+	}
 	a.beginOpen(path, false)
 }
 
@@ -480,56 +509,11 @@ func (a *app) finishOpen(seq int, path string, restore bool, rr RepoInfo, err er
 	a.openTarget.Set("")
 	if err != nil {
 		a.handleOpenFailure(path, restore, err)
+		a.afterOpenAttempt(restore)
 		return
 	}
 	a.acceptRepo(rr)
-}
-
-// acceptRepo installs a repository that preflight accepted: old watcher and
-// repo context stop, the new generation is written, settings update and the
-// refresh scheduler switches to the new repository.
-func (a *app) acceptRepo(rr RepoInfo) {
-	if a.watchStop != nil {
-		a.watchStop()
-		a.watchStop = nil
-	}
-	if a.cancelRepo != nil {
-		a.cancelRepo()
-		a.cancelRepo = nil
-	}
-	ctx, cancel := context.WithCancel(a.backgroundCtx)
-	a.repoCtx = ctx
-	a.cancelRepo = cancel
-
-	gen := a.repoGen.Peek() + 1
-	a.repoGen.Set(gen)
-	a.repoPath.Set(rr.Root)
-	a.repoInfo.Set(rr)
-
-	a.sidebarPick.Set("")
-	a.logQuery.Set("")
-	a.historyRef.Set("")
-	a.historyAllBranches.Set(true)
-	a.historyAuthor.Set("")
-	a.logLimit.Set(400)
-	a.selectedCommit.Set("")
-	a.selectedWCFile.Set("")
-	a.selectedDetFile.Set("")
-	a.commitMessage.Set("")
-	a.amend.Set(false)
-	a.busyVisible.Set(false)
-
-	a.rememberRepo(rr.Root)
-
-	if a.cfg.Watch.DebounceMs > 0 {
-		go a.startWatcher(ctx, gen, rr)
-	}
-	a.scheduler.Switch(gen)
-	if a.windowHidden {
-		// The visibility watch cannot tell the scheduler about a generation
-		// that did not exist yet; align the new one when opened while hidden.
-		a.scheduler.SetVisible(gen, false)
-	}
+	a.afterOpenAttempt(restore)
 }
 
 func (a *app) startWatcher(ctx context.Context, gen int, rr RepoInfo) {
@@ -831,6 +815,12 @@ func writeActionName(op string) string {
 		return "创建分支"
 	case "delete-branch":
 		return "删除分支"
+	case "stash-apply":
+		return "应用贮藏"
+	case "stash-pop":
+		return "弹出贮藏"
+	case "stash-drop":
+		return "删除贮藏"
 	case "init":
 		return "初始化仓库"
 	default:
@@ -846,14 +836,14 @@ func (a *app) runWrite(op, label string, network bool, onSuccess func(), fn func
 	if a.busyCount.Peek() > 0 {
 		return
 	}
-	gen := a.repoGen.Peek()
-	base := a.repoCtx
-	if base == nil {
-		base = a.backgroundCtx
-	}
+	ownerPath := repoTabKey(a.repoPath.Peek())
+	ownerToken := a.tabToken
+	base := a.backgroundCtx
 	a.busySeq++
 	seq := a.busySeq
 	a.activeWrite = true
+	a.writeOwnerPath = ownerPath
+	a.writeOwnerToken = ownerToken
 	a.busyCount.Set(1)
 	a.busyLabel.Set(label)
 	a.busyVisible.Set(false)
@@ -878,12 +868,12 @@ func (a *app) runWrite(op, label string, network bool, onSuccess func(), fn func
 	go func() {
 		err := fn(ctx)
 		a.post(func() {
-			a.finishWrite(seq, gen, op, network, onSuccess, timer, err)
+			a.finishWrite(seq, ownerPath, ownerToken, op, network, onSuccess, timer, err)
 		})
 	}()
 }
 
-func (a *app) finishWrite(seq, gen int, op string, network bool, onSuccess func(), timer schedulerTimer, err error) {
+func (a *app) finishWrite(seq int, ownerPath string, ownerToken int, op string, network bool, onSuccess func(), timer schedulerTimer, err error) {
 	if timer != nil {
 		timer.Stop()
 	}
@@ -896,12 +886,17 @@ func (a *app) finishWrite(seq, gen int, op string, network bool, onSuccess func(
 	a.busyNetwork.Set(false)
 	a.busyCanceling.Set(false)
 	a.activeWrite = false
+	a.writeOwnerPath = ""
+	a.writeOwnerToken = 0
 	if network {
 		if a.cancelNetwork != nil {
 			a.cancelNetwork()
 		}
 		a.cancelNetwork = nil
 	}
+	currentPath := repoTabKey(a.repoPath.Peek())
+	belongsCurrent := currentPath == ownerPath
+	sameActivation := belongsCurrent && a.tabToken == ownerToken
 	if err != nil {
 		kind, _ := gitErrorKind(err)
 		if errors.Is(err, context.Canceled) {
@@ -909,22 +904,36 @@ func (a *app) finishWrite(seq, gen int, op string, network bool, onSuccess func(
 		} else if errors.Is(err, context.DeadlineExceeded) {
 			kind = ErrTimeout
 		}
-		switch kind {
-		case ErrCanceled:
+		if belongsCurrent {
+			switch kind {
+			case ErrCanceled:
+				a.notifyInfo("已取消")
+			case ErrConflict:
+				a.notifyWarning("已产生冲突，请解决后提交或中止")
+			case ErrNothingToDo:
+				a.notifyInfo("没有可提交的改动")
+			default:
+				a.showErrorDialog(writeActionName(op), err)
+			}
+		} else if kind == ErrCanceled {
 			a.notifyInfo("已取消")
-		case ErrConflict:
-			a.notifyWarning("已产生冲突，请解决后提交或中止")
-		case ErrNothingToDo:
-			a.notifyInfo("没有可提交的改动")
-		default:
-			a.showErrorDialog(writeActionName(op), err)
+		} else {
+			a.notifyWarning(writeActionName(op) + "失败（" + filepath.Base(ownerPath) + "）：" + firstLine(err.Error()))
 		}
-	} else if onSuccess != nil {
+	} else if sameActivation && onSuccess != nil {
 		onSuccess()
+	} else {
+		a.notifySuccess(writeActionName(op) + "完成")
 	}
-	// Every write, success or failure, asks for one fresh snapshot.
-	if gen == a.repoGen.Peek() {
-		a.scheduler.Immediate(gen)
+	// A write belongs to its tab, not to a transient activation token. If its
+	// tab is still visible, always refresh using the current generation, even
+	// after A → B → A (the old token must never schedule against its old gen).
+	if belongsCurrent {
+		a.scheduler.Immediate(a.repoGen.Peek())
+	} else if ownerPath != "" {
+		if tab, ok := a.tabs[ownerPath]; ok {
+			tab.AfterWrite = true
+		}
 	}
 }
 
@@ -1031,8 +1040,16 @@ func (a *app) doCheckoutCommit(m Meta, hash string) {
 // refVisibleInMeta reports whether a sidebar pick still names something in
 // the snapshot. Workspace rows always count while a repository is loaded.
 func refVisibleInMeta(m Meta, pick string) bool {
-	if pick == "history" || pick == "working" {
+	if pick == "history" || pick == "working" || pick == "search" {
 		return true
+	}
+	if strings.HasPrefix(pick, "st:") {
+		for _, stash := range m.Stashes {
+			if pick == "st:"+stash.Selector {
+				return true
+			}
+		}
+		return false
 	}
 	for _, ref := range m.Refs {
 		switch ref.Kind {
@@ -1126,12 +1143,23 @@ func (a *app) resolvedLogRef(m Meta) string {
 // the history source clears the local history filter and selection and starts
 // the log window at 400 again.
 func (a *app) setSidebarPick(m Meta, row sidebarRow) {
-	if row.Kind == sideWorkspace && row.Key == "history" {
-		a.openHistoryWorkspace()
+	if row.Kind == sideWorkspace {
+		switch row.Key {
+		case "history":
+			a.openHistoryWorkspace()
+		case "working", "search":
+			a.sidebarPick.Set(row.Key)
+		}
 		return
 	}
-	if row.Kind == sideWorkspace {
-		a.sidebarPick.Set("working")
+	if row.Kind == sideStash {
+		a.sidebarPick.Set(row.Key)
+		a.historyRef.Set("")
+		a.historyAllBranches.Set(true)
+		a.logQuery.Set("")
+		a.selectedCommit.Set("")
+		a.selectedDetFile.Set("")
+		a.logLimit.Set(400)
 		return
 	}
 	oldRef := a.historyRef.Peek()

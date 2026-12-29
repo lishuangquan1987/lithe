@@ -493,11 +493,31 @@ func (s *gitService) StashApply(ctx context.Context, rr RepoInfo, selector strin
 		return err
 	}
 	action := "apply"
+	op := "stash-apply"
 	if pop {
 		action = "pop"
+		op = "stash-pop"
 	}
 	return s.writes.Do(ctx, "stash", func(ctx context.Context) error {
-		return s.g.localWrite(ctx, rr.Root, "stash", nil, "stash", action, sel)
+		err := s.g.localWrite(ctx, rr.Root, op, nil, "stash", action, sel)
+		if err == nil {
+			return nil
+		}
+		var ge *GitError
+		if !errors.As(err, &ge) || ge.Kind != ErrGit {
+			return err
+		}
+		// Git reports stash-pop conflicts on stdout, while the runner keeps
+		// stderr in GitError. Ask the index directly so the UI can show the
+		// conflict notice instead of a generic failure; the stash itself is
+		// kept by Git until it was applied successfully.
+		unmerged, readErr := s.g.read(ctx, rr.Root, "stash-conflict", 4096,
+			"diff", "--name-only", "--diff-filter=U", "--")
+		if readErr == nil && strings.TrimSpace(string(unmerged)) != "" {
+			ge.Kind = ErrConflict
+			ge.Stderr = "CONFLICT: " + strings.TrimSpace(string(unmerged))
+		}
+		return err
 	})
 }
 

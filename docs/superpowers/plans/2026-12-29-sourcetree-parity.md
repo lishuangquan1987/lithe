@@ -569,7 +569,7 @@ git push
 `config.go`/`config_test.go`、`ui_dialogs.go`（快捷键），新 `ui_tabs.go`、
 `ui_tabs_test.go`（或同等职责拆分）。
 
-- [ ] **步骤 1：先写外壳/页签/导航测试**
+- [x] **步骤 1：先写外壳/页签/导航测试**
   `TestSourceTreeShellOrder`：组装根 view 后 `Texts()` 顺序含文件/编辑/查看/
   仓库/操作/工具/帮助，工具栏可见 提交/拉取/推送/获取/分支/合并/贮藏/丢弃/标签
   与右侧五项；不再出现旧 `"Lithe"` 顶栏标题或 `"工作区"` 旧标签作为主按钮。
@@ -593,7 +593,7 @@ git push
   `TestOpenReposConfigRoundTrip`：新配置字段原子保存/读取，旧配置兼容。
   `TestSourceTreeToolbarAvailabilities`：空仓库/分离 HEAD/busy/无 remote 时各
   按钮与 Tooltip 原因符合 `docs/interactions.md` §2.4；busy 只禁用写操作。
-- [ ] **步骤 2：实现页签模型**
+- [x] **步骤 2：实现页签模型**
   `app` 增加 `openRepos *ui.Signal[[]string]`、`activeRepo *ui.Signal[string]`
   （或同等 `repoTab` 结构），每次 `acceptRepo` 成功后登记/去重并激活；
   `openRepo(path)` 若已在 openRepos 中则直接切换，不重复 git 工作。
@@ -622,7 +622,7 @@ git push
     `runCommitThenPush` 两阶段任务）不能依赖可能被跳过的 UI `onSuccess`；
     它由后台任务推进，提交阶段与网络阶段分别用正确的 context/取消/超时。
   保持全局 busy 串行：任一写中所有写入口/页签关闭禁用；允许只读切换页签。
-- [ ] **步骤 3：替换顶栏但保留核心功能**
+- [x] **步骤 3：替换顶栏但保留核心功能**
   把 `topBar` 拆为 `menuBar`、`repoTabBar`、`toolbar`；工具栏按钮用 SourceTree
   顺序与中文标签/图标+文字；`提交` 显示 badge（待定变更计数）并切文件状态/
   聚焦信息框；拉取/推送/获取/分支/合并/贮藏/丢弃/标签各打开任务 9 的真实对话框
@@ -636,7 +636,7 @@ git push
   Ctrl+C/V 的全局键盘拦截。提交信息输入框的 `Ctrl+Enter` 用控件按键 API，
   只有提交条件满足才调用与提交按钮相同的函数。焦点：点工具栏“提交”后把焦点
   移到提交信息（用输入框/焦点服务的可测试 hook，不依赖真实窗口）。
-- [ ] **步骤 4：重写侧栏行模型与视图**
+- [x] **步骤 4：重写侧栏行模型与视图**
   `buildSidebarRows(m Meta)` 的行顺序改为 WORKSPACE 三项（`working` 标签
   `文件状态` 且 Badge=待定计数；`history` 标签 `History`；`search` 标签 `Search`），
   随后引用树的分组/叶子；现有 `sidebarRow` 的 kind 加 `sideWorkspaceAction`、
@@ -646,7 +646,7 @@ git push
   分支/标签/远程选择行为、折叠、右键菜单保留已有入口并补 stash/merge 等。
   选中回落：引用消失时不清空主区，回 `HistoryAllBranches`；选中的文件消失清空。
   保持 `ui.Split` 宽度持久化和无 `Untracked()/StaticEffects()`。
-- [ ] **步骤 5：运行视图/交互测试、提交**
+- [x] **步骤 5：运行视图/交互测试、提交**
 
 ```powershell
 go test -run 'Test(SourceTreeShellOrder|WorkspaceNavigationOrder|RemoteSidebarGroups|SidebarFilter|RepoTab|OpenReposConfigRoundTrip|SourceTreeToolbar|Shell)' -count=1 -timeout 5m .

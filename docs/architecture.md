@@ -164,7 +164,7 @@ amend           *ui.Signal[bool]          // 修订上次提交
 - 非会话状态（`recentRepos`、布局比例、`diffLayout`、`watch` 等）的读写边界见[持久化设计](persistence.md)；M1 通过 `LITHE_CONFIG_DIR` 指定配置目录，测试不碰真实配置。
 - **分栏信号单位**：`ui.Split`/`ui.SplitPercent`/`ui.SplitVerticalPercent` 的尺寸信号都是 `*ui.Signal[float32]`。`sidebarWidth` 是 DIP；`historySplit`/`workcopySplit` 是 0–100 的百分比（默认 45 / 48），分别传给 `ui.SplitVerticalPercent`/`ui.SplitPercent`。`Config` 中 `historySplit`/`workcopySplit` 仍为 `float64` 的 0–1 分数（默认 0.45 / 0.48）；启动读取时乘 100，拖动结束写配置时除 100，不要把 0.45 直接当百分比传给 Split。
 - 选中态存 key 不存下标，刷新回落规则见[交互规格 §10](interactions.md)。
-- parity 新增 signal：`openRepos/activeRepo`（页签）、`historyAllBranches/historyShowRemote/historyOrder/historyAuthor`、`workcopyFilter/workcopyViewMode`、作者身份 async；schedule/队列/代际规则不变。`historyRef` 仅表示显式引用选择。
+- parity 新增 signal：`openRepos`（已打开页签的顺序；当前活动页签继续由 `repoPath` 表示，`repoInfo` 只放当前仓库的 RepoInfo）、`historyAllBranches/historyShowRemote/historyOrder/historyAuthor`、`workcopyFilter/workcopyViewMode`、作者身份 async；schedule/队列/代际规则不变。`historyRef` 仅表示显式引用选择。每个 `repoTab` 在内存中保存侧栏选择与过滤、历史范围/过滤、选中项和提交草稿，切换前保存、激活后恢复；写完成而所属页签不在当前时只标记 `AfterWrite`，切回时清旧草稿/修订并由新 generation 立即刷新。
 
 ### 4.4 交互 → 数据流示例：暂存文件
 

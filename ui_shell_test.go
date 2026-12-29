@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,6 +40,22 @@ func shellButton(t *testing.T, tt *ui.Tester, name string) ui.AccessInfo {
 		t.Fatalf("button %q not found; texts=%q", name, tt.Texts())
 	}
 	return info
+}
+
+// stubParityDialogs makes the shell's toolbar actions available with inert
+// callbacks. Each dialog's own behavior is tested in its task file.
+func stubParityDialogs(t *testing.T) {
+	t.Helper()
+	oldDialogs, oldTerminal := parityDialogs, openTerminalRepo
+	noop := func(*app, Meta) {}
+	parityDialogs = parityDialogHooks{
+		Pull: noop, Push: noop, Fetch: noop, Merge: noop, Stash: noop,
+		Discard: noop, Tag: noop, Remote: noop, GitFlow: noop, Settings: noop, Clone: noop,
+	}
+	openTerminalRepo = func(*app, string) {}
+	t.Cleanup(func() {
+		parityDialogs, openTerminalRepo = oldDialogs, oldTerminal
+	})
 }
 
 func TestThemeToken(t *testing.T) {
@@ -164,21 +179,29 @@ func TestSplitUnits(t *testing.T) {
 }
 
 func TestShell(t *testing.T) {
+	stubParityDialogs(t)
 	meta := shellTestMeta()
 	a, _ := newShellFixture(t, meta)
 	tt := ui.NewTester(a.view, 1080, 700)
 	t.Cleanup(tt.Close)
 	waitTesterUntil(t, tt, "meta loaded", func() bool { return a.sidebarPick.Peek() != "" })
 
-	for _, want := range []string{"Lithe", "获取", "拉取", "推送", "分支", "历史 · main", "工作区", "feature/x"} {
+	for _, want := range []string{"文件(F)", "编辑(E)", "查看(V)", "仓库(R)", "操作(A)", "工具(T)", "帮助(H)",
+		"提交", "获取", "拉取", "推送", "分支", "合并", "贮藏", "丢弃", "标签",
+		"Git工作流", "远端", "命令行模式", "资源管理器", "设置",
+		"WORKSPACE", "文件状态", "History", "Search", "feature", "x", "main"} {
 		if !tt.HasText(want) {
 			t.Errorf("shell does not show %q; texts=%q", want, tt.Texts())
 		}
 	}
+	if tt.HasExactText("Lithe") {
+		t.Errorf("the old Lithe title bar is still present: %q", tt.Texts())
+	}
 	if a.sidebarPick.Peek() != "working" {
 		t.Fatalf("default view = %q, want working (changes exist)", a.sidebarPick.Peek())
 	}
-	for _, name := range []string{"获取", "拉取", "推送", "分支", "刷新"} {
+	for _, name := range []string{"提交", "获取", "拉取", "推送", "分支", "合并", "贮藏", "丢弃", "标签",
+		"Git工作流", "远端", "命令行模式", "资源管理器", "设置"} {
 		if info := shellButton(t, tt, name); info.Disabled {
 			t.Errorf("idle action %q is disabled", name)
 		}
@@ -192,6 +215,7 @@ func TestShell(t *testing.T) {
 }
 
 func TestShellBusyDisablesWritesButNotRefresh(t *testing.T) {
+	stubParityDialogs(t)
 	meta := shellTestMeta()
 	a, _ := newShellFixture(t, meta)
 	tt := ui.NewTester(a.view, 1080, 700)
@@ -212,12 +236,12 @@ func TestShellBusyDisablesWritesButNotRefresh(t *testing.T) {
 	if a.busyCount.Peek() != 1 || a.busyVisible.Peek() {
 		t.Fatalf("busy immediate state count=%d visible=%v", a.busyCount.Peek(), a.busyVisible.Peek())
 	}
-	for _, name := range []string{"获取", "拉取", "推送", "分支"} {
+	for _, name := range []string{"获取", "拉取", "推送", "分支", "合并", "贮藏", "丢弃", "标签"} {
 		if info := shellButton(t, tt, name); !info.Disabled {
 			t.Errorf("%q is not disabled while busy", name)
 		}
 	}
-	if info := shellButton(t, tt, "刷新"); info.Disabled {
+	if st := topActionState(meta, true, false); !st.Refresh.Enabled {
 		t.Error("refresh is disabled while busy")
 	}
 	<-started
@@ -267,12 +291,12 @@ func TestShellLoadingSkeleton(t *testing.T) {
 	if !tt.HasText("加载工作区状态") {
 		t.Fatalf("first load does not show the skeleton label; texts=%q", tt.Texts())
 	}
-	if tt.HasText("历史 · main") || tt.HasText("获取") {
+	if tt.HasText("WORKSPACE") {
 		t.Fatalf("old content visible while first meta is loading: %q", tt.Texts())
 	}
 	close(release)
 	waitTesterUntil(t, tt, "loaded", func() bool { return a.sidebarPick.Peek() != "" })
-	if !tt.HasText("历史 · main") {
+	if !tt.HasText("WORKSPACE") || !tt.HasText("文件状态") {
 		t.Fatalf("loaded content missing: %q", tt.Texts())
 	}
 	if u := tt.Untracked(); len(u) > 0 {
@@ -301,7 +325,7 @@ func TestShellSwitchShowsSkeleton(t *testing.T) {
 	tt := ui.NewTester(a.view, 1080, 700)
 	t.Cleanup(tt.Close)
 	waitTesterUntil(t, tt, "repo A loaded", func() bool { return a.sidebarPick.Peek() != "" })
-	if !tt.HasText("历史 · main") {
+	if !tt.HasText("WORKSPACE") {
 		t.Fatalf("repo A not shown: %q", tt.Texts())
 	}
 
@@ -317,7 +341,7 @@ func TestShellSwitchShowsSkeleton(t *testing.T) {
 	if !tt.HasText("加载工作区状态") {
 		t.Fatalf("switch did not show the skeleton; texts=%q", tt.Texts())
 	}
-	if tt.HasText("历史 · main") {
+	if tt.HasText("WORKSPACE") {
 		t.Fatalf("old repo content still shown during switch: %q", tt.Texts())
 	}
 	if a.sidebarPick.Peek() != "" {
@@ -325,7 +349,7 @@ func TestShellSwitchShowsSkeleton(t *testing.T) {
 	}
 	close(release)
 	waitTesterUntil(t, tt, "repo B loaded", func() bool { return a.sidebarPick.Peek() != "" })
-	if !tt.HasText("历史 · main") || !tt.HasText(filepath.Base(newRepo.Root)) {
+	if !tt.HasText("WORKSPACE") || a.repoInfo.Peek().Root != newRepo.Root {
 		t.Fatalf("repo B not shown: %q", tt.Texts())
 	}
 }
@@ -355,7 +379,7 @@ func TestShellMetaErrorAndRetry(t *testing.T) {
 	if err := tt.Click("重试"); err != nil {
 		t.Fatalf("click retry: %v", err)
 	}
-	waitTesterUntil(t, tt, "retry loaded", func() bool { return !tt.HasText("加载工作区状态失败") && tt.HasText("历史 · main") })
+	waitTesterUntil(t, tt, "retry loaded", func() bool { return !tt.HasText("加载工作区状态失败") && tt.HasText("WORKSPACE") })
 	if calls.Load() <= before {
 		t.Fatalf("retry did not ask again: calls %d -> %d", before, calls.Load())
 	}

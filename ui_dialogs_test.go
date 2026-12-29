@@ -365,7 +365,7 @@ func TestDialogsErrorDetailsCopyAndClose(t *testing.T) {
 	meta, _ := dialogRepoMeta(t)
 	a, _, tt := dialogFixture(t, meta)
 
-	if err := tt.Focus("获取"); err != nil {
+	if err := tt.Focus("分支"); err != nil {
 		t.Fatalf("focus trigger: %v", err)
 	}
 	a.showErrorDialog("提交", &GitError{
@@ -413,12 +413,12 @@ func TestDialogsErrorDetailsCopyAndClose(t *testing.T) {
 	if a.errorDialogOpen.Peek() || tt.HasText("提交失败") {
 		t.Fatal("关闭 did not close the error modal")
 	}
-	if !tt.Focused("获取") {
+	if !tt.Focused("分支") {
 		t.Error("focus did not return to the trigger after closing the error modal")
 	}
 
 	// Esc closes too and returns focus.
-	if err := tt.Focus("获取"); err != nil {
+	if err := tt.Focus("分支"); err != nil {
 		t.Fatal(err)
 	}
 	a.showErrorDialog("提交", &GitError{Kind: ErrGitMissing, Op: "version"})
@@ -428,7 +428,7 @@ func TestDialogsErrorDetailsCopyAndClose(t *testing.T) {
 	if a.errorDialogOpen.Peek() {
 		t.Fatal("Esc did not close the error modal")
 	}
-	if !tt.Focused("获取") {
+	if !tt.Focused("分支") {
 		t.Error("focus did not return to the trigger after Esc")
 	}
 

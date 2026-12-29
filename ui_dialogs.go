@@ -39,6 +39,7 @@ type dialogController struct {
 	untracked    *confirmDialogState
 	deleteBranch *confirmDialogState
 	forceDelete  *confirmDialogState
+	dropStash    *confirmDialogState
 }
 
 type branchDialogState struct {
@@ -58,6 +59,7 @@ const (
 	kindDeleteUntracked
 	kindDeleteBranch
 	kindForceDeleteBranch
+	kindStashDrop
 )
 
 type confirmDialogState struct {
@@ -74,6 +76,7 @@ type confirmDialogState struct {
 	rr    RepoInfo
 	name  string
 	paths []string
+	stash Stash
 }
 
 func newConfirmDialogState(kind confirmKind, title, ok string) *confirmDialogState {
@@ -100,6 +103,7 @@ func newDialogController(a *app) *dialogController {
 		untracked:    newConfirmDialogState(kindDeleteUntracked, "删除文件", "删除"),
 		deleteBranch: newConfirmDialogState(kindDeleteBranch, "删除分支", "删除"),
 		forceDelete:  newConfirmDialogState(kindForceDeleteBranch, "强制删除分支", "强制删除"),
+		dropStash:    newConfirmDialogState(kindStashDrop, "删除贮藏", "删除"),
 	}
 }
 
@@ -412,6 +416,19 @@ func (a *app) acceptConfirm(st *confirmDialogState) {
 		a.deleteBranchWrite(st, false)
 	case kindForceDeleteBranch:
 		a.deleteBranchWrite(st, true)
+	case kindStashDrop:
+		selector := st.stash.Selector
+		a.runWrite("stash-drop", "正在删除贮藏…", false, func() {
+			st.open.Set(false)
+			st.stash = Stash{}
+			a.notifySuccess("已删除贮藏 " + selector)
+		}, func(ctx context.Context) error {
+			err := a.svc.StashDrop(ctx, rr, selector)
+			if err != nil {
+				a.post(func() { st.open.Set(false) })
+			}
+			return err
+		})
 	}
 }
 
@@ -515,6 +532,27 @@ func confirmDeleteUntrackedDialog(a *app, rr RepoInfo, paths []string) {
 	st.open.Set(true)
 }
 
+func confirmDropStashDialog(a *app, st Stash) {
+	if a.busyCount.Peek() > 0 || st.Selector == "" {
+		return
+	}
+	d := a.dialogs()
+	rr := d.lastMeta.Repo
+	if rr.Root == "" {
+		rr = a.repoInfo.Peek()
+	}
+	state := d.dropStash
+	state.rr = rr
+	state.stash = st
+	state.intro.Set("确定删除贮藏 " + st.Selector + "？该贮藏将从列表中移除且无法恢复。")
+	if strings.TrimSpace(st.Message) == "" {
+		state.lines.Set(nil)
+	} else {
+		state.lines.Set([]string{st.Message})
+	}
+	state.open.Set(true)
+}
+
 // --- error details modal ------------------------------------------------------
 
 func (a *app) mountErrorDialog() {
@@ -611,6 +649,12 @@ func (a *app) registerShortcuts() {
 		}
 		a.openHistoryWorkspace()
 	})
+	ui.Shortcut(ui.Cmd, ui.Key3, func() {
+		if a.repoPath.Peek() == "" {
+			return
+		}
+		a.sidebarPick.Set("search")
+	})
 	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
 		if a.repoPath.Peek() == "" {
 			return
@@ -632,6 +676,7 @@ func (a *app) mountDialogs() {
 	a.mountConfirmDialog(a.dialogs().untracked)
 	a.mountConfirmDialog(a.dialogs().deleteBranch)
 	a.mountConfirmDialog(a.dialogs().forceDelete)
+	a.mountConfirmDialog(a.dialogs().dropStash)
 }
 
 func init() {
@@ -641,6 +686,7 @@ func init() {
 	confirmDeleteBranch = confirmDeleteBranchDialog
 	confirmDiscardChanges = confirmDiscardDialog
 	confirmDeleteUntracked = confirmDeleteUntrackedDialog
+	confirmStashDrop = confirmDropStashDialog
 
 	// The diff pane's two local file actions. The platform-specific files
 	// keep the command shape out of UI handlers; tests may still replace the

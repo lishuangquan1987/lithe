@@ -167,7 +167,7 @@ func TestInitExistingRepoOpensWithoutInit(t *testing.T) {
 	a.hooks.chooseDir = func() (string, bool) { return dir, true }
 	tt := ui.NewTester(a.view, 900, 600)
 	t.Cleanup(tt.Close)
-	if err := tt.Click("初始化仓库"); err != nil {
+	if err := tt.Click("初始化仓库…"); err != nil {
 		t.Fatalf("click init: %v", err)
 	}
 	waitTesterUntil(t, tt, "existing repo open", func() bool { return a.repoPath.Peek() == dir })
@@ -196,7 +196,7 @@ func TestInitNewRepo(t *testing.T) {
 	a.hooks.chooseDir = func() (string, bool) { return dir, true }
 	tt := ui.NewTester(a.view, 900, 600)
 	t.Cleanup(tt.Close)
-	if err := tt.Click("初始化仓库"); err != nil {
+	if err := tt.Click("初始化仓库…"); err != nil {
 		t.Fatalf("click init: %v", err)
 	}
 	waitTesterUntil(t, tt, "new repo open", func() bool { return a.repoPath.Peek() == dir })
@@ -224,7 +224,7 @@ func TestWelcomeChooseCancelIsNoOp(t *testing.T) {
 	}
 	tt := ui.NewTester(a.view, 900, 600)
 	t.Cleanup(tt.Close)
-	if err := tt.Click("打开仓库"); err != nil {
+	if err := tt.Click("打开仓库…"); err != nil {
 		t.Fatalf("click open: %v", err)
 	}
 	tt.Frame()

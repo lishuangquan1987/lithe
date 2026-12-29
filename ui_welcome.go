@@ -49,10 +49,23 @@ func welcomeView(a *app) {
 		})
 
 		ui.Row().Style(s.Gap(12), s.Justify(s.Center), s.Padding(10)).Children(func() {
-			open := ant.Button("打开仓库", ant.Primary(), ant.OnClick(a.chooseAndOpen))
+			open := ant.Button("打开仓库…", ant.Primary(), ant.OnClick(a.chooseAndOpen))
 			open.Disabled(func() bool { return a.openBusy.Get() })
-			init := ant.Button("初始化仓库", ant.OnClick(a.chooseAndInit))
+			init := ant.Button("初始化仓库…", ant.OnClick(a.chooseAndInit))
 			init.Disabled(func() bool { return a.openBusy.Get() })
+			if parityDialogs.Clone == nil {
+				ant.Tooltip("克隆对话框尚未接入", func() {
+					clone := ant.Button("克隆仓库…", ant.Disabled(true))
+					clone.Disabled(func() bool { return a.openBusy.Get() || parityDialogs.Clone == nil })
+				})
+			} else {
+				clone := ant.Button("克隆仓库…", ant.OnClick(func() {
+					if parityDialogs.Clone != nil {
+						parityDialogs.Clone(a, Meta{})
+					}
+				}))
+				clone.Disabled(func() bool { return a.openBusy.Get() })
+			}
 		})
 	})
 }
