@@ -912,7 +912,7 @@ func searchCommitRow(a *app, c Commit) {
 			s.TextColor(t.TextMuted), s.Shrink(0), s.Width(70))
 		ui.Text(c.Subject).Style(s.FontSize(13), s.TextColor(t.Text), s.Grow(1), s.SingleLine(true)).
 			Tooltip(c.Subject)
-		ui.Text(c.AuthorName).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Shrink(0), s.Width(110)).
+		ui.Text(c.AuthorName).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Shrink(0), s.Width(110), s.SingleLine(true)).
 			Tooltip(c.AuthorName + " <" + c.AuthorEmail + ">")
 	})
 }

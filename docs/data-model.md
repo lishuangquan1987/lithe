@@ -1,7 +1,7 @@
 # 数据模型
 
 > 本文定义 Lithe 的共享数据类型、状态映射、排序规则与 key 约定；实现时类型放在 `git*.go` / `config.go` 等文件中，全部是纯数据（不依赖 `ui` 包），可独立单测。
-> 最后更新：2026-12-29 · 状态：M0 设计稿（M1 实施时落地）
+> 最后更新：2026-12-30 · 状态：M1 实现模型（任务 10 的 Search/Git Flow/克隆类型与字段已同步）
 >
 > **2026-12-29 SourceTree parity 修订**：当前交互以
 > [interactions.md](interactions.md) 的 SourceTree 3.4.30 规格为准。新增
@@ -215,6 +215,7 @@ type Commit struct {
     Subject     string    // %s
     Body        string    // %b（不含 Subject）
     Decorations []Decoration
+    Paths       []string // 仅 Search 的已加载路径索引填充：当前提交变更路径（含重命名/复制的旧路径与新路径，去重）；普通 log 读取为 nil
 }
 
 type LaneSlot struct {
@@ -280,6 +281,63 @@ type LogModel struct {
   - `refs/remotes/origin/HEAD -> refs/remotes/origin/main` 这类远程符号引用跳过，不产徽标。
 - 布局算法与绘制细节见[架构设计 §6](architecture.md#6-提交图布局算法)。
 - **续载**：`Limit += 400` 后以相同 `Ref` 重新取全量已加载范围并**从头完整重算布局**（不保留增量状态）；已有行的行号不变，列表按 key（`Hash`）保留选中与滚动位置。400 → 800 的重算在毫秒级，不构成性能风险。
+
+### Search 查询类型
+
+```go
+type SearchField uint8
+
+const (
+    SearchMessage SearchField = iota
+    SearchAuthor
+    SearchHash
+    SearchPath
+)
+
+type SearchQuery struct {
+    Field      SearchField
+    Text       string
+    AllHistory bool
+}
+
+type SearchResult struct {
+    RepoGen int
+    Query   SearchQuery
+    Commits []Commit
+    HasMore bool
+}
+```
+
+- 已加载范围搜索是纯内存的大小写不敏感字面子串匹配：Message 匹配 `Subject` + `Body`，Author 匹配 `AuthorName` + `AuthorEmail`，Hash 匹配完整/短哈希；Path 匹配 `Commit.Paths` 的每个变更路径。`Commit.Paths` 只由 Search 的路径索引懒加载（对当前已加载的提交集合执行一次 `git log --no-walk=unsorted --name-status -z -M -m --stdin`），返回的不可变日志行本身不变；普通 History 行该字段为 nil。改变 Search 的选中/查询不应改写 History 的过滤与选中状态。
+- 全部历史搜索的消息、作者与路径由 `git log --all` 执行；消息/作者用 `--fixed-strings --grep/--author` 并 `-i`，哈希走 `rev-parse --verify <hash>^{commit}`。路径搜索仍先用 `cleanGitPaths` 生成纯字面路径，但只有这**一个请求**通过 `NoLiteralPathspec` 清除进程级 `GIT_LITERAL_PATHSPECS`，并在 git 参数末尾的路径前置 `:(literal,icase)`（原因与边界见架构 §5.1）。`SearchResult.Query` 与 `RepoGen` 用于丢弃/隐藏与当前已执行查询不匹配的旧结果；`HasMore` 表示本批达到 400 条上限。
+
+### Git Flow 与克隆请求类型
+
+```go
+type GitFlowKind string
+
+const (
+    GitFlowFeature GitFlowKind = "feature"
+    GitFlowRelease GitFlowKind = "release"
+    GitFlowHotfix  GitFlowKind = "hotfix"
+)
+
+type GitFlowConfig struct {
+    Master, Develop                            string
+    FeaturePrefix, ReleasePrefix, HotfixPrefix string
+    VersionTagPrefix                           string
+    Initialized                                bool
+}
+
+type CloneRequest struct {
+    URL       string
+    ParentDir string
+    DirName   string
+}
+```
+
+- `GitFlowConfig` 对应六个标准本地 Git 配置键 `gitflow.branch.master`、`gitflow.branch.develop`、`gitflow.prefix.feature`、`gitflow.prefix.release`、`gitflow.prefix.hotfix`、`gitflow.prefix.versiontag`（从 `git config --local --list -z` 读取）。`gitFlowCleanConfig` 在构造输入/校验时 trim 各字段；`Initialized` 由 `Master`、`Develop` 是否都非空派生，不是独立配置键。它不属于 Lithe `Config`。`GitFlowKind` 表示三类流程。
+- `CloneRequest.Destination()` 为 `filepath.Join(ParentDir, DirName)`。`URL`、`ParentDir`、`DirName` 是提交前纯字符串输入；文件系统存在性校验在后台克隆任务里做。相对本地 URL（`./`、`../`）在执行 `git clone` 前相对原始 `ParentDir` 解析为绝对路径，再在 `ParentDir` 下的 `.lithe-clone-*` 临时目录克隆，成功后才 rename 到目标；URL/SCP 形式和绝对路径保持原样。
 
 ## 6. 提交详情
 
@@ -386,10 +444,11 @@ type GitError struct {
     Stderr   string   // 原始 stderr（已按 §9 脱敏），≤ 64 KiB
     LockPath string   // 可选：锁分类时提取的锁文件路径；无则空
     Version  string   // 可选：git --version 预检解析的版本（如 ErrGitOld）；无则空
+    Timeout  time.Duration // 可选：ErrTimeout 实际使用的超时（g.run/clone 填入）；零值保留给旧错误/兼容文案
 }
 ```
 
-- `LockPath` 由锁分类从已匹配的 stderr 中一次性提取；`Version` 由 `git --version` 预检填写。两者只供展示与建议，UI 不再解析 stderr，也不得填入原始用户输入或环境变量。
+- `LockPath` 由锁分类从已匹配的 stderr 中一次性提取；`Version` 由 `git --version` 预检填写。两者只供展示与建议，UI 不再解析 stderr，也不得填入原始用户输入或环境变量。`Timeout` 让 `ErrTimeout` 的“操作超时（N 秒）”使用真实超时（克隆 600 s、普通网络 120 s）；`Timeout == 0` 的旧错误文案按操作回退（clone→600 s，其余网络→120 s）。
 
 **分类规则**（按顺序匹配；分类在 `gitx` 执行器完成，UI 不解析 stderr）：
 

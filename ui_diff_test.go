@@ -545,12 +545,18 @@ func TestHunkPanelKeepsScrollOnUnchangedRefresh(t *testing.T) {
 		t.Fatalf("first hunk did not move after scrolling: before=%+v after=%+v", firstHunk, scrolled)
 	}
 	beforePatch := f.patchCalls.Load()
+	beforeMade := f.tt.Stats().Made
 	f.a.refreshRev.Set(f.a.refreshRev.Peek() + 1)
 	waitTesterUntil(t, f.tt, "patch reloaded after refresh", func() bool {
 		return f.patchCalls.Load() > beforePatch
 	})
 	for i := 0; i < 6; i++ {
 		f.tt.Frame()
+	}
+	reloadDelta := f.tt.Stats().Made - beforeMade
+	t.Logf("reload Made stats: before=%d after=%d delta=%d", beforeMade, f.tt.Stats().Made, reloadDelta)
+	if reloadDelta > 100 {
+		t.Fatalf("unchanged hunk refresh rebuilt %d nodes", reloadDelta)
 	}
 	after, ok := f.tt.Find("-old-00")
 	t.Logf("after refresh first hunk rect=%+v ok=%v scrolled=%+v", after, ok, scrolled)

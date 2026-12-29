@@ -927,12 +927,12 @@ git push
   解析/图布局），优化或如实维持“未达标”。不能把旧数据删掉宣称通过。
   UI 不能因重构退回整表 rebuild：保留 `Stats().Made` 阈值测试；新增搜索/
   hunk/页签不引入每次刷新重建全部。
-- [ ] **步骤 2：安全/错误回归**
+- [x] **步骤 2：安全/错误回归**
   用真实写入测试、fake hook/视图测试覆盖：busy 禁用全部写入口、取消网络写、
   stale hunk、stale repo 结果、冲突/中止/继续、强制操作二次确认、URL 凭据
   脱敏、无仓库/分离 HEAD/空仓库、读失败重试。`go test` 全量 + `go tool mygo vet .`
   + `$env:CGO_ENABLED='0'; go test -run '^$' ./...`。
-- [ ] **步骤 3：独立审核与修复复核**
+- [x] **步骤 3：独立审核与修复复核**
   每任务完成后启动未参与实现的独立审核（只给目标、文档、diff、验证结果）；
    rectify each verified issue and re-review。最后一轮审核之后不得再改代码不审。
   记录审核结果/未处理意见/理由。
@@ -943,7 +943,7 @@ git push
   若桌面权限仍阻塞，写明阻塞与未完成项，不以 `ui.NewTester` 截图冒充真机。
   文档同步 `docs/data-model.md`、`docs/roadmap.md`、`CHANGELOG`、`README` 状态
   只在事实满足后更新；不把旧 M1 截图当最终 UI 验收。
-- [ ] **步骤 5：最终验证与推送**
+- [x] **步骤 5：最终验证与推送**
 
 ```powershell
 go test -count=1 -timeout 25m ./...

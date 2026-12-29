@@ -203,14 +203,16 @@ amend           *ui.Signal[bool]          // 修订上次提交
 
 ### 5.1 调用约定
 
-- **永不经过 shell**：`exec.CommandContext(ctx, "git", args...)`；默认所有 git 调用设置 `GIT_LITERAL_PATHSPECS=1`，路径以 `--` 隔离后再按字面解释，杜绝注入以及 `:(magic)` 与通配符展开。唯一例外是**没有携带任何 pathspec** 的 `stash push --include-untracked/--all/--keep-index`：实测强制 literal 时 Git 不会把未跟踪项放入 stash，且 `--keep-index` 的无 pathspec 形式会报 pathspec 错误并留下错误状态；只有这类无路径命令清除这个变量（请求级 `NoLiteralPathspec`，没有任何路径参数可被解释）；用户指定 `Paths`（“选中的文件”）时仍启用 literal。
+- **永不经过 shell**：`exec.CommandContext(ctx, "git", args...)`；默认所有 git 调用设置 `GIT_LITERAL_PATHSPECS=1`，路径以 `--` 隔离后再按字面解释，杜绝注入以及 `:(magic)` 与通配符展开。只有以下两类**请求级**例外通过 `gitRequest.NoLiteralPathspec` 清除该命令的环境变量，不改全局环境：
+  1. **无 pathspec 的 stash**：`stash push --include-untracked/--all/--keep-index`。实测强制 literal 时 Git 不会把未跟踪项放入 stash，且 `--keep-index` 的无 pathspec 形式会报 pathspec 错误并留下错误状态；只允许这类没有携带任何路径参数的命令清除该变量（无路径可被解释）。用户指定 `Paths`（“选中的文件”）时仍启用 literal。
+  2. **Search 全部历史的路径查询**：`loadSearchAll` 先用 `buildSearchArgs`/`cleanGitPaths` 得到纯字面、经清洗的路径，然后**仅在这一个请求**中经 `readWithoutLiteralPathspec` 清除 `GIT_LITERAL_PATHSPECS`，并在 git 参数末尾的路径前加 `:(literal,icase)`。原因是 Git 不允许全局 literal 模式与 `icase` pathspec magic 混用；`literal` 仍保证搜索文本不被当通配符或 magic。已加载范围的 Search Path 是内存 `contains`（大小写不敏感），不发 git pathspec，也不走该例外；不得把这条例外推广到普通用户路径或直接用未清洗输入作为 pathspec。
 - **统一前缀**：`--no-pager -c core.quotepath=false -c color.ui=false -c core.fsmonitor=false`。`diff` / `show` 类命令再加 `--no-ext-diff --no-textconv`（防止用户或仓库配置里的外部 diff / textconv 命令改变输出或执行程序）。
 - **环境变量**：
 
 | 变量 | 值 | 用途 |
 |---|---|---|
 | `GIT_TERMINAL_PROMPT` | `0` | 禁止终端交互提示，避免进程挂死 |
-| `GIT_LITERAL_PATHSPECS` | `1` | 默认所有命令：路径只按字面解释，不被 `:(magic)` 或通配符展开。例外见 §5.1：无 pathspec 的 stash include-untracked/all/keep-index 清除（有 pathspec 的选中文件 stash 仍为 1） |
+| `GIT_LITERAL_PATHSPECS` | `1` | 默认所有命令：路径只按字面解释，不被 `:(magic)` 或通配符展开。请求级例外见 §5.1：无 pathspec 的 stash include-untracked/all/keep-index，以及 Search 全部历史的路径查询（仅后者在清洗后的路径前加 `:(literal,icase)`；有 pathspec 的选中文件 stash 与普通路径仍为 1） |
 | `GIT_OPTIONAL_LOCKS` | `0`（仅只读命令） | 读取状态时不与写操作争抢 `index.lock` |
 | `GIT_MERGE_AUTOEDIT` | `no` | merge 不打开编辑器 |
 | `GIT_EDITOR` | `true`（依赖 Git 自带 sh 的 `true` 内建；M2 继续类命令才启用） | `git merge --continue` / `rebase --continue` 等不打开编辑器 |
@@ -222,7 +224,7 @@ amend           *ui.Signal[bool]          // 修订上次提交
 - **git 目录**：`GitDir` 由 `git rev-parse --absolute-git-dir` 获取，`CommonDir` 由 `git rev-parse --git-common-dir` 获取（相对路径相对 `Root` 解析）；不假设是 `<Root>/.git`（worktree/子模块下不同）。链接 worktree 的 `GitDir` 是 `<主仓>/.git/worktrees/<name>`，引用与对象实际位于 `CommonDir`；进行中标记只查 `GitDir`。
 - **Windows 隐藏控制台窗口**：通过平台构建标签文件为子进程设置 `HideWindow`，避免每次调用闪现黑色控制台。
 - **输出限额**：诊断 stderr 上限 64 KiB（超限截断并标注）；结构化 `status`/`log` 的成功输出统一上限 16 MiB，超过以 `ErrGit` 显式失败，**绝不截断后继续解析**；diff/blob 每侧读取上限 2 MiB，超过按 `DiffTooLarge` 保留截断文本并标注（§5.5）。
-- **错误模型**：`GitError{Kind, Op, Args, ExitCode, Stderr, LockPath, Version}`；`LockPath`（锁分类时提取）与 `Version`（`git --version` 预检解析）可选，由分类/预检一次性提取，UI 不解析 stderr。分类与脱敏规则见[数据模型 §8](data-model.md#8-错误)。
+- **错误模型**：`GitError{Kind, Op, Args, ExitCode, Stderr, LockPath, Version, Timeout}`；`LockPath`（锁分类时提取）与 `Version`（`git --version` 预检解析）可选，由分类/预检一次性提取，UI 不解析 stderr。`Timeout` 是可选的 `time.Duration`，由 `g.run` 与克隆填实际超时值，供 `ErrTimeout` 的“操作超时（N 秒）”显示（克隆 600 s、普通网络 120 s；零值保留旧文案回退）。分类与脱敏规则见[数据模型 §8](data-model.md#8-错误)。
 - **配置隔离与信任边界**：每次调用都显式中和会改变机器输出或触发外部程序的用户/仓库配置（见统一前缀与环境变量）：禁用 pager、颜色、外部 diff、textconv、fsmonitor、交互编辑器与终端提示；**不禁用** hooks（commit/checkout 等写操作与用户终端 git 行为一致，属用户对本地仓库的信任范围）和凭据助手。仓库自带 hooks 在首次写操作时可能执行，需在安全说明中告知用户（见 §9）。
 - **取消语义**：只读与网络操作随 `ctx` 取消，取消产生 `ErrCanceled`，不弹错误；只读取消不改变 `refreshRev`。网络写操作（fetch/pull/push）取消后由应用层统一 `refreshRev++` 一次（可能已部分更新本地引用，D1）；本地写操作（暂存/提交/检出/合并等）不提供取消入口。应用退出时取消全部在途任务；被中断的本地写可能留下 `index.lock`，下次操作按 `ErrLocked` 提示，应用不自动删锁。
 

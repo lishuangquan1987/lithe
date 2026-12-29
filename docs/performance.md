@@ -1,7 +1,7 @@
 # 性能设计
 
 > 本文定义 Lithe 的性能预算、卡顿根因与对应策略，以及开发中必须遵守的硬规则。
-> 最后更新：2026-12-29 · 状态：M0 设计稿（预算为目标值，M1 起用基准测试验证并回填实测数据）
+> 最后更新：2026-12-30 · 状态：M1 实现记录（预算目标仍有效；真实 10k 基准未达标，真机验收未完成）
 
 ## 1. 性能预算（目标）
 
@@ -198,3 +198,134 @@ LITHE_BENCH_REPO=<generated-dir> \
 实现记录中完成；`docs/acceptance/m1/` 的六张截图来自 `ui.NewTester`，是亮/暗
 视图验收图，不是真机截图。因此 §6.2 的复选框保持未勾选；不得把合成数字或
 测试器截图当作端到端验收结果。
+
+### 6.5 M1 任务 11 复测（2026-12-30）
+
+环境：2026-12-30 05:57 +08:00，Windows 11 专业版 amd64，13th Gen Intel(R)
+Core(TM) i7-1360P，Go 1.27.3，Git 2.52.0.windows.1。此节追加在旧记录之后，
+§6.4 的 2026-12-29 数据保留不动。
+
+本次新建临时基准仓库（不提交生成物）：
+
+```powershell
+go run ./tools/benchrepo -dir "$env:TEMP\lithe-bench-10k-task11-20261230"
+```
+
+生成输出：`created ... with 10000 commits, 300 branches, 2000 files, 20 MiB binary`；
+生成耗时 2.905 s；随后核对 `main` 为 10,000 提交、本地分支 301 个（含
+`main`）、工作区 2,001 个条目（2,000 个改动文件 + 未跟踪的 20 MiB
+`big.bin`）。基准在仓库刚生成后运行，没有人工清 OS 文件缓存，**不是冷启动
+验收**。
+
+#### 6.5.1 真实 10k 仓库
+
+```powershell
+$env:LITHE_BENCH_REPO="$env:TEMP\lithe-bench-10k-task11-20261230"
+go test -run '^$' -bench 'Benchmark(LoadMetaReal|LoadLog400Real)$' -benchtime=5x -benchmem -count=1 .
+```
+
+同一命令连续跑了两轮，原始输出如下。
+
+第一轮：
+
+```text
+BenchmarkLoadMetaReal-16      	       5	1245391440 ns/op	 2344966 B/op	    9689 allocs/op
+BenchmarkLoadLog400Real-16    	       5	 300150680 ns/op	  967393 B/op	    5981 allocs/op
+PASS
+ok  	github.com/lishuangquan1987/lithe	11.134s
+```
+
+第二轮：
+
+```text
+BenchmarkLoadMetaReal-16      	       5	2240738860 ns/op	 2377905 B/op	    9688 allocs/op
+BenchmarkLoadLog400Real-16    	       5	 684782240 ns/op	  919608 B/op	    5978 allocs/op
+PASS
+ok  	github.com/lishuangquan1987/lithe	20.934s
+```
+
+| 真实命令路径 | 本轮两轮 5x 时间/次 | 分配/次（第一轮） | 预算 | 结论 |
+|---|---:|---:|---:|---|
+| `BenchmarkLoadMetaReal`（status + refs + stash + remote + ops） | **1,245–2,241 ms** | 2,344,966 B / 9,689 次 | 2k 文件工作区刷新 ≤100 ms | **未达标** |
+| `BenchmarkLoadLog400Real`（400 条 + 图布局） | **300–685 ms** | 967,393 B / 5,981 次 | 首屏 ≤150 ms（热缓存） | **未达标** |
+
+两轮之间代码没有变化，但 Meta 相差约 1.8 倍、Log 相差约 2.3 倍；同一
+Windows 工作机上的计时波动很大。两轮都高于预算，不能拿第一轮的较低数值
+宣称达标或宣称性能已改善；同样不能把某个单次样本当作稳定的热缓存 SLA。
+本轮没有完成逐命令/逐阶段 profiling，也没有修改产品性能代码。最有用的下一
+步是对比同一仓库重复运行前清空缓存与不清空的结果，并在 `gitRunner` 外用
+埋点分别记录每条 git 子命令的墙钟耗时/进程数，再对比 `parseLog`、
+`layoutGraph` 等纯 CPU 段；优先确认 `loadMeta` 的多个子进程启动、
+`status`/`for-each-ref` 输出量，以及 `loadLog` 的 git 扫描是否占主导。
+没有这些分段证据前，不贸然加缓存或减少命令，以免引入陈旧状态或回归。
+§6.2 的复选框继续保持未勾选。
+
+#### 6.5.2 合成基准
+
+```powershell
+go test -run '^$' -bench 'Benchmark(LayoutGraph10k|ParseStatus10k|Filter10kCommits)$' -benchtime=5x -benchmem -count=1 .
+```
+
+```text
+BenchmarkLayoutGraph10k-16      	       5	   3508040 ns/op	 4087907 B/op	   30001 allocs/op
+BenchmarkParseStatus10k-16      	       5	   9472040 ns/op	 9903814 B/op	   40045 allocs/op
+BenchmarkFilter10kCommits-16    	       5	   7332940 ns/op	 5606912 B/op	   20001 allocs/op
+PASS
+ok  	github.com/lishuangquan1987/lithe	0.464s
+```
+
+与 §6.4 的 1x 旧记录相比：LayoutGraph 4.2→3.5 ms，ParseStatus
+15.6→9.5 ms，Filter 10.8→7.3 ms。它们是纯函数回归基线（本次 5x 的
+单次均值），不是端到端帧预算；不能代替上面的真实仓库测量。
+
+#### 6.5.3 Search/AllHistory 与 History query 新基准
+
+新增 `parity_bench_test.go`，用同一命令 `-benchtime=5x -benchmem -count=1`
+运行；真实仓库项用 `LITHE_BENCH_REPO`，纯内存项不要求该变量。原始输出：
+
+```text
+BenchmarkSearchLoadedMessage10k-16          	       5	    970440 ns/op	     256 B/op	       1 allocs/op
+BenchmarkSearchLoadedPath10k-16             	       5	    604640 ns/op	     256 B/op	       1 allocs/op
+BenchmarkSearchDebounceReschedule-16        	       5	       400.0 ns/op	      64 B/op	       1 allocs/op
+BenchmarkSearchAllHistoryMessageReal-16     	       5	 344569800 ns/op	  179969 B/op	    1159 allocs/op
+BenchmarkSearchAllHistoryPathReal-16        	       5	 382074320 ns/op	  186491 B/op	    1147 allocs/op
+BenchmarkSearchLoadedPathIndex400Real-16    	       5	 230151580 ns/op	  454934 B/op	    1557 allocs/op
+BenchmarkHistoryAllBranches400Real-16       	       5	 411430400 ns/op	  891305 B/op	    5989 allocs/op
+BenchmarkHistoryAuthorFilter400-16          	       5	    150620 ns/op	  145664 B/op	     401 allocs/op
+PASS
+ok  	github.com/lishuangquan1987/lithe	15.499s
+```
+
+| 新基准 | 实际测的内容 | 时间/次（5x 均值） |
+|---|---|---:|
+| `SearchLoadedMessage10k` | 纯内存 `searchCommits`：10k 行，消息 "commit 9999"（大小写不敏感、字面子串），无 git | 0.97 ms |
+| `SearchLoadedPath10k` | 纯内存 `searchCommits`：10k 行、每行 `Paths`，路径 "file-9999.go" | 0.60 ms |
+| `SearchDebounceReschedule` | 非首次输入再调用 `searchDraftChanged` 重排 250 ms timer 的 CPU 成本；假时钟，确认没有执行查询。定时语义另由 `TestSearchViewDebouncesAndSearchButtonAccelerates` 用 250 ms 假时钟验证（首字符/按钮立即、后续输入去抖、清空立即） | 0.0004 ms |
+| `SearchAllHistoryMessageReal` | 真实 10k 仓库 `loadSearchAll` 消息 "benchmark commit 9999"，`--all --grep --fixed-strings` 扫全部历史，返回 1 条 | 344.6 ms |
+| `SearchAllHistoryPathReal` | 真实 10k 仓库 `loadSearchAll` 路径 "file.txt"，走 `NoLiteralPathspec` + `:(literal,icase)`；这个 fixture 每个提交树相同，Git 历史简化只报 1 条，但仍扫描全部历史 | 382.1 ms |
+| `SearchLoadedPathIndex400Real` | 真实 10k 仓库取出 400 个 hash 后，额外执行 `loadSearchPaths`（一次 `--name-status -z -M -m --stdin` 路径索引）；不含已测的 `loadLog` 400 和内存过滤 | 230.2 ms |
+| `HistoryAllBranches400Real` | 真实 10k 仓库 `loadHistory`，`HistoryAllBranches` + 日期序，400 条 + 布局 | 411.4 ms |
+| `HistoryAuthorFilter400` | 纯内存 `filterHistoryByAuthor` 扫描 400 行、无匹配；不启动 git | 0.151 ms |
+
+作者过滤按设计在已加载行上做，不进入 Git；上表分开记录其成本，未把它混入
+`HistoryAllBranches400Real`。本轮 AllBranches 比同轮 `LoadLog400Real`
+（当前分支）的 300–685 ms 高出约 111 ms（仅第一轮数字可比，波动很大，
+不作精确倍数结论）。所有 AllHistory 搜索仍需要扫描整个仓库，百毫秒级
+成本与预算的取舍应留给真机交互体验验收；上述数字不是 UI 帧耗时。
+新基准也出现过一轮较慢样本（如 AllHistory 消息首次 724.6 ms、路径索引
+427.5 ms）。那次首次运行因把 `SearchAllHistoryPathReal` 的命中数误断言为
+400（该 fixture 实际只命中 1 条）而中止；修正断言后整组干净重跑，上表取
+重跑值。因此这些数字只报告量级，后续稳定基准需要多次 `-count` 取样或中位数。
+
+`TestLargeWorkcopyListVirtualizesAndSelectionDoesNotRebuildAll` 保留并通过。
+2026-12-30 `-count=3` 实测 2,000 行工作区视图初始 `Stats().Made=255`
+（三次一致）、切换选中增量 113/113/105（阈值 500/200）。§6.4 的
+205/80 是 2026-12-29 的旧记录，保留作比较，不是当前值。
+
+本轮补齐 UI 重建回归：`TestSearchQueryAndSelectionDoNotRebuildAll`（10k
+loaded rows）初始 Made=432（阈值 <600），收窄查询到 1 条增量 1（阈值
+<100），切换 Search 结果选中增量 70（阈值 <200）；`TestHunkPanelKeepsScrollOnUnchangedRefresh`
+（16 个 hunk）刷新后 Made 增量 16（阈值 <100），同时仍保持滚动位置。
+页签的节点计数阈值在本轮未新增，只有原有页签状态/代际行为测试；
+因此 Step 1 的“页签不每次重建”没有 `Stats().Made` 量化断言，最终验收
+不能把该子项写成全量达成。搜索/hunk 的上述阈值回归均实测通过。

@@ -537,8 +537,8 @@ func historyRow(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel], r CommitR
 	row.Children(func() {
 		width := graphWidth(log.Peek().MaxLanes)
 		dark := t.Dark
-		ui.Box().Style(s.Width(width), s.Height(28), s.Shrink(0)).Draw(func(p *ui.Painter, _ ui.Rect) {
-			historyGraphDraw(p, r, log.Peek().MaxLanes, dark, t.Background)
+		ui.Box().Style(s.Width(width), s.Height(28), s.Shrink(0)).Draw(func(p *ui.Painter, rect ui.Rect) {
+			historyGraphDraw(p, rect, r, log.Peek().MaxLanes, dark, t.Background)
 		})
 		decorations, more := visibleDecorations(r.Commit)
 		for _, d := range decorations {
@@ -592,8 +592,10 @@ func decorationsTooltip(c Commit) string {
 	return strings.Join(names, ", ")
 }
 
-func historyGraphDraw(p *ui.Painter, row CommitRow, maxLanes int, dark bool, background s.Color) {
+func historyGraphDraw(p *ui.Painter, rect ui.Rect, row CommitRow, maxLanes int, dark bool, background s.Color) {
 	colors := graphPalette(dark)
+	mid := rect.Y + rect.H/2
+	bottom := rect.Y + rect.H
 	x := func(col int) float32 {
 		if col > GraphDisplayLanes-1 {
 			col = GraphDisplayLanes - 1
@@ -601,7 +603,7 @@ func historyGraphDraw(p *ui.Painter, row CommitRow, maxLanes int, dark bool, bac
 		if col < 0 {
 			col = 0
 		}
-		return float32(col*LaneWidth + LaneWidth/2)
+		return rect.X + float32(col*LaneWidth+LaneWidth/2)
 	}
 	line := func(x1, y1, x2, y2 float32, col int) {
 		if col < 0 {
@@ -611,7 +613,7 @@ func historyGraphDraw(p *ui.Painter, row CommitRow, maxLanes int, dark bool, bac
 	}
 	if row.Uncommitted {
 		path := &ui.Path{}
-		path.Circle(x(row.Lane), 14, 4)
+		path.Circle(x(row.Lane), mid, 4)
 		p.FillPath(path, background)
 		p.StrokePath(path, 1.5, colors[0])
 		return
@@ -622,27 +624,27 @@ func historyGraphDraw(p *ui.Painter, row CommitRow, maxLanes int, dark bool, bac
 			out = row.Out[i]
 		}
 		if in.Hash != "" && in.Hash != row.Hash && out.Hash == in.Hash {
-			line(x(i), 0, x(i), 28, i)
+			line(x(i), rect.Y, x(i), bottom, i)
 		}
 	}
 	for i := range row.In {
 		if row.In[i].Hash == row.Hash && i != row.Lane {
-			line(x(i), 0, x(row.Lane), 14, i)
+			line(x(i), rect.Y, x(row.Lane), mid, i)
 		}
 	}
 	for _, e := range row.Edges {
 		switch e.Kind {
 		case EdgeNodeIn:
 			if e.FromCol != row.Lane {
-				line(x(e.FromCol), 0, x(e.ToCol), 14, e.FromCol)
+				line(x(e.FromCol), rect.Y, x(e.ToCol), mid, e.FromCol)
 			}
 		case EdgeNodeOut:
-			line(x(e.FromCol), 14, x(e.ToCol), 28, e.FromCol)
+			line(x(e.FromCol), mid, x(e.ToCol), bottom, e.FromCol)
 		}
 	}
 	c := colors[row.Lane%len(colors)]
 	path := &ui.Path{}
-	path.Circle(x(row.Lane), 14, 4)
+	path.Circle(x(row.Lane), mid, 4)
 	if row.IsMerge {
 		p.FillPath(path, background)
 		p.StrokePath(path, 2, c)

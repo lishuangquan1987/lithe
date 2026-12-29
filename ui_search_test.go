@@ -892,3 +892,34 @@ func TestSearchParentNavigationDoesNotPolluteHistory(t *testing.T) {
 			a.selectedCommit.Peek(), a.logQuery.Peek(), a.historyAuthor.Peek(), a.historyRef.Peek())
 	}
 }
+
+func TestSearchResultAuthorStaysSingleLine(t *testing.T) {
+	a, _ := newShellFixture(t, shellTestMeta())
+	const longAuthor = "Lithe CUA Acceptance Maintainer With Long Name"
+	hash := strings.Repeat("c", 40)
+	a.hooks.loadHistory = func(_ context.Context, _ *gitRunner, _ RepoInfo, q HistoryQuery, limit, gen int) (LogModel, error) {
+		return LogModel{RepoGen: gen, Query: q, Limit: limit, Commits: []CommitRow{
+			{Commit: Commit{Hash: hash, ShortHash: "ccccccc", Subject: "needle result", AuthorName: longAuthor}},
+		}}, nil
+	}
+	a.hooks.loadCommitDetail = func(_ context.Context, _ *gitRunner, _ RepoInfo, c Commit) (CommitDetail, error) {
+		return CommitDetail{Hash: c.Hash}, nil
+	}
+	a.sidebarPick.Set("search")
+	tt := ui.NewTester(a.view, 1080, 700)
+	t.Cleanup(tt.Close)
+	waitTesterUntil(t, tt, "search controls", func() bool { return tt.HasText("搜索全部历史") })
+	a.search.text.Set("needle")
+	waitTesterUntil(t, tt, "long author result", func() bool { return tt.HasText(longAuthor) })
+	for i := 0; i < 4; i++ {
+		tt.Frame()
+	}
+	rect, ok := tt.Find(longAuthor)
+	if !ok {
+		t.Fatalf("long author text not laid out: %q", tt.Texts())
+	}
+	t.Logf("long author rect: %+v", rect)
+	if rect.H > 24 {
+		t.Fatalf("Search author wrapped to %.1f DIP high inside a 34 DIP row: %+v", rect.H, rect)
+	}
+}
