@@ -1,0 +1,425 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode"
+)
+
+type gitService struct {
+	g      *gitRunner
+	writes *writeQueue
+	cache  *diffCache
+}
+
+func newGitService(g *gitRunner) *gitService {
+	return &gitService{g: g, writes: newWriteQueue(), cache: newDiffCache()}
+}
+
+// writeQueue serializes every repository write. The turn channel holds one
+// token initially; a blocking send queues waiters in FIFO order.
+type writeQueue struct {
+	turn chan struct{}
+}
+
+func newWriteQueue() *writeQueue {
+	q := &writeQueue{turn: make(chan struct{}, 1)}
+	q.turn <- struct{}{}
+	return q
+}
+
+func (q *writeQueue) Do(ctx context.Context, op string, fn func(context.Context) error) error {
+	select {
+	case <-ctx.Done():
+		return &GitError{Kind: ErrCanceled, Op: op, ExitCode: -1}
+	case <-q.turn:
+	}
+	defer func() { q.turn <- struct{}{} }()
+
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		kind := ErrCanceled
+		if errors.Is(ctxErr, context.DeadlineExceeded) {
+			kind = ErrTimeout
+		}
+		return &GitError{Kind: kind, Op: op, ExitCode: -1}
+	}
+	return fn(ctx)
+}
+
+func emptyPathError(op string) error {
+	return &GitError{Kind: ErrGit, Op: op, ExitCode: -1, Stderr: "没有指定路径"}
+}
+
+func invalidGitPath(path, reason string) error {
+	return &GitError{Kind: ErrGit, Op: "path", ExitCode: -1, Stderr: fmt.Sprintf("无效路径 %q：%s", path, reason)}
+}
+
+// cleanGitPaths validates repository-relative Git paths and returns them in
+// slash form. UI validation is only a convenience; every write validates again
+// inside the write queue before starting a process.
+func cleanGitPaths(paths []string) ([]string, error) {
+	cleaned := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p == "" {
+			return nil, invalidGitPath(p, "路径为空")
+		}
+		if strings.ContainsRune(p, 0) {
+			return nil, invalidGitPath(p, "路径包含 NUL")
+		}
+		if strings.HasPrefix(p, "/") || filepath.IsAbs(p) ||
+			filepath.VolumeName(filepath.FromSlash(p)) != "" {
+			return nil, invalidGitPath(p, "路径必须是仓库内相对路径")
+		}
+		if filepath.Separator == '\\' && strings.Contains(p, "\\") {
+			return nil, invalidGitPath(p, "路径必须使用 / 分隔")
+		}
+		clean := filepath.Clean(filepath.FromSlash(p))
+		if clean == "." || clean == ".." ||
+			strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+			return nil, invalidGitPath(p, "路径逃出了工作区")
+		}
+		slash := filepath.ToSlash(clean)
+		lower := strings.ToLower(slash)
+		if lower == ".git" || strings.HasPrefix(lower, ".git/") {
+			return nil, invalidGitPath(p, "不能操作 Git 内部目录")
+		}
+		cleaned = append(cleaned, slash)
+	}
+	return cleaned, nil
+}
+
+func worktreePath(root, gitPath string) (string, error) {
+	cleaned, err := cleanGitPaths([]string{gitPath})
+	if err != nil {
+		return "", err
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	full := filepath.Join(absRoot, filepath.FromSlash(cleaned[0]))
+	rel, err := filepath.Rel(absRoot, full)
+	if err != nil || rel == ".." ||
+		strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", invalidGitPath(gitPath, "路径逃出了工作区")
+	}
+	return full, nil
+}
+
+func (s *gitService) Stage(ctx context.Context, rr RepoInfo, paths []string) error {
+	if len(paths) == 0 {
+		return emptyPathError("stage")
+	}
+	return s.writes.Do(ctx, "stage", func(ctx context.Context) error {
+		cleaned, err := cleanGitPaths(paths)
+		if err != nil {
+			return err
+		}
+		args := append([]string{"add", "-A", "--"}, cleaned...)
+		return s.g.localWrite(ctx, rr.Root, "stage", nil, args...)
+	})
+}
+
+func (s *gitService) Unstage(ctx context.Context, rr RepoInfo, paths []string, hasHead bool) error {
+	if len(paths) == 0 {
+		return emptyPathError("unstage")
+	}
+	return s.writes.Do(ctx, "unstage", func(ctx context.Context) error {
+		cleaned, err := cleanGitPaths(paths)
+		if err != nil {
+			return err
+		}
+		var args []string
+		if hasHead {
+			args = append([]string{"restore", "--staged", "--"}, cleaned...)
+		} else {
+			args = append([]string{"rm", "--cached", "-q", "--"}, cleaned...)
+		}
+		return s.g.localWrite(ctx, rr.Root, "unstage", nil, args...)
+	})
+}
+
+func (s *gitService) Discard(ctx context.Context, rr RepoInfo, paths []string) error {
+	if len(paths) == 0 {
+		return emptyPathError("discard")
+	}
+	return s.writes.Do(ctx, "discard", func(ctx context.Context) error {
+		cleaned, err := cleanGitPaths(paths)
+		if err != nil {
+			return err
+		}
+		args := append([]string{"restore", "--worktree", "--"}, cleaned...)
+		return s.g.localWrite(ctx, rr.Root, "discard", nil, args...)
+	})
+}
+
+func (s *gitService) DeleteUntracked(ctx context.Context, rr RepoInfo, paths []string) error {
+	if len(paths) == 0 {
+		return emptyPathError("delete-untracked")
+	}
+	if rr.Root == "" {
+		return &GitError{Kind: ErrGit, Op: "delete-untracked", ExitCode: -1, Stderr: "仓库路径为空"}
+	}
+	return s.writes.Do(ctx, "delete-untracked", func(ctx context.Context) error {
+		cleaned, err := cleanGitPaths(paths)
+		if err != nil {
+			return err
+		}
+		for _, p := range cleaned {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				kind := ErrCanceled
+				if errors.Is(ctxErr, context.DeadlineExceeded) {
+					kind = ErrTimeout
+				}
+				return &GitError{Kind: kind, Op: "delete-untracked", ExitCode: -1}
+			}
+			full, err := worktreePath(rr.Root, p)
+			if err != nil {
+				return err
+			}
+			info, err := os.Lstat(full)
+			if err != nil {
+				return &GitError{Kind: ErrGit, Op: "delete-untracked", ExitCode: -1, Stderr: fmt.Sprintf("无法读取 %q：%v", p, err)}
+			}
+			if info.IsDir() {
+				return &GitError{Kind: ErrGit, Op: "delete-untracked", ExitCode: -1, Stderr: fmt.Sprintf("不能删除目录 %q", p)}
+			}
+			if !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+				return &GitError{Kind: ErrGit, Op: "delete-untracked", ExitCode: -1, Stderr: fmt.Sprintf("只能删除普通文件或符号链接 %q", p)}
+			}
+			if err := os.Remove(full); err != nil {
+				return &GitError{Kind: ErrGit, Op: "delete-untracked", ExitCode: -1, Stderr: fmt.Sprintf("删除 %q 失败：%v", p, err)}
+			}
+		}
+		return nil
+	})
+}
+
+func (s *gitService) Commit(ctx context.Context, rr RepoInfo, message string, amend bool) error {
+	if strings.TrimSpace(message) == "" {
+		return &GitError{Kind: ErrNothingToDo, Op: "commit", ExitCode: -1, Stderr: "提交信息为空"}
+	}
+	return s.writes.Do(ctx, "commit", func(ctx context.Context) error {
+		args := []string{"commit", "-F", "-"}
+		if amend {
+			args = append(args, "--amend")
+		}
+		err := s.g.localWrite(ctx, rr.Root, "commit", []byte(message), args...)
+		if err == nil {
+			return nil
+		}
+		var ge *GitError
+		if errors.As(err, &ge) && ge.Kind == ErrGit && !amend {
+			// git prints "nothing to commit" on stdout, not stderr, so the
+			// stderr classifier cannot see it. Confirm the index state here
+			// instead of parsing the (unavailable) stdout.
+			if snap, statusErr := readStatus(ctx, s.g, rr); statusErr == nil {
+				staged, conflicted := false, false
+				for _, c := range snap.Changes {
+					if c.Group == GroupStaged {
+						staged = true
+					}
+					if c.Conflict {
+						conflicted = true
+					}
+				}
+				if !staged && !conflicted {
+					return &GitError{Kind: ErrNothingToDo, Op: "commit", ExitCode: ge.ExitCode, Stderr: "没有可提交的改动"}
+				}
+			}
+		}
+		return err
+	})
+}
+
+func (s *gitService) HeadMessage(ctx context.Context, rr RepoInfo) (string, error) {
+	raw, err := s.g.read(ctx, rr.Root, "head-message", maxStructuredOut, "log", "-1", "--format=%B", "HEAD", "--")
+	if err != nil {
+		return "", err
+	}
+	// git log appends a separator newline after the format; strip exactly that
+	// one so the returned text is the commit's stored message.
+	return strings.TrimSuffix(string(raw), "\n"), nil
+}
+
+func branchNameError(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "请输入分支名称"
+	}
+	if strings.HasPrefix(name, "-") {
+		return "分支名称不能以 - 开头"
+	}
+	for _, r := range name {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return "分支名称包含无效字符"
+		}
+		switch r {
+		case '~', '^', ':', '?', '*', '[', '\\':
+			return "分支名称包含无效字符"
+		}
+	}
+	if strings.Contains(name, "..") || strings.Contains(name, "@{") || name == "@" ||
+		strings.HasPrefix(name, ".") || strings.HasPrefix(name, "/") ||
+		strings.HasSuffix(name, ".") || strings.HasSuffix(name, "/") ||
+		strings.Contains(name, "//") || strings.HasSuffix(name, ".lock") {
+		return "分支名称包含无效字符"
+	}
+	return ""
+}
+
+func checkedBranchName(op, name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if msg := branchNameError(name); msg != "" {
+		return "", &GitError{Kind: ErrGit, Op: op, ExitCode: -1, Stderr: msg}
+	}
+	return name, nil
+}
+
+func (s *gitService) CheckoutBranch(ctx context.Context, rr RepoInfo, name string) error {
+	return s.writes.Do(ctx, "checkout-branch", func(ctx context.Context) error {
+		name, err := checkedBranchName("checkout-branch", name)
+		if err != nil {
+			return err
+		}
+		return s.g.localWrite(ctx, rr.Root, "checkout-branch", nil, "switch", "--", name)
+	})
+}
+
+func (s *gitService) CheckoutCommit(ctx context.Context, rr RepoInfo, hash string) error {
+	hash = strings.TrimSpace(hash)
+	if hash == "" {
+		return &GitError{Kind: ErrGit, Op: "checkout-commit", ExitCode: -1, Stderr: "缺少提交哈希"}
+	}
+	return s.writes.Do(ctx, "checkout-commit", func(ctx context.Context) error {
+		return s.g.localWrite(ctx, rr.Root, "checkout-commit", nil, "switch", "--detach", "--", hash)
+	})
+}
+
+func (s *gitService) CheckoutRemote(ctx context.Context, rr RepoInfo, name string) error {
+	return s.writes.Do(ctx, "checkout-remote", func(ctx context.Context) error {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return &GitError{Kind: ErrGit, Op: "checkout-remote", ExitCode: -1, Stderr: "缺少远程分支名称"}
+		}
+		local, err := s.remoteLocalName(ctx, rr, name)
+		if err != nil {
+			return err
+		}
+		local, err = checkedBranchName("checkout-remote", local)
+		if err != nil {
+			return err
+		}
+		return s.g.localWrite(ctx, rr.Root, "checkout-remote", nil, "switch", "--", local)
+	})
+}
+
+// remoteLocalName maps a remote-tracking short name such as origin/feature to
+// the local branch name that "git switch <name>" DWIMs. git switch only guesses
+// from the local short name; passing origin/feature itself is rejected.
+func (s *gitService) remoteLocalName(ctx context.Context, rr RepoInfo, name string) (string, error) {
+	raw, err := s.g.read(ctx, rr.Root, "checkout-remote", maxStructuredOut, "remote")
+	if err != nil {
+		return "", err
+	}
+	for _, remote := range parseRemotes(raw) {
+		prefix := remote + "/"
+		if strings.HasPrefix(name, prefix) && len(name) > len(prefix) {
+			return name[len(prefix):], nil
+		}
+	}
+	return name, nil
+}
+
+func (s *gitService) CreateBranch(ctx context.Context, rr RepoInfo, name, start string) error {
+	if strings.TrimSpace(name) == "" {
+		return &GitError{Kind: ErrGit, Op: "create-branch", ExitCode: -1, Stderr: "请输入分支名称"}
+	}
+	return s.writes.Do(ctx, "create-branch", func(ctx context.Context) error {
+		name, err := checkedBranchName("create-branch", name)
+		if err != nil {
+			return err
+		}
+		args := []string{"branch", "--", name}
+		if start = strings.TrimSpace(start); start != "" {
+			args = append(args, start)
+		}
+		return s.g.localWrite(ctx, rr.Root, "create-branch", nil, args...)
+	})
+}
+
+func (s *gitService) DeleteBranch(ctx context.Context, rr RepoInfo, name string, force bool) error {
+	if strings.TrimSpace(name) == "" {
+		return &GitError{Kind: ErrGit, Op: "delete-branch", ExitCode: -1, Stderr: "请输入分支名称"}
+	}
+	return s.writes.Do(ctx, "delete-branch", func(ctx context.Context) error {
+		name, err := checkedBranchName("delete-branch", name)
+		if err != nil {
+			return err
+		}
+		flag := "-d"
+		if force {
+			flag = "-D"
+		}
+		return s.g.localWrite(ctx, rr.Root, "delete-branch", nil, "branch", flag, "--", name)
+	})
+}
+
+func (s *gitService) Fetch(ctx context.Context, rr RepoInfo) error {
+	return s.writes.Do(ctx, "fetch", func(ctx context.Context) error {
+		return s.g.networkWrite(ctx, rr.Root, "fetch", "fetch", "--all", "--prune")
+	})
+}
+
+func (s *gitService) Pull(ctx context.Context, rr RepoInfo) error {
+	return s.writes.Do(ctx, "pull", func(ctx context.Context) error {
+		return s.g.networkWrite(ctx, rr.Root, "pull", "pull", "--no-edit")
+	})
+}
+
+// pushArgsFor only selects the push arguments; it never runs git. A non-empty
+// blocked reason means the caller must not execute the command.
+func pushArgsFor(branch BranchInfo, remotes []string) (args []string, blocked string) {
+	if branch.Detached || !branch.HasHead || branch.Name == "" {
+		return nil, "当前不在可推送的分支上"
+	}
+	if branch.Upstream != "" {
+		return []string{"push"}, ""
+	}
+	if len(remotes) == 0 {
+		return nil, "没有配置远程仓库"
+	}
+	remote := ""
+	hasOrigin := false
+	for _, r := range remotes {
+		if r == "origin" {
+			hasOrigin = true
+			break
+		}
+	}
+	if hasOrigin {
+		remote = "origin"
+	} else if len(remotes) == 1 {
+		remote = remotes[0]
+	} else {
+		return nil, "存在多个远程，请先在终端设置上游（M2 提供选择）"
+	}
+	if remote == "" {
+		return nil, "没有配置远程仓库"
+	}
+	return []string{"push", "-u", remote, branch.Name}, ""
+}
+
+func (s *gitService) Push(ctx context.Context, rr RepoInfo, branch BranchInfo, remotes []string) error {
+	args, blocked := pushArgsFor(branch, remotes)
+	if blocked != "" {
+		return &GitError{Kind: ErrGit, Op: "push", ExitCode: -1, Stderr: blocked}
+	}
+	return s.writes.Do(ctx, "push", func(ctx context.Context) error {
+		return s.g.networkWrite(ctx, rr.Root, "push", args...)
+	})
+}
