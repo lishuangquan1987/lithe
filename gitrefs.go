@@ -1,0 +1,291 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const refsFormat = "%(refname)%1f%(objectname:short)%1f%(upstream:short)%1f%(upstream:track)%1f%(HEAD)%1f%(committerdate:unix)"
+const stashesFormat = "%H%x1f%gd%x1f%ci%x1f%gs"
+
+func parseRefs(data []byte) ([]Ref, error) {
+	text := strings.TrimSuffix(string(data), "\n")
+	if text == "" {
+		return nil, nil
+	}
+	var locals, remotes, tags []Ref
+	for i, line := range strings.Split(text, "\n") {
+		parts := strings.Split(line, "\x1f")
+		if len(parts) != 6 {
+			return nil, fmt.Errorf("refs: record %d has %d fields, want 6", i+1, len(parts))
+		}
+		refname, shortOID := parts[0], parts[1]
+		if shortOID == "" {
+			return nil, fmt.Errorf("refs: record %d is missing its object name", i+1)
+		}
+		head := strings.TrimSpace(parts[4])
+		if head != "" && head != "*" {
+			return nil, fmt.Errorf("refs: record %d: invalid HEAD marker %q", i+1, parts[4])
+		}
+		var ref Ref
+		ref.ShortOID = shortOID
+		switch {
+		case strings.HasPrefix(refname, "refs/heads/"):
+			ref.Kind = RefLocalBranch
+			ref.Name = strings.TrimPrefix(refname, "refs/heads/")
+			ref.Upstream = parts[2]
+			if parts[3] != "" {
+				var err error
+				ref.Ahead, ref.Behind, err = parseUpstreamTrack(parts[3])
+				if err != nil {
+					return nil, fmt.Errorf("refs: record %d (%s): %w", i+1, refname, err)
+				}
+			}
+			ref.Current = head == "*"
+		case strings.HasPrefix(refname, "refs/remotes/"):
+			if strings.HasSuffix(refname, "/HEAD") {
+				continue
+			}
+			ref.Kind = RefRemoteBranch
+			ref.Name = strings.TrimPrefix(refname, "refs/remotes/")
+		case strings.HasPrefix(refname, "refs/tags/"):
+			ref.Kind = RefTag
+			ref.Name = strings.TrimPrefix(refname, "refs/tags/")
+		default:
+			return nil, fmt.Errorf("refs: record %d: unsupported ref name %q", i+1, refname)
+		}
+		if parts[5] != "" {
+			sec, err := strconv.ParseInt(parts[5], 10, 64)
+			if err != nil || sec < 0 {
+				return nil, fmt.Errorf("refs: record %d: invalid committerdate %q", i+1, parts[5])
+			}
+			ref.CommitterDate = time.Unix(sec, 0).In(time.Local)
+		} else if ref.Kind != RefTag {
+			// Annotated tags do not expose committerdate through the fixed
+			// format; branches and remotes always do.
+			return nil, fmt.Errorf("refs: record %d is missing its committerdate", i+1)
+		}
+		ref.FullName = refname
+		switch ref.Kind {
+		case RefLocalBranch:
+			locals = append(locals, ref)
+		case RefRemoteBranch:
+			remotes = append(remotes, ref)
+		case RefTag:
+			tags = append(tags, ref)
+		}
+	}
+	sort.SliceStable(locals, func(i, j int) bool {
+		if locals[i].Current != locals[j].Current {
+			return locals[i].Current
+		}
+		return locals[i].Name < locals[j].Name
+	})
+	sort.SliceStable(remotes, func(i, j int) bool { return remotes[i].Name < remotes[j].Name })
+	sort.SliceStable(tags, func(i, j int) bool { return tags[i].Name < tags[j].Name })
+	refs := append(locals, remotes...)
+	refs = append(refs, tags...)
+	return refs, nil
+}
+
+func parseUpstreamTrack(track string) (ahead, behind int, err error) {
+	track = strings.TrimSpace(track)
+	if track == "" || track == "[gone]" {
+		return 0, 0, nil
+	}
+	if len(track) < 3 || track[0] != '[' || track[len(track)-1] != ']' {
+		return 0, 0, fmt.Errorf("invalid upstream track %q", track)
+	}
+	parts := strings.Split(track[1:len(track)-1], ", ")
+	for _, part := range parts {
+		fields := strings.Fields(part)
+		if len(fields) != 2 {
+			return 0, 0, fmt.Errorf("invalid upstream track %q", track)
+		}
+		n, convErr := strconv.Atoi(fields[1])
+		if convErr != nil || n < 0 {
+			return 0, 0, fmt.Errorf("invalid upstream track %q", track)
+		}
+		switch fields[0] {
+		case "ahead":
+			ahead = n
+		case "behind":
+			behind = n
+		default:
+			return 0, 0, fmt.Errorf("invalid upstream track %q", track)
+		}
+	}
+	return ahead, behind, nil
+}
+
+func parseStashes(data []byte, loc *time.Location) ([]Stash, error) {
+	if loc == nil {
+		loc = time.Local
+	}
+	fields := bytes.Split(data, []byte{0})
+	if n := len(fields); n > 0 && len(fields[n-1]) == 0 {
+		fields = fields[:n-1]
+	}
+	if len(fields) == 0 {
+		return nil, nil
+	}
+	var stashes []Stash
+	for i, rec := range fields {
+		parts := bytes.SplitN(rec, []byte{0x1f}, 4)
+		if len(parts) != 4 {
+			return nil, fmt.Errorf("stash: record %d has %d fields, want 4", i+1, len(parts))
+		}
+		hash, selector, date, message := string(parts[0]), string(parts[1]), string(parts[2]), string(parts[3])
+		if hash == "" || selector == "" || date == "" {
+			return nil, fmt.Errorf("stash: record %d is missing hash, selector, or date", i+1)
+		}
+		index, err := parseStashSelector(selector)
+		if err != nil {
+			return nil, fmt.Errorf("stash: record %d: %w", i+1, err)
+		}
+		t, err := time.Parse("2006-01-02 15:04:05 -0700", date)
+		if err != nil {
+			return nil, fmt.Errorf("stash: record %d: invalid date %q: %w", i+1, date, err)
+		}
+		stashes = append(stashes, Stash{
+			Index:    index,
+			Selector: selector,
+			Hash:     hash,
+			Message:  stripStashMessage(message),
+			Time:     t.In(loc),
+		})
+	}
+	sort.SliceStable(stashes, func(i, j int) bool { return stashes[i].Index < stashes[j].Index })
+	return stashes, nil
+}
+
+func parseStashSelector(selector string) (int, error) {
+	if !strings.HasPrefix(selector, "stash@{") || !strings.HasSuffix(selector, "}") {
+		return 0, fmt.Errorf("invalid stash selector %q", selector)
+	}
+	index, err := strconv.Atoi(selector[len("stash@{") : len(selector)-1])
+	if err != nil || index < 0 {
+		return 0, fmt.Errorf("invalid stash selector %q", selector)
+	}
+	return index, nil
+}
+
+// stripStashMessage removes git's reflog subject wrapper. Git writes
+// "WIP on <branch>: <hash> <subject>" for its default stash message and
+// "On <branch>: <message>" when a message is supplied with -m.
+func stripStashMessage(message string) string {
+	if rest, ok := strings.CutPrefix(message, "WIP on "); ok {
+		if i := strings.Index(rest, ": "); i >= 0 {
+			after := rest[i+2:]
+			for _, n := range []int{7, 40, 64} {
+				if len(after) > n && after[n] == ' ' && isHex(after[:n]) {
+					return after[n+1:]
+				}
+			}
+		}
+		return message
+	}
+	if rest, ok := strings.CutPrefix(message, "On "); ok {
+		if i := strings.Index(rest, ": "); i >= 0 {
+			return rest[i+2:]
+		}
+	}
+	return message
+}
+
+func isHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func readRefs(ctx context.Context, g *gitRunner, rr RepoInfo) ([]Ref, error) {
+	data, err := g.read(ctx, rr.Root, "for-each-ref", maxStructuredOut,
+		"for-each-ref", "--format="+refsFormat, "refs/heads", "refs/remotes", "refs/tags")
+	if err != nil {
+		return nil, err
+	}
+	return parseRefs(data)
+}
+
+func readStashes(ctx context.Context, g *gitRunner, rr RepoInfo) ([]Stash, error) {
+	data, err := g.read(ctx, rr.Root, "stash list", maxStructuredOut,
+		"stash", "list", "-z", "--format="+stashesFormat)
+	if err != nil {
+		return nil, err
+	}
+	return parseStashes(data, time.Local)
+}
+
+func loadMeta(ctx context.Context, g *gitRunner, rr RepoInfo) (Meta, error) {
+	if rr.Root == "" {
+		return Meta{}, fmt.Errorf("loadMeta: RepoInfo.Root is empty")
+	}
+	snap, err := readStatus(ctx, g, rr)
+	if err != nil {
+		return Meta{}, err
+	}
+	branch := snap.Branch
+	if branch.HasHead {
+		short, err := g.read(ctx, rr.Root, "rev-parse", 1<<10, "rev-parse", "--short", "HEAD")
+		if err != nil {
+			return Meta{}, err
+		}
+		branch.ShortOID = strings.TrimSpace(string(short))
+		if branch.ShortOID == "" {
+			return Meta{}, fmt.Errorf("loadMeta: git rev-parse --short HEAD returned an empty object name")
+		}
+	}
+	refs, err := readRefs(ctx, g, rr)
+	if err != nil {
+		return Meta{}, err
+	}
+	stashes, err := readStashes(ctx, g, rr)
+	if err != nil {
+		return Meta{}, err
+	}
+	remoteOut, err := g.read(ctx, rr.Root, "remote", maxStructuredOut, "remote")
+	if err != nil {
+		return Meta{}, err
+	}
+	ops, err := detectOps(rr.GitDir)
+	if err != nil {
+		return Meta{}, err
+	}
+	return Meta{
+		Repo:    rr,
+		Branch:  branch,
+		Refs:    refs,
+		Remotes: parseRemotes(remoteOut),
+		Stashes: stashes,
+		Changes: snap.Changes,
+		Ops:     ops,
+	}, nil
+}
+
+func parseRemotes(data []byte) []string {
+	text := strings.TrimSuffix(string(data), "\n")
+	if text == "" {
+		return nil
+	}
+	lines := strings.Split(text, "\n")
+	remotes := make([]string, 0, len(lines))
+	for _, line := range lines {
+		line = strings.TrimSuffix(line, "\r")
+		if line != "" {
+			remotes = append(remotes, line)
+		}
+	}
+	sort.Strings(remotes)
+	return remotes
+}

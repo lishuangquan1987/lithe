@@ -1,0 +1,208 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const logFormat = "%H%x00%h%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%D%x00%s%x00%b"
+
+func parseLog(data []byte) ([]Commit, error) {
+	fields := bytes.Split(data, []byte{0})
+	if n := len(fields); n > 0 && len(fields[n-1]) == 0 {
+		fields = fields[:n-1]
+	}
+	if len(fields)%12 != 0 {
+		record := len(fields)/12 + 1
+		return nil, fmt.Errorf("log: record %d is incomplete: got %d of 12 fields", record, len(fields)%12)
+	}
+	commits := make([]Commit, 0, len(fields)/12)
+	for i := 0; i < len(fields); i += 12 {
+		record := i/12 + 1
+		f := fields[i : i+12]
+		authorTime, err := time.Parse(time.RFC3339, string(f[5]))
+		if err != nil {
+			return nil, fmt.Errorf("log: record %d: author time: %w", record, err)
+		}
+		commitTime, err := time.Parse(time.RFC3339, string(f[8]))
+		if err != nil {
+			return nil, fmt.Errorf("log: record %d: commit time: %w", record, err)
+		}
+		commits = append(commits, Commit{
+			Hash:           string(f[0]),
+			ShortHash:      string(f[1]),
+			Parents:        strings.Fields(string(f[2])),
+			AuthorName:     string(f[3]),
+			AuthorEmail:    string(f[4]),
+			AuthorTime:     authorTime,
+			CommitterName:  string(f[6]),
+			CommitterEmail: string(f[7]),
+			CommitTime:     commitTime,
+			Decorations:    parseDecorations(string(f[9])),
+			Subject:        string(f[10]),
+			Body:           string(f[11]),
+		})
+	}
+	return commits, nil
+}
+
+// parseDecorations parses git's %D field produced with --decorate=full.
+// Output order follows git's decoration order.
+func parseDecorations(field string) []Decoration {
+	if strings.TrimSpace(field) == "" {
+		return nil
+	}
+	var out []Decoration
+	for _, raw := range strings.Split(field, ", ") {
+		item := strings.TrimSpace(raw)
+		if item == "" {
+			continue
+		}
+		if item == "HEAD" {
+			out = append(out, Decoration{Kind: DecHead, Name: "HEAD"})
+			continue
+		}
+		if rest, ok := strings.CutPrefix(item, "tag: "); ok {
+			name := strings.TrimSpace(rest)
+			name = strings.TrimPrefix(name, "refs/tags/")
+			if name != "" {
+				out = append(out, Decoration{Kind: DecTag, Name: name})
+			}
+			continue
+		}
+		if left, right, ok := strings.Cut(item, " -> "); ok {
+			if left != "HEAD" {
+				// Remote symbolic refs such as refs/remotes/origin/HEAD are
+				// not branch tips and do not get a badge.
+				continue
+			}
+			right = strings.TrimSpace(right)
+			out = append(out, Decoration{Kind: DecHead, Name: "HEAD", Target: displayRefName(right), Current: true})
+			out = append(out, refDecoration(right, true)...)
+			continue
+		}
+		out = append(out, refDecoration(item, false)...)
+	}
+	return out
+}
+
+func refDecoration(ref string, current bool) []Decoration {
+	switch {
+	case strings.HasPrefix(ref, "refs/heads/"):
+		return []Decoration{{Kind: DecLocalBranch, Name: strings.TrimPrefix(ref, "refs/heads/"), Current: current}}
+	case strings.HasPrefix(ref, "refs/remotes/"):
+		if strings.HasSuffix(ref, "/HEAD") {
+			return nil
+		}
+		return []Decoration{{Kind: DecRemoteBranch, Name: strings.TrimPrefix(ref, "refs/remotes/")}}
+	case strings.HasPrefix(ref, "refs/tags/"):
+		return []Decoration{{Kind: DecTag, Name: strings.TrimPrefix(ref, "refs/tags/")}}
+	case current && !strings.HasPrefix(ref, "refs/"):
+		return []Decoration{{Kind: DecLocalBranch, Name: ref, Current: true}}
+	default:
+		return []Decoration{{Kind: DecOther, Name: ref}}
+	}
+}
+
+func displayRefName(ref string) string {
+	for _, prefix := range []string{"refs/heads/", "refs/remotes/", "refs/tags/"} {
+		if strings.HasPrefix(ref, prefix) {
+			return strings.TrimPrefix(ref, prefix)
+		}
+	}
+	return ref
+}
+
+func loadLog(ctx context.Context, g *gitRunner, rr RepoInfo, ref string, limit, repoGen int) (LogModel, error) {
+	if limit <= 0 || limit%400 != 0 {
+		return LogModel{}, fmt.Errorf("loadLog: limit %d must be a positive multiple of 400", limit)
+	}
+	if ref == "" || strings.HasPrefix(ref, "-") {
+		return LogModel{}, fmt.Errorf("loadLog: invalid ref %q", ref)
+	}
+	data, err := g.read(ctx, rr.Root, "log", maxStructuredOut,
+		"log", "--topo-order", "-n", strconv.Itoa(limit), "--decorate=full", "-z",
+		"--format="+logFormat, ref, "--")
+	if err != nil {
+		return LogModel{}, err
+	}
+	commits, err := parseLog(data)
+	if err != nil {
+		return LogModel{}, err
+	}
+	rows, maxLanes := layoutGraph(commits)
+	return LogModel{
+		RepoGen:  repoGen,
+		Ref:      ref,
+		Limit:    limit,
+		Commits:  rows,
+		HasMore:  len(commits) == limit,
+		MaxLanes: maxLanes,
+	}, nil
+}
+
+// parseNameStatus reads a NUL field stream of status/path pairs. Rename and
+// copy records carry the old path first and the new path second.
+func parseNameStatus(data []byte) ([]FileChange, error) {
+	if len(data) == 0 {
+		return nil, nil
+	}
+	fields := bytes.Split(data, []byte{0})
+	if n := len(fields); n > 0 && len(fields[n-1]) == 0 {
+		fields = fields[:n-1]
+	}
+	var files []FileChange
+	for i := 0; i < len(fields); {
+		statusField := fields[i]
+		i++
+		if len(statusField) == 0 {
+			return nil, fmt.Errorf("name-status: record %d has an empty status", len(files)+1)
+		}
+		status := statusField[0]
+		if !strings.ContainsRune("AMDRCT", rune(status)) {
+			return nil, fmt.Errorf("name-status: record %d has unknown status %q", len(files)+1, statusField)
+		}
+		if i >= len(fields) || len(fields[i]) == 0 {
+			return nil, fmt.Errorf("name-status: record %d (%c) has no path", len(files)+1, status)
+		}
+		oldOrOnly := string(fields[i])
+		i++
+		change := FileChange{Status: ChangeStatus(status), Path: oldOrOnly}
+		if status == 'R' || status == 'C' {
+			if i >= len(fields) || len(fields[i]) == 0 {
+				return nil, fmt.Errorf("name-status: record %d (%c) has no new path", len(files)+1, status)
+			}
+			change.OrigPath = oldOrOnly
+			change.Path = string(fields[i])
+			i++
+		}
+		files = append(files, change)
+	}
+	sort.SliceStable(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	return files, nil
+}
+
+func loadCommitDetail(ctx context.Context, g *gitRunner, rr RepoInfo, commit Commit) (CommitDetail, error) {
+	var args []string
+	if len(commit.Parents) > 0 {
+		args = []string{"diff", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "-M",
+			commit.Parents[0], commit.Hash, "--"}
+	} else {
+		args = []string{"diff-tree", "--no-ext-diff", "--no-textconv", "--root", "--no-commit-id",
+			"-r", "-z", "--name-status", "-M", commit.Hash}
+	}
+	data, err := g.read(ctx, rr.Root, "diff", maxStructuredOut, args...)
+	if err != nil {
+		return CommitDetail{}, err
+	}
+	files, err := parseNameStatus(data)
+	if err != nil {
+		return CommitDetail{}, err
+	}
+	return CommitDetail{Hash: commit.Hash, Files: files, IsMerge: len(commit.Parents) > 1}, nil
+}
