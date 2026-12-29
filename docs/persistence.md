@@ -23,6 +23,9 @@
   "version": 1,
   "recentRepos": ["/home/me/work/lithe", "/home/me/work/demo"],
   "lastRepo": "/home/me/work/lithe",
+  "openRepos": ["/home/me/work/lithe", "/home/me/work/demo"],
+  "historyShowRemote": true,
+  "historyOrder": "date",
   "theme": "system",
   "diffLayout": "split",
   "sidebarWidth": 260,
@@ -37,6 +40,9 @@
 | `version` | int | `1` | 配置结构版本；当前只接受 `1` |
 | `recentRepos` | []string | `[]` | 最近仓库，MRU：最新在前，去重（按 `filepath.Clean` 后字符串相等），最多 10 条 |
 | `lastRepo` | string | `""` | 上次成功打开的仓库根目录；空表示启动进欢迎页 |
+| `openRepos` | []string | `[]` | SourceTree parity 页签恢复：经过清理/去重（`filepath.Clean` 后比较）的仓库根，按保存顺序最多 20 条；空时旧配置仍可用 `lastRepo` 单页签恢复。启动时逐个预检，失效路径跳过提示并移除，不能打开的不阻塞其余页签。修改/关闭页签即时写配置。 |
+| `historyShowRemote` | bool | `true` | History 的“显示远程分支”开关持久化；缺失的旧配置取默认 true；请求 query 数据见交互 §5.1。 |
+| `historyOrder` | string | `"date"` | `date`（日期排序）/ `ancestor`（祖先排序）；非法值回默认。历史作者过滤与滚动位置不持久化。 |
 | `theme` | string | `"system"` | `system` / `light` / `dark`。M1 在启动时按该值应用一次：`system` 读取当时的系统亮暗，`light`/`dark` 为固定值；运行中不跟随系统变化、不轮询，修改后需重启生效。手动切换界面在 M2 提供，M1 修改需编辑配置。实时跟随系统亮暗依赖 MyGo 上游提供外观变化信号，移到 M2。 |
 | `diffLayout` | string | `"split"` | `split` 并排 / `unified` 统一；用户切换后立即记录 |
 | `sidebarWidth` | float64 | `260` | DIP，夹取到 `[180, 480]` |
@@ -47,6 +53,9 @@
 
 - 字段名固定小驼峰，与 Go 结构体 `json` tag 一致。实现用 `encoding/json`；**未知字段忽略**，**缺失字段取默认值**。
 - 配置只存上面这些；不存选中项、滚动位置、提交信息草稿、历史过滤词等会话状态。
+  多页签只在 `openRepos` 持久化**打开过的页签集合/顺序**与 `lastRepo`；每页的提交
+  草稿、筛选、selection 仅存在内存。`cloneConfig` 必须深拷贝 `OpenRepos` 与
+  `RecentRepos`（parity 计划任务 2 的并发测试），不要与后台保存器共享可变切片。
 - `sidebarWidth` 为 DIP；`historySplit`/`workcopySplit` 是 0–1 的 `float64` 分数（不是百分比）。应用层分栏信号为 `float32`：侧栏仍为 DIP，两个比例在界面上用 0–100 百分比；只在启动读取配置时乘 100、拖动结束写配置时除 100，不把 0.45 直接传给 `ui.SplitPercent`。
 - JSON 文件不写注释；修改方式 M1 为手动编辑（关闭应用后编辑）或由应用写入，M2 提供设置界面。
 

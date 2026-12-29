@@ -2,6 +2,14 @@
 
 > 本文描述 Lithe 的整体分层、状态与数据流、Git 命令层规范与关键算法。
 > 最后更新：2026-12-29 · 状态：M0 设计稿（M1 实施时按本文落地，若实现有偏差以代码与文档同步更新为准）
+>
+> **2026-12-29 SourceTree parity 修订**：用户确认以 SourceTree 3.4.30 的布局与
+> 操作习惯为当前交付范围，保留 ant 视觉。当前有效交互/类型/命令参数以
+> [interactions.md](interactions.md)、[data-model.md](data-model.md) 与
+> [parity 实施计划](superpowers/plans/2026-12-29-sourcetree-parity.md) 为准。
+> 本文中仍以旧 M1 单 ref 日志、只读操作横幅、直接一键 pull/push 描述的段落是
+> 历史实现说明；其 parity 替换为 `HistoryQuery` 全分支查询、`Meta.Ops` 继续/
+> 中止/跳过按钮、参数构造器与对话框（任务 3/5/8/9），实现时同步改代码。
 
 ## 1. 总览
 
@@ -120,14 +128,15 @@ import "github.com/lishuangquan1987/mygo-antdesign/v2/ant"
 | 加载器 | key | 内容 |
 |---|---|---|
 | `loadMeta` | `{repoGen, rev}` | 在后台一次完成：当前分支/HEAD、ahead-behind、全部引用、远程名称（`git remote` → `Meta.Remotes`）、stash 列表、`git status --porcelain=v2 -z` 解析出的变更、进行中操作状态。结果为一个不可变 `Meta` 快照（字段见[数据模型 §3](data-model.md#3-工作区状态)）。 |
-| `loadLog` | `{repoGen, ref, limit, rev}` | `git log` 指定 ref 的最近 `limit` 条（首屏 400，滚动触底 +400），含父子关系、作者、时间、引用装饰、主题；同时计算提交图布局得到 `LogModel{Commits, HasMore, MaxLanes}`。`HasHead=false`（空仓库）时不发起请求，直接显示空态；分离 HEAD 时 `ref="HEAD"` |
+| `loadHistory` | `{repoGen, query, limit, rev}` | `HistoryQuery` 选择所有分支/当前分支/显式引用、显示远程分支、日期/祖先排序；`git log` 取最近 `limit` 条（首屏 400，触底 +400），解析后布局为 `LogModel{Query, Commits, HasMore, MaxLanes}`；作者过滤在已加载行上字面过滤，不触发 git。`loadLog` 仅保留为旧 ref 查询的兼容包装。`HasHead=false` 不发起请求；空仓库/分离 HEAD 的当前引用按默认空态或 HEAD 处理，不拿旧日志填新仓库。 |
 | `loadCommitDetail` | `{repoGen, hash}` | 提交的变更文件列表（`git diff --name-status -z -M` 对第一父提交或根提交）。提交对象不可变，无需随 `rev` 刷新。 |
+| `loadDiffPatch` | `{repoGen, rev, 差异请求}` | 文本 unified diff（禁 `--no-ext-diff --no-textconv`，参数与 2 MiB 限额），返回 `DiffPatch`；hunk 指纹用于 `ApplyHunk`，不能按可变 index 应用 stale 补丁（交互 §4.2）。 |
 | `loadFileDiff` | `{repoGen, rev, 差异请求}`（source/hash/path/origPath 等） | 某文件的旧/新文本（或“二进制/过大/不存在/特殊”标记，见[数据模型 §7](data-model.md#7-差异)）。差异缓存键另为 `{RepoGen, Rev, FileDiff.Key}`，见 §5.5。 |
 
 - **文件身份与缓存键**：`FileDiff.Key` 只表示文件身份（[数据模型 §7](data-model.md#7-差异) 的三个定义，不含 `rev`）；差异文本的 LRU 缓存键为 `{RepoGen, Rev, FileDiff.Key}`。刷新使 `Rev` 变化而重新读取，但选中文件的 `FileDiff.Key` 不变；选中的 `Change.Key` 仍会因暂存状态改变而变化。
 - **stale-while-revalidate**：key 变化时旧值继续显示直到新结果到达；`ui.IsPending` 用于显示轻量忙碌指示，避免每次刷新白屏。
 - **代际校验**：刷新频繁时旧请求必须被丢弃。`ui.NewAsync` 自带“key 变化即取消并丢弃旧结果”；写操作的串行队列另带世代号，提交结果回到主线程前确认仍属当前仓库。
-- **取消**：切换仓库、关闭窗口、选择变化时 `context.Context` 取消对应 `git` 进程（`exec.CommandContext`）。
+- **取消**：切换只读引用/页签、关闭窗口、选择变化时 `context.Context` 取消对应只读 `git` 进程（`exec.CommandContext`）。**页签切换不取消进行中的写**：写使用应用级 context，网络写派生独立 timeout/取消句柄；写所属页签切走后记录待刷新，切回时用真实 Meta；关闭正在写的页签禁用，详交互 §2.3。写任务 owner 用稳定 tabID（规范化路径）+ 激活 token 判定，不用已变化的 repoGen；当前仍是同一路径但 token 已变时只用**当前 repoGen** 刷新、不跑旧 token 的会话回调。`runCommitThenPush`（立即推送）是应用层两阶段任务：Commit 阶段无取消/无网络超时，成功后才派生网络 ctx/120s/取消；见计划任务 7。
 
 ### 4.3 App 级信号（M1 草案）
 
@@ -154,7 +163,8 @@ amend           *ui.Signal[bool]          // 修订上次提交
 
 - 非会话状态（`recentRepos`、布局比例、`diffLayout`、`watch` 等）的读写边界见[持久化设计](persistence.md)；M1 通过 `LITHE_CONFIG_DIR` 指定配置目录，测试不碰真实配置。
 - **分栏信号单位**：`ui.Split`/`ui.SplitPercent`/`ui.SplitVerticalPercent` 的尺寸信号都是 `*ui.Signal[float32]`。`sidebarWidth` 是 DIP；`historySplit`/`workcopySplit` 是 0–100 的百分比（默认 45 / 48），分别传给 `ui.SplitVerticalPercent`/`ui.SplitPercent`。`Config` 中 `historySplit`/`workcopySplit` 仍为 `float64` 的 0–1 分数（默认 0.45 / 0.48）；启动读取时乘 100，拖动结束写配置时除 100，不要把 0.45 直接当百分比传给 Split。
-- 选中态存 key 不存下标，刷新回落规则见[交互规格 §12](interactions.md#12-选中滚动与刷新回落)。
+- 选中态存 key 不存下标，刷新回落规则见[交互规格 §10](interactions.md)。
+- parity 新增 signal：`openRepos/activeRepo`（页签）、`historyAllBranches/historyShowRemote/historyOrder/historyAuthor`、`workcopyFilter/workcopyViewMode`、作者身份 async；schedule/队列/代际规则不变。`historyRef` 仅表示显式引用选择。
 
 ### 4.4 交互 → 数据流示例：暂存文件
 
@@ -227,7 +237,7 @@ amend           *ui.Signal[bool]          // 修订上次提交
 | 引用 | `git for-each-ref --format=%(refname)%1f%(objectname:short)%1f%(upstream:short)%1f%(upstream:track)%1f%(HEAD)%1f%(committerdate:unix)` | `refs/heads/*` 本地、`refs/remotes/*` 远程（跳过 `*/HEAD` 符号引用）、`refs/tags/*` 标签；`%(HEAD)` 为 `*` 的是当前分支；`track` 解析 ahead/behind |
 | 远程名称 | `git remote` | 每行一个远程名称，按字节序排序为 `Meta.Remotes`；不从 `refs/remotes/*` 推断远程配置（刚添加远程、尚未 Fetch 时没有远程跟踪引用）；`Refs` 仍是展示用跟踪引用 |
 | Stash | `git stash list --format=%H%x1f%gd%x1f%gs%x1f%ci` | 字段：完整哈希、`stash@{n}`、说明、时间（模型见数据模型 §4） |
-| HEAD 提交信息 | `git log -1 --format=%B HEAD` | 勾选“修订上次提交”时后台读取，用于填入提交框（见交互规格 §5.2）；只读 10 s 超时 |
+| HEAD 提交信息 | `git log -1 --format=%B HEAD` | 勾选“修订上次提交”时后台读取，用于填入提交框（见交互规格 §4.3）；只读 10 s 超时 |
 | 提交日志 | `git log --topo-order -n <limit> --decorate=full -z --format=%H%x00%h%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%D%x00%s%x00%b <ref> --` | 用 `-z` 的 NUL 分字段，每条提交固定 12 个字段（Hash/ShortHash/Parents/作者三字段/提交者三字段/`%D`/`%s`/`%b`）；按 NUL 切分并去掉末尾空分片后，长度须为 12 的倍数。Subject/Body 原样放最后，不 Trim、不推导，提交消息中的 `\x1e`/`\x1f` 不当作记录分隔，解析异常显式报错。`--decorate=full` 使 `%D` 输出 `refs/...` 完整引用，按 `refs/heads/`、`refs/remotes/`、`refs/tags/` 前缀判类型（不能按“含 `/` 即远程分支”猜）；`tag: refs/tags/<name>` 取标签名，显示名去掉前缀 |
 | 提交变更文件 | 有父：`git diff --name-status -z -M <parent1> <hash>`；根提交：`git diff-tree --root --no-commit-id -r -z --name-status -M <hash>` | 合并提交按第一父提交展示 |
 | 对象文本 | `git show <rev>:<path>`（不存在视为空文本） | 只取普通文件；符号链接/子模块（mode 160000）标记为特殊条目，不按文本解析 |
@@ -265,25 +275,28 @@ amend           *ui.Signal[bool]          // 修订上次提交
 |---|---|---|
 | 暂存 | `git add -A -- <paths…>` | 一次传多路径，避免逐文件起进程 |
 | 取消暂存 | 有 HEAD：`git restore --staged -- <paths…>`；无 HEAD：`git rm --cached -q -- <paths…>` | 空仓库特例 |
-| 丢弃未暂存改动 | `git restore --worktree -- <paths…>`；未跟踪文件走确认框后删除（`os.Remove`） | 仅针对未暂存分组；必须先确认（见交互规格 §8.3/8.4） |
+| 丢弃未暂存改动 | `git restore --worktree -- <paths…>`；未跟踪文件走确认框后删除（`os.Remove`） | 仅针对未暂存分组；必须先确认（见交互规格 §8.7） |
 | 提交 / 修订 | `git commit -F - [--amend]`，提交信息走 stdin | 不走 `-m`，避免命令行长度与转义问题；Amend 且无暂存内容时只改提交信息 |
-| Fetch | `git fetch --all --prune` | 无远程时给可读提示 |
-| Pull | `git pull --no-edit` | 无上游时提示先推送或设置上游；分离 HEAD/无 HEAD 禁用 |
-| Push | 有上游：`git push`；无上游且 `HasHead`：`git push -u <remote> <branch>` | 无上游时按 `Meta.Remotes`（来自 `git remote`，不依赖 `refs/remotes/*`）选择远程：有 `origin` 用 `origin`；无 `origin` 但只有一个远程用该远程；否则（多个远程且无 `origin`）不执行，`Message` 提示“存在多个远程，请先在终端设置上游（M2 提供选择）”。无远程时提示“没有配置远程仓库”；分离 HEAD 禁用 |
+| Fetch | `FetchWithOptions`: `--all`（全部远程）、`--prune`、`--tags` | UI 打开交互 §8.3 对话框，不再直接触发无选项 fetch |
+| Pull | `PullWithOptions`/`pullArgs`: `git pull --no-edit [--no-commit] [--log] [--no-ff] [--rebase] <remote> <remoteBranch>` | 打开 §8.1 对话框；`Rebase` 与 `--no-ff`/`--log`/`--no-commit` 互斥（构造器拒绝并禁用）；本地目标先校验/必要 switch；失败显示 Git 原因 |
+| Push | `PushWithOptions`: 逐分支 `git push [-u] [--force-with-lease] <remote> <local>:<remoteBranch>`；可选 `--tags` | 打开 §8.2 对话框，默认且只勾当前分支；不能裸 `--force`；强制推送需二次确认；无 remote/空选择禁用；返回逐项/整体错误，刷新真实状态 |
 | 检出 | 分支：`git switch <name>`；提交：`git switch --detach <hash>`；远程分支：`git switch <short>`（DWIM） | 失败（脏工作区/冲突）原样展示 git 原因 |
 | 创建分支 | `git branch <name> [<start>]` | 只创建不检出；名称本地预校验 + git 校验双保险 |
-| 删除分支 | `git branch -d <name>`；返回 `ErrBranchUnmerged` 时经第二确认后 `git branch -D <name>` | 当前分支禁用；UI 只按 `GitError.Kind` 判定未合并，不解析 stderr（交互 §8.2） |
+| 删除分支 | `git branch -d <name>`；返回 `ErrBranchUnmerged` 时经第二确认后 `git branch -D <name>` | 当前分支禁用；UI 只按 `GitError.Kind` 判定未合并，不解析 stderr（交互 §8.4） |
 | 合并 / 变基 / 拣选 | `git merge --no-edit <ref>` / `git rebase <ref>` / `git cherry-pick <hash>` | 冲突归入 `ErrConflict` |
 | 回退 | `git revert --no-edit <hash>` | |
 | 重置 | `git reset --soft|--mixed|--hard <hash>` | `--hard` 必须确认并说明丢弃内容 |
 | 标签 | `git tag <name> [<hash>]`；附注：`git tag -a <name> -m <msg>`；删除 `git tag -d <name>` | |
-| Stash | `git stash push -u -m <msg>` / `apply` / `pop` / `drop`（后三者带 `stash@{n}`） | `drop` 确认 |
+| Stash | `git stash push` 选项见交互 §8.6；`apply` / `pop` / `drop`（后三者带 `stash@{n}`） | `drop` 确认；只会显示实际参数被纯函数和真实 git 测试覆盖的选项 |
 | 克隆 / 初始化 | `git clone <url> <dir>` / `git init <dir>`（在目标父目录执行，不经过仓库队列） | 克隆可取消 |
 
 **进行中操作的状态检测与继续/中止**
 
 - 检测：对 git 目录下的固定标记做存在性判断（`os.Stat`，**只判断存在，不读取内容**）：`MERGE_HEAD` → 合并；`rebase-merge/` 或 `rebase-apply/` → 变基；`CHERRY_PICK_HEAD` → 拣选；`REVERT_HEAD` → 回退。结果进 `Meta.Ops`。路径直接用 `RepoInfo.GitDir`（`--absolute-git-dir` 已是当前 worktree 的 git 目录，worktree/子模块同样适用，不使用 `CommonDir`），不为此额外启动 git 进程。
-- M1 只显示横幅（交互规格 §8.6），不提供按钮；M2 按状态提供按钮：
+- M1 旧实现只显示横幅；**SourceTree parity 当前规格改为一律提供按钮**
+  （交互规格 §5.4）：`Meta.Ops` 的 merge/rebase/cherry-pick/revert 经
+  `ContinueOp`/`AbortOp`/`SkipOp`（任务 5、8）操作，按钮可用性和完成刷新按真实
+  Git 结果，不能继续只提示终端。
 
 | 状态 | 继续 | 中止 | 跳过 |
 |---|---|---|---|
@@ -293,6 +306,9 @@ amend           *ui.Signal[bool]          // 修订上次提交
 | 回退 | `git revert --continue` | `git revert --abort` | `git revert --skip` |
 
 - 继续类命令走写队列；解决冲突后先用本应用或其他工具暂存文件；仍存在冲突时 continue 失败按普通错误展示。
+- 任务 5 的 `pullArgs`/`mergeArgs`/`stashArgs` 是最终参数数组的纯构造器；
+  `Pull/Merge/Stash` 互斥组合在 UI 与服务层同时拒绝，`remote URL` 只向 UI
+  返回经 `redactSecrets` 的展示文本，hunk 用 `ApplyHunk` 指纹校验（§5.5/计划任务 4）。
 
 所有写操作无论成功失败，返回后由应用层统一 `refreshRev++` 恰好一次；失败也可能改变工作区（冲突、hooks、部分执行的 checkout），整份快照仍是唯一真相。写方法自身不修改信号或 `refreshRev`。
 
@@ -419,7 +435,7 @@ lithe/
 - **不信任仓库/用户的输出类配置**：每次 git 调用显式中和颜色、pager、外部 diff、textconv、fsmonitor、交互编辑器与终端提示（§5.1）；不使用户输出的机器格式被配置污染，也不因这些配置触发外部程序。
 - **hooks 与凭据助手属用户信任范围**：写操作（提交、检出、合并等）会像终端 git 一样执行仓库 hooks；认证沿用系统凭据助手/SSH。应用不保存凭据、不读取或展示环境变量。README 与安全说明需告知“在不可信仓库中执行写操作会运行其 hooks”。
 - **safe.directory 不自动修改**：遇到 `dubious ownership` 只展示原因与可复制的 `git config --global --add safe.directory <path>` 命令，由用户决定。
-- **确认对话框**：M1 覆盖丢弃改动、删除未跟踪文件、强制删除未合并分支；M2 增加硬重置、删除标签/贮藏、强制推送。确认文案写明对象与后果（文案见[交互规格 §8](interactions.md#8-对话框与确认)）。
+- **确认对话框**：M1 覆盖丢弃改动、删除未跟踪文件、强制删除未合并分支；parity 增加全部 §8 对话框（拉取/推送/获取/分支/合并/贮藏/丢弃/标签/重置/变基/拣选/回退/克隆/远端/设置/Git Flow）。确认文案写明对象与后果（见[交互规格 §8](interactions.md#8-对话框)）；选择/文件回落与禁止状态见 §10。
 - **输出脱敏**：错误展示前按[数据模型 §8](data-model.md#8-错误)脱敏（URL 用户信息、token/password 字段），不显示环境变量；stderr 超 64 KiB 截断。
 - **不自动删锁**：`index.lock` 占用只提示，不替用户删除 `.git/index.lock`。
 - **文件系统边界**：读取工作区文件、删除未跟踪文件前，将路径与 `RepoInfo.Root` 做 `filepath.Rel` 检查（不得逃出根目录，符号链接按 `os.Stat` 语义处理）；只读上限 2 MiB；删除未跟踪文件必须用户确认。

@@ -2,6 +2,15 @@
 
 > 本文定义 Lithe 的共享数据类型、状态映射、排序规则与 key 约定；实现时类型放在 `git*.go` / `config.go` 等文件中，全部是纯数据（不依赖 `ui` 包），可独立单测。
 > 最后更新：2026-12-29 · 状态：M0 设计稿（M1 实施时落地）
+>
+> **2026-12-29 SourceTree parity 修订**：当前交互以
+> [interactions.md](interactions.md) 的 SourceTree 3.4.30 规格为准。新增
+> `HistoryQuery`/`SearchQuery`、`DiffPatch`/`DiffHunk`、请求类型和作者身份由
+> [parity 计划](superpowers/plans/2026-12-29-sourcetree-parity.md)任务 2/3/4/5
+> 定义；实现时类型放在 `model.go` 等纯数据文件中。`loadMeta` 不在每轮刷新偷加
+> 作者身份进程（identity 是独立的异步读）。`LogModel` 同时保留旧 `Ref` 字段供
+> 兼容显示，但新日志查询由 `HistoryQuery` 驱动，“所有分支 / 当前分支 / 选定
+> 引用、显示远程、日期/祖先排序、作者过滤”的含义见交互规格 §5.1。
 
 ## 1. 约定
 
@@ -171,7 +180,7 @@ type Stash struct {
   - 标签：按 `Name` 字节序升序；
   - 贮藏：按 `Index` 升序（`stash@{0}` 最新在最前）。
 - 远程名称（`Meta.Remotes`）：按字节序升序。
-- Sidebar 每行 key：本地 `b:<FullName>`，远程 `r:<FullName>`，标签 `t:<FullName>`，贮藏 `st:<Selector>`，Workspace 行固定 `history` / `working`。
+- Sidebar 每行 key：本地 `b:<FullName>`，远程 `r:<FullName>`，标签 `t:<FullName>`，贮藏 `st:<Selector>`，Workspace 行固定 `working` / `history` / `search`（显示顺序见交互规格 §3）。
 
 ## 5. 提交日志与提交图
 
@@ -238,7 +247,8 @@ const (
 
 type LogModel struct {
     RepoGen  int
-    Ref      string // 日志源：分支/标签/远程短名，或提交哈希（stash 详情），或 "HEAD"
+    Ref      string // 兼容旧接口的日志源显示值；新查询以 Query 为准
+    Query    HistoryQuery // 所有分支/当前分支/引用、显示远程、日期或祖先排序；Author 在已加载行上字面过滤
     Limit    int    // 本次请求的条数上限（400 的倍数）
     Commits  []CommitRow
     HasMore  bool // 返回条数 == Limit（可能还有更多，触底续载）
@@ -246,7 +256,7 @@ type LogModel struct {
 }
 ```
 
-- **日志读取格式**：`git log --topo-order -n <limit> --decorate=full -z --format=%H%x00%h%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%D%x00%s%x00%b <ref> --`；用 NUL 分字段，每条提交恰好 12 个字段，依次对应 Hash、ShortHash、Parents、AuthorName、AuthorEmail、AuthorTime、CommitterName、CommitterEmail、CommitTime、Decorations（`%D`）、Subject（`%s`）、Body（`%b`）。Subject/Body 原样放最后，不 Trim、不推导；提交消息中的 `\x1e`/`\x1f` 不是记录分隔符。按 NUL 切分并去掉末尾空分片后，长度须为 12 的倍数，异常显式报错。
+- **日志读取格式**：`git log --date-order|--topo-order -n <limit> --decorate=full -z --format=%H%x00%h%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%D%x00%s%x00%b <refs> --`；所有分支查询用 `--branches --tags [--remotes]`（显示远程分支开关控制），显式引用查询用该 ref，当前分支查询用 HEAD/当前分支。用 NUL 分字段，每条提交恰好 12 个字段，依次对应 Hash、ShortHash、Parents、AuthorName、AuthorEmail、AuthorTime、CommitterName、CommitterEmail、CommitTime、Decorations（`%D`）、Subject（`%s`）、Body（`%b`）。Subject/Body 原样放最后，不 Trim、不推导；提交消息中的 `\x1e`/`\x1f` 不是记录分隔符。按 NUL 切分并去掉末尾空分片后，长度须为 12 的倍数，异常显式报错。作者过滤是内存中的大小写不敏感字面过滤，不传给 Git regex。
 - 网格布局常量：`RowHeight = 28 DIP`，`LaneWidth = 14 DIP`，`GraphDisplayLanes = 8`，泳道调色板 8 色，`Color = 槽位下标 % 8`。
 - 调色板（`ui_theme.go` 集中定义；优先取 ant 主题 Token，取不到时用下列回退值；自绘代码不得另写色值）：
 
@@ -323,6 +333,13 @@ type FileDiff struct {
 }
 ```
 
+**SourceTree parity 的 hunk 数据**（计划任务 2/4）：`loadDiffPatch` 读取受
+`--no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ --unified=3` 保护的
+文本 unified diff，`DiffPatch{Header, Hunks, UnsupportedNote}`；每个
+`DiffHunk{Header, Lines, Patch, Fingerprint}` 保留原文并用 Patch 的 SHA-256 指纹
+识别，UI 提交的是指纹而不是可变 index。`ApplyHunk` 在写队列内重取当前 diff，
+指纹缺失/不唯一即失败。支持范围与暂不开放的重命名/复制边界见交互规格 §4.2。
+
 - **Key 构造**（不透明字符串，分隔符用 NUL，路径不可能包含 NUL）：
   - 未暂存/未跟踪：`"\x01" + path`
   - 已暂存：`"\x02" + path`
@@ -388,7 +405,7 @@ type GitError struct {
 | `ErrNetwork` | stderr 含 `Could not resolve host` / `Connection timed out` / `Connection refused` / `unable to access` / `Could not read from remote repository` / `SSL` / `TLS` / `The remote end hung up` | 错误 Modal，下一步“检查网络与远程地址” |
 | `ErrNonFastForward` | stderr 含 `non-fast-forward` / `fetch first` / `Updates were rejected` / `failed to push some refs` | 错误 Modal，下一步“先拉取（Pull）再推送；需要覆盖时 M2 提供强制推送（with-lease）” |
 | `ErrDirtyOverwrite` | stderr 含 `Your local changes to the following files would be overwritten` / `Please commit your changes or stash them` | 错误 Modal，下一步“先提交或贮藏改动” |
-| `ErrBranchUnmerged` | `git branch -d` 非零退出且 stderr 含 `is not fully merged`（不区分大小写） | 不弹普通错误；弹出强制删除确认框（交互 §8.2），确认后执行 `git branch -D`，取消不做任何修改 |
+| `ErrBranchUnmerged` | `git branch -d` 非零退出且 stderr 含 `is not fully merged`（不区分大小写） | 不弹普通错误；弹出强制删除确认框（交互 §8.4），确认后执行 `git branch -D`，取消不做任何修改 |
 | `ErrNothingToDo` | stderr 含 `nothing to commit` / `no changes added to commit` | 不弹 Modal，Message 提示“没有可提交的改动” |
 | `ErrGit` | 其余非零退出（兜底） | 错误 Modal（可读说明取 stderr 首个 `fatal:` / `error:` 行） |
 
