@@ -398,7 +398,7 @@ func historyDetailLoaded(a *app, log *ui.Async[LogModel], row CommitRow, detail 
 		}
 	})
 	t := ui.Untrack(ui.Current().Theme)
-	ui.SplitPercent(ui.NewSignal[float32](45), func() {
+	ui.SplitPercent(a.historySplit, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(8), s.Gap(6)).Children(func() {
 			ui.ScrollView().Style(s.MaxHeight(140), s.Width(s.Fill)).Children(func() {
 				ui.Column().Style(s.Gap(4)).Children(func() {
