@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"runtime"
 	"strings"
@@ -686,7 +687,7 @@ func (a *app) busyArea() {
 
 // --- workspace body ---------------------------------------------------------
 
-func opsBannerText(ops OpsState) (string, bool) {
+func opsActiveNames(ops OpsState) []string {
 	var parts []string
 	if ops.Merge {
 		parts = append(parts, "合并进行中")
@@ -700,10 +701,90 @@ func opsBannerText(ops OpsState) (string, bool) {
 	if ops.Revert {
 		parts = append(parts, "回退进行中")
 	}
+	return parts
+}
+
+// opsBannerText is the banner heading of the operation state in docs/
+// interactions.md §5.4. An empty OpsState hides the banner entirely.
+func opsBannerText(ops OpsState) (string, bool) {
+	parts := opsActiveNames(ops)
 	if len(parts) == 0 {
 		return "", false
 	}
-	return strings.Join(parts, "、") + "：请在终端完成或中止，或等待 Lithe M2 提供图形化操作。", true
+	return strings.Join(parts, "、") + "：解决冲突并暂存后可以继续或中止本次操作。", true
+}
+
+// opsOnly returns the single in-progress operation, or "" when Ops has none
+// or more than one bit set. Real repositories only ever set one marker
+// family; multiple bits are treated as ambiguous instead of guessing.
+func opsOnly(ops OpsState) string {
+	var names []string
+	if ops.Merge {
+		names = append(names, "merge")
+	}
+	if ops.Rebase {
+		names = append(names, "rebase")
+	}
+	if ops.CherryPick {
+		names = append(names, "cherry-pick")
+	}
+	if ops.Revert {
+		names = append(names, "revert")
+	}
+	if len(names) != 1 {
+		return ""
+	}
+	return names[0]
+}
+
+type opsBannerControls struct {
+	Text     string
+	Visible  bool
+	Op       string
+	ShowSkip bool
+
+	ContinueDisabled bool
+	ContinueReason   string
+	AbortDisabled    bool
+	SkipDisabled     bool
+}
+
+// opsBannerControls decides what the banner offers for the operation state.
+// Starting or continuing a write while another one runs is never allowed.
+// Continue waits until the unresolved conflict markers are gone (the user
+// resolved and staged them); abort and skip stay available for the running
+// operation.
+func opsBannerControlsFor(ops OpsState, busy, unresolved bool) opsBannerControls {
+	text, ok := opsBannerText(ops)
+	if !ok {
+		return opsBannerControls{}
+	}
+	c := opsBannerControls{Text: text, Visible: true, Op: opsOnly(ops)}
+	if c.Op == "" {
+		c.ContinueDisabled, c.AbortDisabled, c.SkipDisabled = true, true, true
+		c.ContinueReason = "检测到多个进行中的操作，无法自动选择"
+		return c
+	}
+	c.ShowSkip = c.Op != "merge"
+	if busy {
+		c.ContinueDisabled, c.AbortDisabled, c.SkipDisabled = true, true, true
+		c.ContinueReason = "正在执行其他写操作"
+		return c
+	}
+	if unresolved {
+		c.ContinueDisabled = true
+		c.ContinueReason = "请先解决并暂存冲突文件"
+	}
+	return c
+}
+
+func metaHasUnresolvedConflicts(m Meta) bool {
+	for _, c := range m.Changes {
+		if c.Conflict {
+			return true
+		}
+	}
+	return false
 }
 
 func readableError(err error) string {
@@ -814,13 +895,66 @@ func metaSidebarSignature(m Meta) string {
 
 func (a *app) opsBanner(meta *ui.Async[Meta]) {
 	ui.Dynamic(func() {
-		text, ok := opsBannerText(meta.Get().Ops)
-		if !ok {
+		m := meta.Get()
+		c := opsBannerControlsFor(m.Ops, a.busyCount.Get() > 0, metaHasUnresolvedConflicts(m))
+		if !c.Visible {
 			return
 		}
-		alert := ant.Alert(text, ant.AlertType(ant.StatusInfo), ant.AlertShowIcon(true), ant.AlertBanner())
-		alert.Style(s.Padding(4, 8))
+		t := ui.Untrack(ui.Current().Theme)
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(4, 8)).Children(func() {
+			alert := ant.Alert(c.Text, ant.AlertType(ant.StatusInfo), ant.AlertShowIcon(true), ant.AlertBanner())
+			alert.Style(s.Padding(4, 8), s.Grow(1))
+			if c.Op == "" {
+				return
+			}
+			btn := func(label string, disabled bool, reason string, fn func()) {
+				build := func() {
+					ant.Button(label, ant.Size(ant.Small), ant.Disabled(disabled), ant.OnClick(fn))
+				}
+				if disabled && reason != "" {
+					ant.Tooltip(reason, build)
+					return
+				}
+				build()
+			}
+			btn("继续", c.ContinueDisabled, c.ContinueReason, func() {
+				a.runOpsBannerControl(c.Op, "continue", m.Repo)
+			})
+			btn("中止", c.AbortDisabled, "正在执行其他写操作", func() {
+				a.runOpsBannerControl(c.Op, "abort", m.Repo)
+			})
+			if c.ShowSkip {
+				btn("跳过", c.SkipDisabled, "正在执行其他写操作", func() {
+					a.runOpsBannerControl(c.Op, "skip", m.Repo)
+				})
+			}
+			if c.ContinueDisabled && c.ContinueReason != "" {
+				ui.Text(c.ContinueReason).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Shrink(0))
+			}
+		})
 	})
+}
+
+func (a *app) runOpsBannerControl(op, control string, rr RepoInfo) {
+	if a.busyCount.Peek() > 0 {
+		return
+	}
+	var fn func(context.Context) error
+	var label, success string
+	switch control {
+	case "continue":
+		fn = func(ctx context.Context) error { return a.hooks.continueOp(ctx, a.svc, rr, op) }
+		label, success = "正在继续…", "已继续操作"
+	case "abort":
+		fn = func(ctx context.Context) error { return a.hooks.abortOp(ctx, a.svc, rr, op) }
+		label, success = "正在中止…", "已中止操作"
+	case "skip":
+		fn = func(ctx context.Context) error { return a.hooks.skipOp(ctx, a.svc, rr, op) }
+		label, success = "正在跳过…", "已跳过当前提交"
+	default:
+		return
+	}
+	a.runWrite(op, label, false, func() { a.notifySuccess(success) }, fn)
 }
 
 func (a *app) mainPane(meta *ui.Async[Meta], pick *ui.Memo[string]) {
@@ -831,7 +965,9 @@ func (a *app) mainPane(meta *ui.Async[Meta], pick *ui.Memo[string]) {
 			searchLandingView(a, meta)
 		}, func() {
 			ui.Show(func() bool { return strings.HasPrefix(pick.Get(), "st:") }, func() {
-				ui.Dynamic(func() { stashSummaryView(a, meta, pick.Get()) })
+				ui.DynamicOn(func() string { return stashViewKey(meta.Get(), pick.Get()) }, func(key string) {
+					a.stashDetailView(meta, key)
+				})
 			}, func() {
 				historyView(a, meta)
 			})
@@ -847,29 +983,6 @@ func searchLandingView(a *app, meta *ui.Async[Meta]) {
 		ui.Text("Search").Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(t.Text))
 		ui.Text("提交搜索按消息、作者、哈希与路径查找；完整查询界面尚未接入。此仓库的侧栏仍可浏览引用。").
 			Style(s.FontSize(13), s.TextColor(t.TextMuted), s.Width(s.Fill))
-	})
-}
-
-func stashSummaryView(a *app, meta *ui.Async[Meta], pick string) {
-	t := ui.Untrack(ui.Current().Theme)
-	m := meta.Get()
-	var found *Stash
-	for i := range m.Stashes {
-		if "st:"+m.Stashes[i].Selector == pick {
-			found = &m.Stashes[i]
-			break
-		}
-	}
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(18), s.Gap(8)).Children(func() {
-		if found == nil {
-			ant.Empty(ant.EmptyDescription("该贮藏已不存在"))
-			return
-		}
-		ui.Text("贮藏 "+found.Selector).Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(t.Text))
-		ui.Text(found.Message).Style(s.FontSize(13), s.TextColor(t.Text), s.Width(s.Fill))
-		ui.Text("哈希 "+found.Hash).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(t.TextMuted))
-		ant.Button("复制哈希", ant.ButtonText(), ant.Size(ant.Small),
-			ant.OnClick(func() { a.copyText(found.Hash) }))
 	})
 }
 

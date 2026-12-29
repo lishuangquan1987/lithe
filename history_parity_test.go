@@ -368,14 +368,53 @@ func TestUnbornRepositoryDoesNotLoadHistory(t *testing.T) {
 	t.Cleanup(tt.Close)
 	waitTesterUntil(t, tt, "empty repository loaded", func() bool { return a.sidebarPick.Peek() != "" })
 	a.openHistoryWorkspace()
-	for i := 0; i < 20; i++ {
-		tt.Frame()
-	}
+	waitTesterUntil(t, tt, "unborn synthetic uncommitted row", func() bool {
+		return tt.HasText("未提交的更改") && tt.HasText("2 个文件")
+	})
 	if loads.Load() != 0 {
 		t.Fatalf("unborn repository called loadHistory %d times", loads.Load())
 	}
-	if !tt.HasText("还没有提交") {
-		t.Fatalf("missing empty history state: %q", tt.Texts())
+	if err := tt.Click("未提交的更改"); err != nil {
+		t.Fatalf("select unborn synthetic row: %v", err)
+	}
+	waitTesterUntil(t, tt, "unborn synthetic row shows shared file area", func() bool {
+		return a.selectedCommit.Peek() == historyUncommittedHash &&
+			tt.HasText("已暂存文件 (1 文件)") && tt.HasText("未暂存文件 (1 文件)")
+	})
+	if loads.Load() != 0 {
+		t.Fatalf("unborn repository loaded history after synthetic selection: %d", loads.Load())
+	}
+	if tt.HasText("提交信息") || tt.HasText("立即推送变更") {
+		t.Fatalf("unborn History showed the File Status commit box: %q", tt.Texts())
+	}
+}
+
+func TestUnbornRepositoryWithoutChangesKeepsEmptyHistory(t *testing.T) {
+	meta := shellTestMeta()
+	meta.Branch = BranchInfo{Name: "main", HasHead: false}
+	meta.Changes = nil
+	a, _ := newViewTestApp(appTestConfig())
+	a.repoInfo.Set(meta.Repo)
+	a.repoPath.Set(meta.Repo.Root)
+	a.repoGen.Set(1)
+	a.hooks.loadMeta = func(context.Context, *gitRunner, RepoInfo) (Meta, error) { return meta, nil }
+	var loads atomic.Int32
+	a.hooks.loadHistory = func(context.Context, *gitRunner, RepoInfo, HistoryQuery, int, int) (LogModel, error) {
+		loads.Add(1)
+		return LogModel{}, nil
+	}
+	a.scheduler.Switch(1)
+	a.scheduler.Complete(1)
+	tt := ui.NewTester(a.view, 1080, 700)
+	t.Cleanup(tt.Close)
+	waitTesterUntil(t, tt, "empty repository loaded", func() bool { return a.sidebarPick.Peek() != "" })
+	a.openHistoryWorkspace()
+	waitTesterUntil(t, tt, "empty history state", func() bool { return tt.HasText("还没有提交") })
+	if tt.HasText("未提交的更改") {
+		t.Fatalf("clean unborn repository rendered a synthetic change row: %q", tt.Texts())
+	}
+	if loads.Load() != 0 {
+		t.Fatalf("clean unborn repository called loadHistory %d times", loads.Load())
 	}
 }
 

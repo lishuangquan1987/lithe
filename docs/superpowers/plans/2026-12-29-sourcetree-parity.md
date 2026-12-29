@@ -762,7 +762,7 @@ git push
 `gitops.go`（已由任务 5 提供）、`ui_shell.go`（操作横幅）、`app.go`（异步/状态）、
 `screenshots_test.go`。
 
-- [ ] **步骤 1：写控件与详情测试**
+- [x] **步骤 1：写控件与详情测试**
   - `TestHistoryControls`: 所有分支/当前分支 combo、显示远程、日期/祖先排序、
     作者过滤、跳转按钮的 UI 与信号联动（点击后 async query 改变，旧结果不展示）。
   - `TestHistoryCommitDetail`: 选中普通提交显示元数据、所有父级、`N 文件` 树、
@@ -771,20 +771,20 @@ git push
     subject 正确；Merge/Rebase/CherryPick/Revert/Reset/Tag dialog 入口存在且真实
     实现由任务 5/9 验证。不可用项不触发写钩子。
   - 日志行长保留虚拟化/触底 400 条加载；点击侧栏分支切到该引用（已有测试不删）。
-- [ ] **步骤 2：布局与控件重构**
+- [x] **步骤 2：布局与控件重构**
   顶部单行控件按 §5.1 设置；日志区/详情区 `ui.SplitVerticalPercent` 保留
   `historySplit` 持久化；日志表格列顺序与 decorations 显示更新；未提交行首行。
   History 选中普通 commit 的详情左侧文档与文件树、右侧 diff；底部/左侧控件按
   §5.2。删除旧只显示单一 ref 的标题/分支限制。
   `过滤提交` 输入框/作者搜索与 query 信号串联；有 loading/empty/error 状态。
   Graph `layoutGraph` 数据不改；日期/祖先排序在 loader 产生新 `LogModel`。
-- [ ] **步骤 3：提交操作菜单**
+- [x] **步骤 3：提交操作菜单**
   将右键菜单构建为纯 `historyMenuItem` 列表（id/label/disabled/reason）并测试。
   接入任务 5 的服务方法：Merge 打开任务 9 合并对话框；Rebase/CherryPick/Revert/
   Reset 打开各自确认（Reset 选择 soft/mixed/hard）；Checkout、CreateBranch、
   Tag、Copy hash/subject 走现有/新增服务。菜单里不得保留旧“M2”文案。
 
-- [ ] **步骤 3b：交战中继续/中止与 Stash 只读详情**
+- [x] **步骤 3b：交战中继续/中止与 Stash 只读详情**
   1. 重写 `opsBannerText` 与 `opsBanner`：按 `Meta.Ops` 显示合并/变基/拣选/回退
      对应横幅，附 `继续`、`中止`、`跳过`（有该能力时）按钮，在 busy、冲突未解决、
      没有进行中操作时按规则禁用/隐藏。点击分别调用任务 5 的
@@ -799,7 +799,7 @@ git push
      无文件/失败/加载中都有明确状态；不把 stashes 导进 History 行模型。测试
      `TestStashSelectionLoadsDetailAndDiff` fake hook 及任务 5 的真实 loader 测试；
      没有任何写动作在详情点击时自动触发。
-- [ ] **步骤 4：运行测试、截图、提交**
+- [x] **步骤 4：运行测试、截图、提交**
 
 ```powershell
 go test -run 'Test(History|HistoryControls|HistoryCommitDetail|HistoryContext|OpsBanner|StashSelection)' -count=1 -timeout 8m .

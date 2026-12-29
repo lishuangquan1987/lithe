@@ -43,10 +43,16 @@ func checkedStashSelector(op, selector string) (string, error) {
 
 func checkedTagName(op, name string) (string, error) {
 	name = strings.TrimSpace(name)
-	if msg := branchNameError(name); msg != "" {
-		return "", &GitError{Kind: ErrGit, Op: op, ExitCode: -1, Stderr: "标签名称无效：" + msg}
+	if msg := tagNameError(name); msg != "" {
+		return "", &GitError{Kind: ErrGit, Op: op, ExitCode: -1, Stderr: msg}
 	}
 	return name, nil
+}
+
+// tagNameError keeps the tag wording specific: the branch validation helper
+// reports "分支名称", which is wrong in a tag dialog and its service error.
+func tagNameError(name string) string {
+	return strings.Replace(branchNameError(name), "分支名称", "标签名称", 1)
 }
 
 func (s *gitService) RemoteURLs(ctx context.Context, rr RepoInfo) (map[string]string, error) {

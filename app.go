@@ -32,7 +32,13 @@ type appHooks struct {
 	loadDiffPatch      func(context.Context, *gitRunner, RepoInfo, DiffRequest) (DiffPatch, error)
 	loadAuthorIdentity func(context.Context, *gitRunner, RepoInfo) (AuthorIdentity, error)
 	loadCommitDetail   func(context.Context, *gitRunner, RepoInfo, Commit) (CommitDetail, error)
+	loadStashDetail    func(context.Context, *gitRunner, RepoInfo, Stash) (StashDetail, error)
 	loadFileDiff       func(context.Context, *gitRunner, RepoInfo, DiffRequest, int, int, *diffCache) (FileDiff, error)
+	continueOp         func(context.Context, *gitService, RepoInfo, string) error
+	abortOp            func(context.Context, *gitService, RepoInfo, string) error
+	skipOp             func(context.Context, *gitService, RepoInfo, string) error
+	createTag          func(context.Context, *gitService, RepoInfo, TagOptions) error
+	resetCommit        func(context.Context, *gitService, RepoInfo, string, string) error
 	initRepo           func(context.Context, *gitRunner, string) error
 	startWatcher       func(context.Context, RepoInfo, int, func(), func(error)) (<-chan struct{}, func(), error)
 	chooseDir          func() (string, bool)
@@ -47,11 +53,27 @@ func defaultAppHooks() appHooks {
 		loadDiffPatch:      loadDiffPatch,
 		loadAuthorIdentity: readAuthorIdentity,
 		loadCommitDetail:   loadCommitDetail,
+		loadStashDetail:    loadStashDetail,
 		loadFileDiff:       loadFileDiff,
-		initRepo:           initGitRepo,
-		startWatcher:       startRepoWatcher,
-		chooseDir:          chooseDirDialog,
-		quitApp:            mygo.App.Quit,
+		continueOp: func(ctx context.Context, svc *gitService, rr RepoInfo, op string) error {
+			return svc.ContinueOp(ctx, rr, op)
+		},
+		abortOp: func(ctx context.Context, svc *gitService, rr RepoInfo, op string) error {
+			return svc.AbortOp(ctx, rr, op)
+		},
+		skipOp: func(ctx context.Context, svc *gitService, rr RepoInfo, op string) error {
+			return svc.SkipOp(ctx, rr, op)
+		},
+		createTag: func(ctx context.Context, svc *gitService, rr RepoInfo, o TagOptions) error {
+			return svc.CreateTag(ctx, rr, o)
+		},
+		resetCommit: func(ctx context.Context, svc *gitService, rr RepoInfo, rev, mode string) error {
+			return svc.Reset(ctx, rr, rev, mode)
+		},
+		initRepo:     initGitRepo,
+		startWatcher: startRepoWatcher,
+		chooseDir:    chooseDirDialog,
+		quitApp:      mygo.App.Quit,
 	}
 }
 
@@ -73,6 +95,12 @@ type logKey struct {
 type detailKey struct {
 	RepoGen int
 	Hash    string
+}
+
+type stashKey struct {
+	RepoGen  int
+	Selector string
+	Hash     string
 }
 
 type diffKey struct {
@@ -787,6 +815,25 @@ func (a *app) newCommitDetailAsync(commit Commit) *ui.Async[CommitDetail] {
 	)
 }
 
+// newStashDetailAsync loads one stash's file list and base commit. The key
+// carries the selector and immutable stash hash: adding or dropping another
+// stash can move the selector, and a late answer for the old stash must not
+// be shown for the new one.
+func (a *app) newStashDetailAsync(st Stash) *ui.Async[StashDetail] {
+	rr := a.repoInfo.Peek()
+	return ui.NewAsync(
+		func() stashKey {
+			return stashKey{RepoGen: a.repoGen.Get(), Selector: st.Selector, Hash: st.Hash}
+		},
+		func(fctx context.Context, key stashKey) (StashDetail, error) {
+			if rr.Root == "" {
+				return StashDetail{}, nil
+			}
+			return a.hooks.loadStashDetail(fctx, a.runner, rr, st)
+		},
+	)
+}
+
 // newFileDiffAsync loads one file's two sides. refreshRev is part of the key,
 // so a refresh asks again; the selection identity (FileDiff.Key) does not
 // change. The app owns the LRU text cache.
@@ -879,6 +926,20 @@ func writeActionName(op string) string {
 		return "推送"
 	case "checkout":
 		return "检出"
+	case "merge":
+		return "合并"
+	case "rebase":
+		return "变基"
+	case "cherry-pick":
+		return "拣选"
+	case "revert":
+		return "回退"
+	case "reset":
+		return "重置"
+	case "tag":
+		return "标签"
+	case "stash":
+		return "贮藏"
 	case "create-branch":
 		return "创建分支"
 	case "delete-branch":
@@ -1234,18 +1295,6 @@ func (a *app) doCheckoutRemote(m Meta, name string) {
 		a.notifySuccess("已切换分支 " + name)
 	}, func(ctx context.Context) error {
 		return a.svc.CheckoutRemote(ctx, rr, name)
-	})
-}
-
-func (a *app) doCheckoutCommit(m Meta, hash string) {
-	if m.Repo.Root == "" {
-		return
-	}
-	rr := m.Repo
-	a.runWrite("checkout", "检出中…", false, func() {
-		a.notifySuccess("已检出提交 " + hash)
-	}, func(ctx context.Context) error {
-		return a.svc.CheckoutCommit(ctx, rr, hash)
 	})
 }
 

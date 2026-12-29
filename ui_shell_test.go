@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -148,12 +149,24 @@ func TestOpsBannerText(t *testing.T) {
 	if !ok {
 		t.Fatal("ops not reported")
 	}
-	want := "合并进行中、变基进行中、拣选进行中、回退进行中：请在终端完成或中止，或等待 Lithe M2 提供图形化操作。"
+	want := "合并进行中、变基进行中、拣选进行中、回退进行中：解决冲突并暂存后可以继续或中止本次操作。"
 	if text != want {
 		t.Fatalf("banner = %q", text)
 	}
+	if strings.Contains(text, "终端") || strings.Contains(text, "M2") {
+		t.Fatalf("old M2 banner wording remains: %q", text)
+	}
 	if text, ok := opsBannerText(OpsState{CherryPick: true}); !ok || text[:len("拣选进行中")] != "拣选进行中" {
 		t.Fatalf("single ops banner = %q %v", text, ok)
+	}
+	if c := opsBannerControlsFor(OpsState{}, false, false); c.Visible {
+		t.Fatalf("empty ops controls = %+v", c)
+	}
+	if c := opsBannerControlsFor(OpsState{Merge: true, Rebase: false}, false, false); c.Op != "merge" || c.ShowSkip {
+		t.Fatalf("merge controls = %+v", c)
+	}
+	if c := opsBannerControlsFor(OpsState{Rebase: true}, false, false); c.Op != "rebase" || !c.ShowSkip || c.ContinueDisabled {
+		t.Fatalf("rebase controls = %+v", c)
 	}
 }
 
@@ -393,20 +406,23 @@ func TestShellMetaErrorAndRetry(t *testing.T) {
 
 func TestShellOpsBanner(t *testing.T) {
 	meta := shellTestMeta()
-	meta.Ops = OpsState{Merge: true, Rebase: true}
+	meta.Ops = OpsState{Rebase: true}
 	a, _ := newShellFixture(t, meta)
 	tt := ui.NewTester(a.view, 1080, 700)
 	t.Cleanup(tt.Close)
-	waitTesterUntil(t, tt, "ops banner", func() bool { return tt.HasText("合并进行中") })
-	want := "合并进行中、变基进行中：请在终端完成或中止，或等待 Lithe M2 提供图形化操作。"
+	waitTesterUntil(t, tt, "ops banner", func() bool { return tt.HasText("变基进行中") })
+	want := "变基进行中：解决冲突并暂存后可以继续或中止本次操作。"
 	if !tt.HasText(want) {
 		t.Fatalf("banner text missing; texts=%q", tt.Texts())
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, "继续"); ok {
-		t.Fatalf("M1 banner has a continue action button")
+	for _, name := range []string{"继续", "中止", "跳过"} {
+		info, ok := tt.AccessByRole(ui.RoleButton, name)
+		if !ok || info.Disabled {
+			t.Fatalf("rebase banner button %q missing or disabled: ok=%v info=%+v", name, ok, info)
+		}
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, "中止"); ok {
-		t.Fatalf("M1 banner has an abort action button")
+	if tt.HasText("终端") || tt.HasText("M2") {
+		t.Fatalf("old M2 text still shown: %q", tt.Texts())
 	}
 }
 
@@ -415,9 +431,131 @@ func TestShellOpsBannerHidden(t *testing.T) {
 	tt := ui.NewTester(a.view, 1080, 700)
 	t.Cleanup(tt.Close)
 	waitTesterUntil(t, tt, "loaded", func() bool { return a.sidebarPick.Peek() != "" })
-	if tt.HasText("请在终端完成或中止") {
+	if tt.HasText("合并进行中") || tt.HasText("变基进行中") {
 		t.Fatalf("clean repo shows the ops banner: %q", tt.Texts())
 	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "中止"); ok {
+		t.Fatalf("clean repo shows an abort button: %q", tt.Texts())
+	}
+}
+
+func TestOpsBannerContinuesAndAborts(t *testing.T) {
+	type call struct{ control, op string }
+	cases := []struct {
+		name string
+		ops  OpsState
+		op   string
+		skip bool
+	}{
+		{"merge", OpsState{Merge: true}, "merge", false},
+		{"rebase", OpsState{Rebase: true}, "rebase", true},
+		{"cherry-pick", OpsState{CherryPick: true}, "cherry-pick", true},
+		{"revert", OpsState{Revert: true}, "revert", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			meta := shellTestMeta()
+			meta.Ops = tc.ops
+			a, _ := newShellFixture(t, meta)
+			calls := make(chan call, 8)
+			record := func(control string) func(context.Context, *gitService, RepoInfo, string) error {
+				return func(_ context.Context, _ *gitService, _ RepoInfo, op string) error {
+					calls <- call{control, op}
+					return nil
+				}
+			}
+			a.hooks.continueOp = record("continue")
+			a.hooks.abortOp = record("abort")
+			a.hooks.skipOp = record("skip")
+			tt := ui.NewTester(a.view, 1080, 700)
+			t.Cleanup(tt.Close)
+			waitTesterUntil(t, tt, "ops banner", func() bool { return a.sidebarPick.Peek() != "" })
+			waitTesterUntil(t, tt, "ops buttons", func() bool {
+				_, ok := tt.AccessByRole(ui.RoleButton, "继续")
+				return ok
+			})
+			if _, ok := tt.AccessByRole(ui.RoleButton, "跳过"); ok != tc.skip {
+				t.Fatalf("skip button presence = %v, want %v", ok, tc.skip)
+			}
+			waitCall := func(control, notice string) {
+				t.Helper()
+				var got call
+				waitTesterUntil(t, tt, "hook "+control, func() bool {
+					for {
+						select {
+						case got = <-calls:
+							if got.control == control {
+								return true
+							}
+						default:
+							return false
+						}
+					}
+				})
+				if got.op != tc.op {
+					t.Fatalf("%s hook op = %q, want %q", control, got.op, tc.op)
+				}
+				waitTesterUntil(t, tt, "write finished "+control, func() bool {
+					return a.busyCount.Peek() == 0 && a.lastNotice.Peek() == notice
+				})
+			}
+			if err := tt.Click("继续"); err != nil {
+				t.Fatalf("click continue: %v", err)
+			}
+			waitCall("continue", "已继续操作")
+			if err := tt.Click("中止"); err != nil {
+				t.Fatalf("click abort: %v", err)
+			}
+			waitCall("abort", "已中止操作")
+			if tc.skip {
+				if err := tt.Click("跳过"); err != nil {
+					t.Fatalf("click skip: %v", err)
+				}
+				waitCall("skip", "已跳过当前提交")
+			}
+		})
+	}
+
+	// Unresolved conflicts disable Continue with a visible reason while
+	// Abort and Skip remain usable for the running operation.
+	conflictMeta := shellTestMeta()
+	conflictMeta.Ops = OpsState{Rebase: true}
+	conflictMeta.Changes = append(conflictMeta.Changes, Change{
+		Group: GroupUnstaged, Status: 'U', Path: "shared.txt", Key: "u\x00shared.txt", Conflict: true,
+	})
+	a, _ := newShellFixture(t, conflictMeta)
+	tt := ui.NewTester(a.view, 1080, 700)
+	t.Cleanup(tt.Close)
+	waitTesterUntil(t, tt, "conflict banner", func() bool { return tt.HasText("变基进行中") })
+	if info, ok := tt.AccessByRole(ui.RoleButton, "继续"); !ok || !info.Disabled {
+		t.Fatalf("continue should be disabled with conflicts: ok=%v info=%+v", ok, info)
+	}
+	if !tt.HasText("请先解决并暂存冲突文件") {
+		t.Fatalf("missing conflict reason: %q", tt.Texts())
+	}
+	for _, name := range []string{"中止", "跳过"} {
+		if info, ok := tt.AccessByRole(ui.RoleButton, name); !ok || info.Disabled {
+			t.Fatalf("%s should stay enabled with conflicts: ok=%v info=%+v", name, ok, info)
+		}
+	}
+	_ = tt.Click("继续")
+	tt.Frame()
+	if a.busyCount.Peek() != 0 {
+		t.Fatal("clicking disabled Continue started a write")
+	}
+	if c := opsBannerControlsFor(conflictMeta.Ops, true, false); !c.ContinueDisabled || !c.AbortDisabled ||
+		!c.SkipDisabled || c.ContinueReason != "正在执行其他写操作" {
+		t.Fatalf("busy controls = %+v", c)
+	}
+	a.busyCount.Set(1)
+	tt.Frame()
+	for _, name := range []string{"继续", "中止", "跳过"} {
+		if info, ok := tt.AccessByRole(ui.RoleButton, name); !ok || !info.Disabled {
+			t.Fatalf("busy banner button %q should be disabled: ok=%v info=%+v", name, ok, info)
+		}
+	}
+	a.busyCount.Set(0)
+	tt.Frame()
 }
 
 func TestShellWindowVisibilityRefreshesWhenShown(t *testing.T) {

@@ -40,6 +40,14 @@ type dialogController struct {
 	deleteBranch *confirmDialogState
 	forceDelete  *confirmDialogState
 	dropStash    *confirmDialogState
+
+	historyCheckout   *confirmDialogState
+	historyMerge      *confirmDialogState
+	historyRebase     *confirmDialogState
+	historyCherryPick *confirmDialogState
+	historyRevert     *confirmDialogState
+	reset             *resetDialogState
+	tag               *tagDialogState
 }
 
 type branchDialogState struct {
@@ -60,6 +68,21 @@ const (
 	kindDeleteBranch
 	kindForceDeleteBranch
 	kindStashDrop
+	kindHistoryCheckout
+	kindHistoryMerge
+	kindHistoryRebase
+	kindHistoryCherryPick
+	kindHistoryRevert
+)
+
+type historyOpKind uint8
+
+const (
+	histOpCheckout historyOpKind = iota
+	histOpMerge
+	histOpRebase
+	histOpCherryPick
+	histOpRevert
 )
 
 type confirmDialogState struct {
@@ -77,17 +100,27 @@ type confirmDialogState struct {
 	name  string
 	paths []string
 	stash Stash
+	// rev is the commit targeted by a history context action.
+	rev       string
+	dangerous bool
 }
 
 func newConfirmDialogState(kind confirmKind, title, ok string) *confirmDialogState {
 	return &confirmDialogState{
-		open:  ui.NewSignal(false),
-		title: title,
-		ok:    ok,
-		kind:  kind,
-		intro: ui.NewSignal(""),
-		lines: ui.NewSignalFunc([]string(nil), slices.Equal),
+		open:      ui.NewSignal(false),
+		title:     title,
+		ok:        ok,
+		kind:      kind,
+		intro:     ui.NewSignal(""),
+		lines:     ui.NewSignalFunc([]string(nil), slices.Equal),
+		dangerous: true,
 	}
+}
+
+func newHistoryConfirmState(kind confirmKind, title, ok string) *confirmDialogState {
+	st := newConfirmDialogState(kind, title, ok)
+	st.dangerous = false
+	return st
 }
 
 func newDialogController(a *app) *dialogController {
@@ -104,6 +137,23 @@ func newDialogController(a *app) *dialogController {
 		deleteBranch: newConfirmDialogState(kindDeleteBranch, "删除分支", "删除"),
 		forceDelete:  newConfirmDialogState(kindForceDeleteBranch, "强制删除分支", "强制删除"),
 		dropStash:    newConfirmDialogState(kindStashDrop, "删除贮藏", "删除"),
+
+		historyCheckout:   newHistoryConfirmState(kindHistoryCheckout, "检出此提交", "检出"),
+		historyMerge:      newHistoryConfirmState(kindHistoryMerge, "合并到当前分支", "合并"),
+		historyRebase:     newHistoryConfirmState(kindHistoryRebase, "将当前分支变基到所选提交", "变基"),
+		historyCherryPick: newHistoryConfirmState(kindHistoryCherryPick, "拣选提交", "拣选"),
+		historyRevert:     newHistoryConfirmState(kindHistoryRevert, "回退提交", "回退"),
+		reset: &resetDialogState{
+			open: ui.NewSignal(false),
+			mode: ui.NewSignal("mixed"),
+			ack:  ui.NewSignal(false),
+		},
+		tag: &tagDialogState{
+			open:    ui.NewSignal(false),
+			name:    ui.NewSignal(""),
+			message: ui.NewSignal(""),
+			err:     ui.NewSignal(""),
+		},
 	}
 }
 
@@ -316,7 +366,7 @@ func (a *app) mountConfirmDialog(st *confirmDialogState) {
 		})
 	},
 		modalAction{label: "取消", autoFocus: true, onClick: func() { st.open.Set(false) }},
-		modalAction{label: st.ok, primary: true, danger: true, onClick: func() { a.acceptConfirm(st) },
+		modalAction{label: st.ok, primary: true, danger: st.dangerous, onClick: func() { a.acceptConfirm(st) },
 			disabled: func() bool { return a.busyCount.Get() > 0 }},
 	)
 }
@@ -429,6 +479,121 @@ func (a *app) acceptConfirm(st *confirmDialogState) {
 			}
 			return err
 		})
+	case kindHistoryCheckout:
+		rev := st.rev
+		a.historyConfirmWrite(st, "checkout", "检出中…", "已检出提交 "+shortHashLabel(rev),
+			func(ctx context.Context, rr RepoInfo, rev string) error {
+				return a.svc.CheckoutCommit(ctx, rr, rev)
+			})
+	case kindHistoryMerge:
+		rev := st.rev
+		a.historyConfirmWrite(st, "merge", "合并中…", "已合并 "+shortHashLabel(rev),
+			func(ctx context.Context, rr RepoInfo, rev string) error {
+				return a.svc.Merge(ctx, rr, rev, MergeOptions{})
+			})
+	case kindHistoryRebase:
+		rev := st.rev
+		a.historyConfirmWrite(st, "rebase", "变基中…", "已变基到 "+shortHashLabel(rev),
+			func(ctx context.Context, rr RepoInfo, rev string) error {
+				return a.svc.Rebase(ctx, rr, rev)
+			})
+	case kindHistoryCherryPick:
+		rev := st.rev
+		a.historyConfirmWrite(st, "cherry-pick", "拣选中…", "已拣选 "+shortHashLabel(rev),
+			func(ctx context.Context, rr RepoInfo, rev string) error {
+				return a.svc.CherryPick(ctx, rr, rev)
+			})
+	case kindHistoryRevert:
+		rev := st.rev
+		a.historyConfirmWrite(st, "revert", "回退中…", "已回退 "+shortHashLabel(rev),
+			func(ctx context.Context, rr RepoInfo, rev string) error {
+				return a.svc.Revert(ctx, rr, rev)
+			})
+	}
+}
+
+// historyConfirmWrite is the one runWrite wrapper of the history context
+// actions. The dialog stays open while the write runs and closes when the
+// service returns (success or failure); runWrite performs the single refresh
+// and reports the error.
+func (a *app) historyConfirmWrite(st *confirmDialogState, op, label, success string,
+	fn func(context.Context, RepoInfo, string) error) {
+	if a.busyCount.Peek() > 0 {
+		st.open.Set(true)
+		return
+	}
+	rev, rr := st.rev, st.rr
+	st.open.Set(true)
+	a.runWrite(op, label, false, func() {
+		st.open.Set(false)
+		st.rev = ""
+		st.intro.Set("")
+		st.lines.Set(nil)
+		a.notifySuccess(success)
+	}, func(ctx context.Context) error {
+		if err := fn(ctx, rr, rev); err != nil {
+			a.post(func() { st.open.Set(false) })
+			return err
+		}
+		return nil
+	})
+}
+
+// confirmHistoryOp opens the minimal, real confirmation for a commit action.
+// Task 9 replaces the merge/option surface with the full SourceTree dialogs;
+// this entry already runs the corresponding task-5 service method.
+func (a *app) confirmHistoryOp(m Meta, kind historyOpKind, row CommitRow) {
+	if a.busyCount.Peek() > 0 || row.Hash == "" {
+		return
+	}
+	d := a.dialogs()
+	var st *confirmDialogState
+	switch kind {
+	case histOpCheckout:
+		st = d.historyCheckout
+	case histOpMerge:
+		st = d.historyMerge
+	case histOpRebase:
+		st = d.historyRebase
+	case histOpCherryPick:
+		st = d.historyCherryPick
+	case histOpRevert:
+		st = d.historyRevert
+	default:
+		return
+	}
+	rr := m.Repo
+	if rr.Root == "" {
+		rr = a.repoInfo.Peek()
+	}
+	st.rr = rr
+	st.rev = row.Hash
+	st.name = ""
+	st.paths = nil
+	st.intro.Set(historyOpIntro(m, kind, row))
+	st.lines.Set([]string{shortHashLabel(row.Hash) + " " + row.Subject})
+	st.open.Set(true)
+}
+
+func historyOpIntro(m Meta, kind historyOpKind, row CommitRow) string {
+	branch := m.Branch.Name
+	if branch == "" {
+		branch = "HEAD"
+	}
+	short := shortHashLabel(row.Hash)
+	switch kind {
+	case histOpCheckout:
+		return "检出提交 " + short + " 会进入分离 HEAD 状态；若工作区改动会被覆盖，Git 将拒绝检出。"
+	case histOpMerge:
+		return "将提交 " + short + " 合并到当前分支 " + branch + "。"
+	case histOpRebase:
+		return "将当前分支 " + branch + " 变基到提交 " + short + "。"
+	case histOpCherryPick:
+		return "将提交 " + short + " 的改动拣选到当前分支 " + branch + "。"
+	case histOpRevert:
+		return "将为提交 " + short + " 生成一个反向提交。"
+	default:
+		return ""
 	}
 }
 
@@ -553,6 +718,226 @@ func confirmDropStashDialog(a *app, st Stash) {
 	state.open.Set(true)
 }
 
+// --- history reset and tag dialogs -------------------------------------------
+
+type resetDialogState struct {
+	open    *ui.Signal[bool]
+	mode    *ui.Signal[string]
+	ack     *ui.Signal[bool]
+	rr      RepoInfo
+	rev     string
+	subject string
+	branch  string
+}
+
+func (a *app) openHistoryReset(m Meta, row CommitRow) {
+	if a.busyCount.Peek() > 0 || row.Hash == "" {
+		return
+	}
+	st := a.dialogs().reset
+	rr := m.Repo
+	if rr.Root == "" {
+		rr = a.repoInfo.Peek()
+	}
+	st.rr = rr
+	st.rev = row.Hash
+	st.subject = row.Subject
+	st.branch = m.Branch.Name
+	if st.branch == "" {
+		st.branch = "HEAD"
+	}
+	st.mode.Set("mixed")
+	st.ack.Set(false)
+	st.open.Set(true)
+}
+
+func (a *app) mountHistoryResetDialog() {
+	st := a.dialogs().reset
+	t := ui.Untrack(ui.Current().Theme)
+	a.dialogBase(st.open, "重置到该提交", 480, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Text(func() string {
+				return "将当前分支 " + st.branch + " 重置到提交 " + shortHashLabel(st.rev)
+			}).Style(s.FontSize(13), s.TextColor(t.Text), s.Width(s.Fill))
+			ui.Text(func() string { return st.subject }).
+				Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Width(s.Fill))
+			ant.RadioGroup(func() {
+				ant.Radio(st.mode, "soft", "Soft")
+				ant.Radio(st.mode, "mixed", "Mixed")
+				ant.Radio(st.mode, "hard", "Hard")
+			})
+			ui.Text(func() string {
+				switch st.mode.Get() {
+				case "soft":
+					return "Soft：只移动当前分支的 HEAD，暂存区和工作区保持不变。"
+				case "hard":
+					return "Hard：移动 HEAD，重置暂存区和工作区；未提交的更改会丢失且无法恢复。"
+				default:
+					return "Mixed：移动 HEAD 并重置暂存区，工作区改动保留。"
+				}
+			}).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Width(s.Fill))
+			ui.Show(func() bool { return st.mode.Get() == "hard" }, func() {
+				alert := ant.Alert("Hard 会丢弃未提交的更改，且无法恢复。", ant.AlertType(ant.StatusWarning),
+					ant.AlertShowIcon(true))
+				alert.Style(s.Shrink(0))
+				ant.Checkbox(st.ack, "我了解 Hard 会丢失未提交的更改")
+			})
+		})
+	},
+		modalAction{label: "取消", autoFocus: true, onClick: func() { st.open.Set(false) }},
+		modalAction{label: "重置", primary: true, danger: true, onClick: func() { a.acceptHistoryReset() },
+			disabled: func() bool {
+				return a.busyCount.Get() > 0 || (st.mode.Get() == "hard" && !st.ack.Get())
+			}},
+	)
+}
+
+func (a *app) acceptHistoryReset() {
+	st := a.dialogs().reset
+	if a.busyCount.Peek() > 0 {
+		st.open.Set(true)
+		return
+	}
+	mode := st.mode.Peek()
+	if mode != "soft" && mode != "mixed" && mode != "hard" {
+		return
+	}
+	if mode == "hard" && !st.ack.Peek() {
+		st.open.Set(true)
+		return
+	}
+	rev, rr := st.rev, st.rr
+	st.open.Set(true)
+	a.runWrite("reset", "重置中…", false, func() {
+		st.open.Set(false)
+		st.ack.Set(false)
+		a.notifySuccess("已重置到 " + shortHashLabel(rev))
+	}, func(ctx context.Context) error {
+		if err := a.hooks.resetCommit(ctx, a.svc, rr, rev, mode); err != nil {
+			a.post(func() { st.open.Set(false) })
+			return err
+		}
+		return nil
+	})
+}
+
+type tagDialogState struct {
+	open      *ui.Signal[bool]
+	name      *ui.Signal[string]
+	message   *ui.Signal[string]
+	err       *ui.Signal[string]
+	rr        RepoInfo
+	rev       string
+	label     string
+	meta      Meta
+	focusName func()
+}
+
+func tagDialogNameError(name string, m Meta) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "请输入标签名称"
+	}
+	if msg := tagNameError(name); msg != "" {
+		return msg
+	}
+	for _, ref := range m.Refs {
+		if ref.Kind == RefTag && ref.Name == name {
+			return "标签已存在"
+		}
+	}
+	return ""
+}
+
+func (a *app) openTagDialogForCommit(m Meta, row CommitRow) {
+	if a.busyCount.Peek() > 0 || row.Hash == "" {
+		return
+	}
+	d := a.dialogs()
+	st := d.tag
+	rr := m.Repo
+	if rr.Root == "" {
+		rr = a.repoInfo.Peek()
+	}
+	st.rr = rr
+	st.rev = row.Hash
+	st.meta = m
+	st.label = "提交 " + shortHashLabel(row.Hash)
+	if sub := shortSubject(row.Subject, 40); sub != "" {
+		st.label += " · " + sub
+	}
+	st.name.Set("")
+	st.message.Set("")
+	st.err.Set("")
+	st.open.Set(true)
+}
+
+func (a *app) mountTagDialog() {
+	st := a.dialogs().tag
+	t := ui.Untrack(ui.Current().Theme)
+	a.dialogBase(st.open, "标签", 440, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Text(func() string { return "目标：" + st.label }).
+				Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Width(s.Fill))
+			ui.Text("标签名称").Style(s.FontSize(13), s.TextColor(t.Text))
+			name := ui.TextInput(st.name).OnSubmit(func() { a.submitTagDialog() })
+			name.Label("标签名称").Placeholder("例如 v1.0.0").Style(s.Width(s.Fill))
+			name.AutoFocus()
+			st.focusName = func() { name.Focus() }
+			ui.Show(func() bool { return st.err.Get() != "" }, func() {
+				ui.Text(func() string { return st.err.Get() }).Style(s.FontSize(12), s.TextColor(t.Danger))
+			})
+			ui.Text("标签说明（留空为轻量标签）").Style(s.FontSize(13), s.TextColor(t.Text))
+			area := ui.TextArea(st.message)
+			area.Label("标签说明（留空为轻量标签）")
+			area.Placeholder("附注标签的说明")
+			area.Style(s.Width(s.Fill))
+		})
+	},
+		modalAction{label: "取消", onClick: func() {
+			st.open.Set(false)
+			st.name.Set("")
+			st.message.Set("")
+			st.err.Set("")
+		}},
+		modalAction{label: "添加标签", primary: true, onClick: func() { a.submitTagDialog() },
+			disabled: func() bool {
+				return a.busyCount.Get() > 0 || strings.TrimSpace(st.name.Get()) == ""
+			}},
+	)
+}
+
+func (a *app) submitTagDialog() {
+	st := a.dialogs().tag
+	if a.busyCount.Peek() > 0 {
+		st.open.Set(true)
+		return
+	}
+	name := strings.TrimSpace(st.name.Peek())
+	if msg := tagDialogNameError(name, st.meta); msg != "" {
+		st.err.Set(msg)
+		st.open.Set(true)
+		if st.focusName != nil {
+			st.focusName()
+		}
+		return
+	}
+	st.err.Set("")
+	st.open.Set(true)
+	message := strings.TrimSpace(st.message.Peek())
+	opts := TagOptions{Name: name, Target: st.rev, Message: message, Lightweight: message == ""}
+	rr := st.rr
+	a.runWrite("tag", "正在创建标签…", false, func() {
+		st.open.Set(false)
+		st.name.Set("")
+		st.message.Set("")
+		st.err.Set("")
+		a.notifySuccess("已创建标签 " + name)
+	}, func(ctx context.Context) error {
+		return a.hooks.createTag(ctx, a.svc, rr, opts)
+	})
+}
+
 // --- error details modal ------------------------------------------------------
 
 func (a *app) mountErrorDialog() {
@@ -672,11 +1057,19 @@ func (a *app) registerShortcuts() {
 func (a *app) mountDialogs() {
 	a.mountErrorDialog()
 	a.mountBranchDialog()
-	a.mountConfirmDialog(a.dialogs().discard)
-	a.mountConfirmDialog(a.dialogs().untracked)
-	a.mountConfirmDialog(a.dialogs().deleteBranch)
-	a.mountConfirmDialog(a.dialogs().forceDelete)
-	a.mountConfirmDialog(a.dialogs().dropStash)
+	d := a.dialogs()
+	a.mountConfirmDialog(d.discard)
+	a.mountConfirmDialog(d.untracked)
+	a.mountConfirmDialog(d.deleteBranch)
+	a.mountConfirmDialog(d.forceDelete)
+	a.mountConfirmDialog(d.dropStash)
+	a.mountConfirmDialog(d.historyCheckout)
+	a.mountConfirmDialog(d.historyMerge)
+	a.mountConfirmDialog(d.historyRebase)
+	a.mountConfirmDialog(d.historyCherryPick)
+	a.mountConfirmDialog(d.historyRevert)
+	a.mountHistoryResetDialog()
+	a.mountTagDialog()
 }
 
 func init() {

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -123,7 +124,10 @@ func historyDisplayRef(m Meta, historyRef string, allBranches bool) string {
 }
 
 func historyView(a *app, meta *ui.Async[Meta]) {
-	ui.Show(func() bool { return !meta.Get().Branch.HasHead }, func() {
+	ui.Show(func() bool {
+		m := meta.Get()
+		return !m.Branch.HasHead && len(m.Changes) == 0
+	}, func() {
 		historyEmpty("还没有提交", "提交第一个改动后，提交历史会显示在这里")
 	}, func() {
 		historyLoadLog(a, meta)
@@ -166,6 +170,92 @@ type historySelection struct {
 	Selected, Next string
 }
 
+const (
+	historyScopeAllLabel      = "所有分支"
+	historyScopeCurrentLabel  = "当前分支"
+	historyOrderDateLabel     = "按日期排序"
+	historyOrderAncestorLabel = "按祖先排序"
+)
+
+func historyScopeOptions(ref string) []string {
+	opts := []string{historyScopeAllLabel, historyScopeCurrentLabel}
+	if ref != "" {
+		opts = append(opts, ref)
+	}
+	return opts
+}
+
+func historyScopeLabel(allBranches bool, ref string) string {
+	if allBranches {
+		return historyScopeAllLabel
+	}
+	if ref != "" {
+		return ref
+	}
+	return historyScopeCurrentLabel
+}
+
+func historyOrderLabel(order HistoryOrder) string {
+	if order == HistoryAncestorOrder {
+		return historyOrderAncestorLabel
+	}
+	return historyOrderDateLabel
+}
+
+func historyOrderConfig(order HistoryOrder) string {
+	if order == HistoryAncestorOrder {
+		return "ancestor"
+	}
+	return "date"
+}
+
+type historyJumpState struct {
+	open     *ui.Signal[bool]
+	query    *ui.Signal[string]
+	message  *ui.Signal[string]
+	scrollTo *ui.Signal[string]
+}
+
+func newHistoryJumpState() *historyJumpState {
+	return &historyJumpState{
+		open:     ui.NewSignal(false),
+		query:    ui.NewSignal(""),
+		message:  ui.NewSignal(""),
+		scrollTo: ui.NewSignal(""),
+	}
+}
+
+// historyJumpMatches is the literal, case-insensitive search behind the
+// "跳转到" panel. It only searches commits already loaded by the current log
+// query; a hash that is not in that window is not invented here.
+func historyJumpMatches(rows []CommitRow, query string) []CommitRow {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return nil
+	}
+	var out []CommitRow
+	for _, r := range rows {
+		if r.Uncommitted {
+			continue
+		}
+		hay := strings.ToLower(r.Hash + "\n" + r.ShortHash + "\n" + r.Subject + "\n" +
+			r.AuthorName + "\n" + r.AuthorEmail)
+		matched := strings.Contains(hay, q)
+		if !matched {
+			for _, d := range r.Decorations {
+				if strings.Contains(strings.ToLower(d.Name), q) {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 func historyLoadedView(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel]) {
 	t := ui.Untrack(ui.Current().Theme)
 	rows := ui.NewMemoFunc(func() []CommitRow {
@@ -189,13 +279,107 @@ func historyLoadedView(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel]) {
 			a.selectedDetFile.Set("")
 		}
 	})
+	jump := newHistoryJumpState()
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.Shrink(1)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Padding(6, 10), s.Align(s.Center)).Children(func() {
+		historyControls(a, meta, log, jump)
+		ui.Show(func() bool { return ui.IsPending(func() { log.Get() }) }, func() {
+			ui.Row().Style(s.Gap(4), s.Padding(2, 10), s.Align(s.Center)).Children(func() {
+				ant.Spinner()
+				ui.Text("正在加载…").Style(s.FontSize(12), s.TextColor(t.TextMuted))
+			})
+		})
+		ui.SplitVerticalPercent(a.historySplit, func() {
+			historyList(a, meta, log, rows, t, jump)
+		}, func() {
+			historyDetailPane(a, meta, log)
+		}).Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1))
+	})
+}
+
+func (a *app) applyHistoryScopeChoice(v string) {
+	switch v {
+	case historyScopeAllLabel:
+		a.setHistoryScope(true)
+	case historyScopeCurrentLabel:
+		a.setHistoryScope(false)
+	default:
+		ref := strings.TrimSpace(v)
+		if ref == "" {
+			return
+		}
+		a.historyAllBranches.Set(false)
+		a.historyRef.Set(ref)
+		a.sidebarPick.Set("history")
+		a.selectedCommit.Set("")
+		a.selectedDetFile.Set("")
+		a.logLimit.Set(400)
+	}
+}
+
+func historyControls(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel], jump *historyJumpState) {
+	t := ui.Untrack(ui.Current().Theme)
+	ui.Column().Style(s.Width(s.Fill), s.Shrink(0)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Padding(4, 10), s.Align(s.Center)).Children(func() {
 			ui.Text(func() string {
 				return "历史 · " + historyDisplayRef(meta.Get(), a.historyRef.Get(), a.historyAllBranches.Get())
-			}).
-				Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(t.Text))
+			}).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(t.Text), s.Shrink(0))
+
+			scopeSel := ui.NewSignal(historyScopeLabel(a.historyAllBranches.Peek(), a.historyRef.Peek()))
+			ui.Watch(func() string {
+				return historyScopeLabel(a.historyAllBranches.Get(), a.historyRef.Get())
+			}, func(now, _ string) {
+				if scopeSel.Peek() != now {
+					scopeSel.Set(now)
+				}
+			})
+			ui.DynamicOn(func() string { return a.historyRef.Get() }, func(ref string) {
+				sel := ant.Select(scopeSel, historyScopeOptions(ref), ant.AriaLabel("分支范围"), ant.OnChange(func() {
+					a.applyHistoryScopeChoice(scopeSel.Peek())
+				}))
+				sel.Style(s.Width(110), s.Shrink(0))
+			})
+
+			ant.Checkbox(a.historyShowRemote, "显示远程分支", ant.OnChange(func() {
+				cfg := a.cfg
+				cfg.HistoryShowRemote = a.historyShowRemote.Peek()
+				a.saveConfig(cfg)
+			})).Style(s.Shrink(0))
+
+			orderSel := ui.NewSignal(historyOrderLabel(a.historyOrder.Peek()))
+			ui.Watch(func() HistoryOrder { return a.historyOrder.Get() }, func(now, _ HistoryOrder) {
+				if got := historyOrderLabel(now); orderSel.Peek() != got {
+					orderSel.Set(got)
+				}
+			})
+			order := ant.Select(orderSel, []string{historyOrderDateLabel, historyOrderAncestorLabel},
+				ant.AriaLabel("排序"), ant.OnChange(func() {
+					next := HistoryDateOrder
+					if orderSel.Peek() == historyOrderAncestorLabel {
+						next = HistoryAncestorOrder
+					}
+					if next == a.historyOrder.Peek() {
+						return
+					}
+					a.historyOrder.Set(next)
+					cfg := a.cfg
+					cfg.HistoryOrder = historyOrderConfig(next)
+					a.saveConfig(cfg)
+				}))
+			order.Style(s.Width(110), s.Shrink(0))
+
+			author := ui.TextInput(a.historyAuthor)
+			author.Label("作者")
+			author.Placeholder("Author Name")
+			author.Style(s.Width(100), s.Shrink(0))
+
+			ant.Button("跳转到…", ant.Size(ant.Small), ant.ButtonText(), ant.OnClick(func() {
+				if !jump.open.Peek() {
+					jump.message.Set("")
+				}
+				jump.open.Set(!jump.open.Peek())
+			})).Tooltip("在当前已加载的提交中跳转")
+
 			input := ui.TextInput(a.logQuery)
 			input.Label("过滤提交").Placeholder("过滤提交…")
 			input.OnKey(func(ev ui.KeyEvent) bool {
@@ -205,6 +389,7 @@ func historyLoadedView(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel]) {
 				}
 				return false
 			})
+			input.Style(s.Width(110), s.Shrink(0))
 			focusHistoryFilter = func(a *app) bool {
 				if input.Valid() {
 					input.Focus()
@@ -212,31 +397,73 @@ func historyLoadedView(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel]) {
 				}
 				return false
 			}
+
 			ui.Box().Style(s.Grow(1)).Children(func() {})
-			ui.Text(func() string {
-				all := log.Get().Commits
-				shown := rows.Get()
-				if strings.TrimSpace(a.logQuery.Get()) == "" && strings.TrimSpace(a.historyAuthor.Get()) == "" {
-					return fmt.Sprintf("已加载 %d", len(all))
-				}
-				return fmt.Sprintf("匹配 %d / 已加载 %d", len(shown), len(all))
-			}).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 		})
-		ui.Show(func() bool { return ui.IsPending(func() { log.Get() }) }, func() {
-			ui.Row().Style(s.Gap(4), s.Padding(2, 10), s.Align(s.Center)).Children(func() {
-				ant.Spinner()
-				ui.Text("正在加载…").Style(s.FontSize(12), s.TextColor(t.TextMuted))
-			})
-		})
-		ui.SplitVerticalPercent(a.historySplit, func() {
-			historyList(a, meta, log, rows, t)
-		}, func() {
-			historyDetailPane(a, meta, log)
-		}).Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1))
+		historyJumpPanel(a, meta, log, jump)
 	})
 }
 
-func historyList(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel], rows *ui.Memo[[]CommitRow], t *ui.Theme) {
+func historyJumpPanel(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel], jump *historyJumpState) {
+	t := ui.Untrack(ui.Current().Theme)
+	ui.Show(func() bool { return jump.open.Get() }, func() {
+		ui.Column().Style(
+			s.Width(s.Fill), s.Padding(4, 10), s.Gap(4), s.Background(t.Background),
+		).Children(func() {
+			input := ui.TextInput(jump.query)
+			input.Label("跳转目标")
+			input.Placeholder("提交哈希、标题或分支/标签名")
+			input.Style(s.Width(280))
+			input.OnKey(func(ev ui.KeyEvent) bool {
+				switch ev.Key {
+				case ui.KeyEnter:
+					historyJumpConfirm(a, meta, log, jump)
+					return true
+				case ui.KeyEscape:
+					jump.open.Set(false)
+					return true
+				}
+				return false
+			})
+			ui.Show(func() bool { return jump.message.Get() != "" }, func() {
+				ui.Text(func() string { return jump.message.Get() }).
+					Style(s.FontSize(12), s.TextColor(t.TextMuted))
+			})
+		})
+	})
+}
+
+func historyJumpConfirm(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel], jump *historyJumpState) {
+	q := strings.TrimSpace(jump.query.Peek())
+	if q == "" {
+		jump.message.Set("请输入要跳转的提交哈希、标题或引用名")
+		return
+	}
+	matches := historyJumpMatches(log.Peek().Commits, q)
+	if len(matches) > 0 {
+		target := matches[0].Hash
+		jump.message.Set("")
+		jump.open.Set(false)
+		jump.query.Set("")
+		a.logQuery.Set("")
+		a.historyAuthor.Set("")
+		a.selectedCommit.Set(target)
+		jump.scrollTo.Set(target)
+		return
+	}
+	lm := log.Peek()
+	if lm.HasMore {
+		lim := a.logLimit.Peek()
+		if lm.Limit == lim {
+			a.logLimit.Set(lim + 400)
+		}
+		jump.message.Set("当前已加载的提交中没有匹配项，正在加载更多，请稍后再次跳转")
+		return
+	}
+	jump.message.Set("没有找到匹配的提交")
+}
+
+func historyList(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel], rows *ui.Memo[[]CommitRow], t *ui.Theme, jump *historyJumpState) {
 	ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
 		ui.Show(func() bool {
 			return strings.TrimSpace(a.logQuery.Get()) != "" || strings.TrimSpace(a.historyAuthor.Get()) != ""
@@ -272,6 +499,18 @@ func historyList(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel], rows *ui
 		list.SelectionColor(t.SurfacePressed).SelectionTextColor(t.Text)
 		list.RowStyle(s.Of(s.Direction(s.Horizontal), s.Padding(0, 10), s.Hover(s.Background(t.SurfaceHover))))
 		list.Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1))
+		ui.Watch(func() string { return jump.scrollTo.Get() }, func(hash, _ string) {
+			if hash == "" {
+				return
+			}
+			for i, r := range rows.Peek() {
+				if r.Hash == hash {
+					list.ScrollTo(i, s.Center)
+					break
+				}
+			}
+			jump.scrollTo.Set("")
+		})
 	})
 }
 
@@ -286,15 +525,13 @@ func historyRow(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel], r CommitR
 	})
 	if !r.Uncommitted {
 		row.ContextMenu(func(m *ui.Menu) {
-			busy := a.busyCount.Peek() > 0
-			item := m.Item("检出此提交")
-			item.Disabled(busy)
-			item.OnClick(func() { a.doCheckoutCommit(meta.Peek(), r.Hash) })
-			item = m.Item("从此提交创建分支…")
-			item.Disabled(busy)
-			item.OnClick(func() { a.openBranchDialogForCommit(r.Hash, r.Subject) })
-			m.Item("复制哈希").OnClick(func() { a.copyText(r.Hash) })
-			m.Item("复制提交信息").OnClick(func() { a.copyText(r.Subject + "\n\n" + r.Body) })
+			// Selecting in the menu builder makes the right-clicked row the
+			// active one even when the pointer went to a text child.
+			if a.selectedCommit.Peek() != r.Hash {
+				a.selectedCommit.Set(r.Hash)
+				a.selectedDetFile.Set("")
+			}
+			a.buildHistoryMenu(meta, r, m)
 		})
 	}
 	row.Children(func() {
@@ -329,10 +566,14 @@ func historyRow(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel], r CommitR
 				s.FontSize(12), s.TextColor(t.TextMuted), s.Shrink(0),
 			)
 		}
-		ui.Text(r.AuthorName).Style(s.Width(160), s.Shrink(0), s.FontSize(12), s.TextColor(t.TextMuted), s.SingleLine(true))
 		ui.Text(historyRelativeTime(time.Now(), r.CommitTime)).Style(
 			s.Width(110), s.Shrink(0), s.FontSize(12), s.TextColor(t.TextMuted),
 		).Tooltip(r.CommitTime.In(time.Local).Format("2006-01-02 15:04"))
+		ui.Text(r.AuthorName).Style(s.Width(150), s.Shrink(0), s.FontSize(12), s.TextColor(t.TextMuted), s.SingleLine(true))
+		if !r.Uncommitted {
+			ui.Text(r.ShortHash).Style(s.Width(80), s.Shrink(0), s.Font("monospace"), s.FontSize(12),
+				s.TextColor(t.TextMuted)).Tooltip(r.Hash)
+		}
 	})
 }
 
@@ -433,13 +674,26 @@ func historyDetailPane(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel]) {
 			return
 		}
 		detail := a.newCommitDetailAsync(row.Commit)
-		ui.Errored(func(err error, _ func()) { historyError(a, err) }, func() {
+		ui.Errored(func(err error, reset func()) { historyDetailError(a, err, reset) }, func() {
 			ui.Loading(func() {
 				ant.Skeleton(ant.SkeletonRows(8), ant.SkeletonTitle(false))
 			}, func() {
 				historyDetailLoaded(a, log, row, detail)
 			})
 		})
+	})
+}
+
+func historyDetailError(a *app, err error, reset func()) {
+	t := ui.Untrack(ui.Current().Theme)
+	ui.Column().Style(s.Width(s.Fill), s.Padding(24), s.Gap(8)).Children(func() {
+		ui.Text("加载提交详情失败").Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(t.Text))
+		ui.Text(readableError(err)).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+		ant.Button("重试", ant.Primary(), ant.OnClick(func() {
+			if reset != nil {
+				reset()
+			}
+		}))
 	})
 }
 
@@ -456,65 +710,48 @@ func historyDetailLoaded(a *app, log *ui.Async[LogModel], row CommitRow, detail 
 		}
 	})
 	t := ui.Untrack(ui.Current().Theme)
-	ui.SplitPercent(a.historySplit, func() {
+	fc := newHistoryFileControls()
+	ui.SplitPercent(ui.NewSignal[float32](45), func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(8), s.Gap(6)).Children(func() {
-			ui.ScrollView().Style(s.MaxHeight(140), s.Width(s.Fill)).Children(func() {
-				ui.Column().Style(s.Gap(4)).Children(func() {
+			ui.ScrollView().Style(s.MaxHeight(220), s.Width(s.Fill)).Children(func() {
+				ui.Column().Style(s.Gap(3)).Children(func() {
+					meta := metadataLineStyle(t)
+					ui.Text("提交： "+row.Hash+" ["+row.ShortHash+"]").
+						Style(meta, s.Font("monospace")).Selectable()
+					if len(row.Parents) == 0 {
+						ui.Text("父级： —").Style(meta)
+					} else {
+						ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+							ui.Text("父级：").Style(meta)
+							for _, p := range row.Parents {
+								parent := p
+								ant.Button(shortHashLabel(parent), ant.ButtonText(), ant.Size(ant.Small), ant.OnClick(func() {
+									for _, cr := range log.Peek().Commits {
+										if cr.Hash == parent {
+											a.logQuery.Set("")
+											a.historyAuthor.Set("")
+											a.selectedCommit.Set(parent)
+											return
+										}
+									}
+									a.notifyInfo("父提交未加载")
+								}))
+							}
+						})
+					}
+					ui.Text(fmt.Sprintf("作者： %s <%s>", row.AuthorName, row.AuthorEmail)).Style(meta)
+					ui.Text("日期： " + row.AuthorTime.In(time.Local).Format("2006-01-02 15:04")).Style(meta)
+					ui.Text(fmt.Sprintf("提交者： %s <%s>", row.CommitterName, row.CommitterEmail)).Style(meta)
 					ui.Text(row.Subject).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(t.Text))
 					if row.Body != "" {
-						ui.Text(row.Body).Style(s.FontSize(13), s.TextColor(t.Text), s.Width(s.Fill))
+						ui.Text(row.Body).Style(s.FontSize(13), s.TextColor(t.Text), s.Width(s.Fill)).Selectable()
+					}
+					if len(row.Parents) > 1 {
+						ui.Text("合并提交 · 以下差异相对第一父提交").Style(s.FontSize(12), s.TextColor(t.TextMuted))
 					}
 				})
 			})
-			ui.Text(fmt.Sprintf("作者 %s · %s", row.AuthorName, historyRelativeTime(time.Now(), row.AuthorTime))).
-				Style(s.FontSize(12), s.TextColor(t.TextMuted))
-			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Text(row.Hash).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(t.Text))
-				ant.Button("复制哈希", ant.ButtonText(), ant.Size(ant.Small), ant.OnClick(func() { a.copyText(row.Hash) }))
-			})
-			if len(row.Parents) > 0 {
-				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-					ui.Text("父提交 ").Style(s.FontSize(12), s.TextColor(t.TextMuted))
-					for _, p := range row.Parents {
-						ant.Button(shortHashLabel(p), ant.ButtonText(), ant.Size(ant.Small), ant.OnClick(func() {
-							for _, cr := range log.Peek().Commits {
-								if cr.Hash == p {
-									a.logQuery.Set("")
-									a.selectedCommit.Set(p)
-									return
-								}
-							}
-							a.notifyInfo("父提交未加载")
-						}))
-					}
-				})
-			}
-			if len(row.Parents) > 1 {
-				ui.Text("合并提交 · 以下差异相对第一父提交").Style(s.FontSize(12), s.TextColor(t.TextMuted))
-			}
-			ui.Text(func() string { return fmt.Sprintf("变更文件 (%d)", len(detail.Get().Files)) }).
-				Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(t.Text))
-			ui.Show(func() bool { return len(detail.Get().Files) == 0 }, func() {
-				ant.Empty(ant.EmptyDescription("该提交没有文件变更"))
-			}, func() {
-				list := ui.List(func() []FileChange { return detail.Get().Files },
-					func(f FileChange) string { return f.Path },
-					func(f FileChange, _ ui.ListRow) {
-						ui.Row().Style(s.Width(s.Fill), s.Height(28), s.Align(s.Center), s.Gap(8)).Children(func() {
-							ui.Text(string(f.Status)).Style(s.Font("monospace"), s.FontSize(13),
-								s.TextColor(changeStatusTone(t, f.Status)))
-							name := f.Path
-							if f.OrigPath != "" && f.OrigPath != f.Path {
-								name = f.OrigPath + " → " + f.Path
-							}
-							ui.Text(name).Style(s.Font("monospace"), s.FontSize(13), s.TextColor(t.Text),
-								s.SingleLine(true), s.Grow(1)).Tooltip(name)
-						})
-					})
-				list.Select(a.selectedDetFile).RowHeight(28).Label("提交变更文件")
-				list.Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1))
-				list.SelectionColor(t.SurfacePressed).SelectionTextColor(t.Text)
-			})
+			a.historyFilesPane(func() []FileChange { return detail.Get().Files }, a.selectedDetFile, fc, "该提交没有文件变更")
 		})
 	}, func() {
 		ui.DynamicOn(func() string { return a.selectedDetFile.Get() }, func(path string) {
@@ -528,4 +765,334 @@ func historyDetailLoaded(a *app, log *ui.Async[LogModel], row CommitRow, detail 
 			diffPane(a, DiffRequest{}, 0)
 		})
 	}).Style(s.Width(s.Fill), s.Height(s.Fill))
+}
+
+func metadataLineStyle(t *ui.Theme) s.Attr {
+	return s.Of(s.FontSize(12), s.TextColor(t.Text), s.Width(s.Fill))
+}
+
+// --- shared file pane for commit details and stash details -----------------
+
+type historyFileControls struct {
+	Query     *ui.Signal[string]
+	Order     *ui.Signal[string]
+	Mode      *ui.Signal[string]
+	Collapsed *ui.Signal[map[string]bool]
+}
+
+func newHistoryFileControls() *historyFileControls {
+	return &historyFileControls{
+		Query:     ui.NewSignal(""),
+		Order:     ui.NewSignal(workcopySortPath),
+		Mode:      ui.NewSignal(workcopyViewTree),
+		Collapsed: ui.NewSignalFunc(map[string]bool{}, mapsEqual),
+	}
+}
+
+func historyFileChanges(files []FileChange) []Change {
+	changes := make([]Change, len(files))
+	for i, f := range files {
+		changes[i] = Change{Group: GroupUnstaged, Status: f.Status, Path: f.Path, OrigPath: f.OrigPath, Key: f.Path}
+	}
+	return changes
+}
+
+func historyFileRows(files []FileChange, query, order, mode string, collapsed map[string]bool) []workRow {
+	changes := sortChanges(filterChanges(historyFileChanges(files), "", query), order)
+	if mode == workcopyViewFlat {
+		return buildFlatWorkRows(changes, GroupUnstaged)
+	}
+	return buildFileTreeRows(changes, GroupUnstaged, collapsed)
+}
+
+func historyFilePresent(files []FileChange, path string) bool {
+	for _, f := range files {
+		if f.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
+func toggleHistoryFolder(collapsed *ui.Signal[map[string]bool], key string) {
+	old := collapsed.Peek()
+	next := make(map[string]bool, len(old)+1)
+	for k, v := range old {
+		next[k] = v
+	}
+	if next[key] {
+		delete(next, key)
+	} else {
+		next[key] = true
+	}
+	collapsed.Set(next)
+}
+
+func (a *app) historyFilesPane(files func() []FileChange, sel *ui.Signal[string], fc *historyFileControls, emptyText string) {
+	t := ui.Untrack(ui.Current().Theme)
+	rows := ui.NewMemoFunc(func() []workRow {
+		return historyFileRows(files(), fc.Query.Get(), fc.Order.Get(), fc.Mode.Get(), fc.Collapsed.Get())
+	}, slices.Equal)
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.Gap(4)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Shrink(0), s.Gap(3)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Shrink(0)).Children(func() {
+				ui.Text("变更文件").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(t.Text), s.Shrink(0))
+				ui.Text(func() string { return fmt.Sprintf("(%d 文件)", len(files())) }).
+					Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Shrink(0))
+				ui.Box().Style(s.Grow(1)).Children(func() {})
+				search := ui.TextInput(fc.Query)
+				search.Label("搜索文件")
+				search.Placeholder("搜索…")
+				search.Style(s.Width(110), s.Shrink(0))
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Shrink(0)).Children(func() {
+				ui.Text("排序").Style(s.FontSize(12), s.TextColor(t.TextMuted))
+				ant.Select(fc.Order, []string{workcopySortPath, workcopySortStatus}, ant.AriaLabel("文件排序")).
+					Style(s.Width(100), s.Shrink(0))
+				ui.Text("文件视图").Style(s.FontSize(12), s.TextColor(t.TextMuted))
+				idx := ui.NewSignal(workcopyViewIndex(fc.Mode.Peek()))
+				ui.Watch(func() string { return fc.Mode.Get() }, func(mode, _ string) {
+					idx.Set(workcopyViewIndex(mode))
+				})
+				ant.Segmented(idx, []string{workcopyViewTree, workcopyViewFlat}, ant.AriaLabel("文件视图"),
+					ant.OnChange(func() {
+						if idx.Peek() == 1 {
+							fc.Mode.Set(workcopyViewFlat)
+						} else {
+							fc.Mode.Set(workcopyViewTree)
+						}
+					}))
+			})
+		})
+		ui.Show(func() bool { return len(files()) == 0 }, func() {
+			ant.Empty(ant.EmptyDescription(emptyText))
+		}, func() {
+			ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(8)).Children(func() {
+					ant.Empty(ant.EmptyDescription("没有匹配的文件"))
+					ant.Button("清除筛选", ant.ButtonText(), ant.Size(ant.Small), ant.OnClick(func() {
+						fc.Query.Set("")
+					}))
+				})
+			}, func() {
+				listPick := ui.NewSignal(sel.Peek())
+				list := ui.List(rows, func(r workRow) string { return r.Key }, func(r workRow, _ ui.ListRow) {
+					historyFileRow(a, r, fc)
+				})
+				list.Select(listPick)
+				list.RowHeight(28)
+				list.Label("变更文件")
+				list.SelectionColor(t.SurfacePressed).SelectionTextColor(t.Text)
+				list.RowStyle(s.Of(s.Direction(s.Horizontal), s.Padding(0, 10),
+					s.Hover(s.Background(t.SurfaceHover))))
+				list.Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1))
+				ui.Watch(func() string { return sel.Get() }, func(now, _ string) {
+					if listPick.Peek() != now {
+						listPick.Set(now)
+					}
+				})
+				ui.Watch(func() string { return listPick.Get() }, func(now, _ string) {
+					if now == "" {
+						return
+					}
+					if !historyFilePresent(files(), now) {
+						if previous := sel.Peek(); listPick.Peek() != previous {
+							listPick.Set(previous)
+						}
+						return
+					}
+					if now != sel.Peek() {
+						sel.Set(now)
+					}
+				})
+			})
+		})
+	})
+}
+
+func historyFileRow(a *app, r workRow, fc *historyFileControls) {
+	t := ui.Untrack(ui.Current().Theme)
+	if r.Kind == workFolder {
+		line := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(6),
+			s.Padding(0, float32(r.Depth*14)))
+		line.OnClick(func() { toggleHistoryFolder(fc.Collapsed, workFolderKey(GroupUnstaged, r.Folder)) })
+		line.Children(func() {
+			chevron := "▾"
+			if r.Collapsed {
+				chevron = "▸"
+			}
+			ui.Text(chevron).Style(s.FontSize(11), s.TextColor(t.TextMuted), s.Shrink(0))
+			ui.Text(r.Title).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(t.Text),
+				s.SingleLine(true), s.Grow(1))
+		})
+		return
+	}
+	c := r.Change
+	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(8),
+		s.Padding(0, float32(r.Depth*14))).Children(func() {
+		ui.Text(string(c.Status)).Style(s.FontSize(13), s.Font("monospace"),
+			s.TextColor(changeStatusTone(t, c.Status)), s.Shrink(0))
+		name := r.Title
+		if name == "" {
+			name = workPathLabel(c)
+		}
+		ui.Text(name).Style(s.Font("monospace"), s.FontSize(13), s.TextColor(t.Text),
+			s.SingleLine(true), s.Grow(1)).TruncateMiddle().Tooltip(workPathLabel(c))
+	})
+}
+
+// --- history context menu --------------------------------------------------
+
+const (
+	histMenuCheckout     = "checkout"
+	histMenuCreateBranch = "create-branch"
+	histMenuTag          = "tag"
+	histMenuMerge        = "merge"
+	histMenuRebase       = "rebase"
+	histMenuCherryPick   = "cherry-pick"
+	histMenuRevert       = "revert"
+	histMenuReset        = "reset"
+	histMenuCopyHash     = "copy-hash"
+	histMenuCopyMessage  = "copy-message"
+)
+
+type historyMenuItem struct {
+	ID        string
+	Label     string
+	Disabled  bool
+	Reason    string
+	Danger    bool
+	Separator bool
+}
+
+// historyMenuItems is the pure context-menu table of docs/interactions.md
+// §5.3 for a selected commit. Write actions share the busy/conflict gate;
+// copy actions stay available. The menu never offers stash-from-commit
+// because that capability is not implemented.
+func historyMenuItems(r CommitRow, m Meta, busy bool) []historyMenuItem {
+	if r.Uncommitted {
+		return nil
+	}
+	writeReason := ""
+	if busy {
+		writeReason = busyMenuReason(true)
+	} else if m.Ops != (OpsState{}) {
+		writeReason = "已有进行中的操作，请先继续或中止"
+	} else if metaHasUnresolvedConflicts(m) {
+		writeReason = "工作区还有未解决的冲突"
+	}
+	blocked := func(extra string) (bool, string) {
+		if writeReason != "" {
+			return true, writeReason
+		}
+		if extra != "" {
+			return true, extra
+		}
+		return false, ""
+	}
+	items := make([]historyMenuItem, 0, 13)
+	sameHead := r.Hash == m.Branch.OID
+	addWrite := func(id, label, extra, reason string, danger bool) {
+		disabled, why := blocked(extra)
+		if reason != "" && !disabled {
+			disabled, why = true, reason
+		}
+		items = append(items, historyMenuItem{ID: id, Label: label, Disabled: disabled, Reason: why, Danger: danger})
+	}
+	addWrite(histMenuCheckout, "检出此提交", "", boolReason(sameHead, "已经是当前提交"), false)
+	addWrite(histMenuCreateBranch, "从此提交创建分支…", "", "", false)
+	addWrite(histMenuTag, "为此提交创建标签…", "", "", false)
+	items = append(items, historyMenuItem{Separator: true})
+	addWrite(histMenuMerge, "合并到当前分支…", "", boolReason(m.Branch.Detached, "分离 HEAD 时无法合并到当前分支"), false)
+	addWrite(histMenuRebase, "将当前分支变基到所选提交…", "", boolReason(m.Branch.Detached, "分离 HEAD 时无法变基当前分支"), false)
+	addWrite(histMenuCherryPick, "拣选提交…", "", "", false)
+	addWrite(histMenuRevert, "回退提交…", "", boolReason(r.IsMerge || len(r.Parents) > 1, "暂不支持直接回退合并提交"), false)
+	addWrite(histMenuReset, "重置到该提交…", "", "", true)
+	items = append(items, historyMenuItem{Separator: true})
+	items = append(items,
+		historyMenuItem{ID: histMenuCopyHash, Label: "复制哈希"},
+		historyMenuItem{ID: histMenuCopyMessage, Label: "复制提交信息"},
+	)
+	return items
+}
+
+func boolReason(cond bool, reason string) string {
+	if cond {
+		return reason
+	}
+	return ""
+}
+
+func (a *app) buildHistoryMenu(meta *ui.Async[Meta], row CommitRow, m *ui.Menu) {
+	items := historyMenuItems(row, meta.Peek(), a.busyCount.Peek() > 0)
+	for _, it := range items {
+		if it.Separator {
+			m.Separator()
+			continue
+		}
+		item := m.Item(it.Label)
+		if it.Danger {
+			item.Danger()
+		}
+		if it.Disabled {
+			item.Disabled(true)
+			if it.Reason != "" {
+				item.Tooltip(it.Reason)
+			}
+		}
+		id := it.ID
+		item.OnClick(func() { a.runHistoryMenuItem(meta, row, id) })
+	}
+}
+
+func historyMenuCopyText(r CommitRow, id string) string {
+	switch id {
+	case histMenuCopyHash:
+		return r.Hash
+	case histMenuCopyMessage:
+		if strings.TrimSpace(r.Body) == "" {
+			return r.Subject
+		}
+		return r.Subject + "\n\n" + r.Body
+	}
+	return ""
+}
+
+func findHistoryMenuItem(items []historyMenuItem, id string) (historyMenuItem, bool) {
+	for _, it := range items {
+		if !it.Separator && it.ID == id {
+			return it, true
+		}
+	}
+	return historyMenuItem{}, false
+}
+
+func (a *app) runHistoryMenuItem(meta *ui.Async[Meta], row CommitRow, id string) {
+	m := meta.Peek()
+	// The menu was built from an earlier snapshot. Check the action against
+	// the current busy/ops/conflict state before opening a dialog or writing.
+	item, ok := findHistoryMenuItem(historyMenuItems(row, m, a.busyCount.Peek() > 0), id)
+	if !ok || item.Disabled {
+		return
+	}
+	switch id {
+	case histMenuCopyHash, histMenuCopyMessage:
+		a.copyText(historyMenuCopyText(row, id))
+	case histMenuCheckout:
+		a.confirmHistoryOp(m, histOpCheckout, row)
+	case histMenuCreateBranch:
+		a.openBranchDialogForCommit(row.Hash, row.Subject)
+	case histMenuTag:
+		a.openTagDialogForCommit(m, row)
+	case histMenuMerge:
+		a.confirmHistoryOp(m, histOpMerge, row)
+	case histMenuRebase:
+		a.confirmHistoryOp(m, histOpRebase, row)
+	case histMenuCherryPick:
+		a.confirmHistoryOp(m, histOpCherryPick, row)
+	case histMenuRevert:
+		a.confirmHistoryOp(m, histOpRevert, row)
+	case histMenuReset:
+		a.openHistoryReset(m, row)
+	}
 }
