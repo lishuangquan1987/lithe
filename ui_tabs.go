@@ -18,6 +18,11 @@ type tabUIState struct {
 	HistoryAuthor      string
 	HistoryAllBranches bool
 	LogLimit           int
+	SearchField        string
+	SearchText         string
+	SearchAllHistory   bool
+	SearchLimit        int
+	SearchSelected     string
 	SelectedCommit     string
 	SelectedWCFile     string
 	SelectedDetFile    string
@@ -42,6 +47,7 @@ type repoTab struct {
 func newTabUIState() tabUIState {
 	return tabUIState{
 		HistoryAllBranches: true, LogLimit: 400,
+		SearchField: "message", SearchLimit: 400,
 		WorkcopyFilter: workcopyFilterAll, WorkcopySort: workcopySortPath, WorkcopyViewMode: workcopyViewTree,
 		WorkcopyCollapsed: map[string]bool{},
 		SidebarCollapsed:  map[string]bool{},
@@ -73,6 +79,11 @@ func (a *app) currentTabUIState() tabUIState {
 		HistoryAuthor:      a.historyAuthor.Peek(),
 		HistoryAllBranches: a.historyAllBranches.Peek(),
 		LogLimit:           a.logLimit.Peek(),
+		SearchField:        a.search.field.Peek(),
+		SearchText:         a.search.text.Peek(),
+		SearchAllHistory:   a.search.allHistory.Peek(),
+		SearchLimit:        a.search.limit.Peek(),
+		SearchSelected:     a.search.selected.Peek(),
 		SelectedCommit:     a.selectedCommit.Peek(),
 		SelectedWCFile:     a.selectedWCFile.Peek(),
 		SelectedDetFile:    a.selectedDetFile.Peek(),
@@ -89,6 +100,7 @@ func (a *app) currentTabUIState() tabUIState {
 }
 
 func (a *app) applyTabUIState(st tabUIState) {
+	a.cancelSearchPending()
 	a.sidebarPick.Set(st.SidebarPick)
 	a.sidebarFilter.Set(st.SidebarFilter)
 	a.logQuery.Set(st.LogQuery)
@@ -99,6 +111,19 @@ func (a *app) applyTabUIState(st tabUIState) {
 		st.LogLimit = 400
 	}
 	a.logLimit.Set(st.LogLimit)
+	if st.SearchField == "" {
+		st.SearchField = "message"
+	}
+	if st.SearchLimit < 400 {
+		st.SearchLimit = 400
+	}
+	a.search.field.Set(st.SearchField)
+	a.search.text.Set(st.SearchText)
+	a.search.allHistory.Set(st.SearchAllHistory)
+	a.search.limit.Set(st.SearchLimit)
+	a.search.selected.Set(st.SearchSelected)
+	a.search.executed.Set(a.search.draft())
+	a.search.lastDraft = a.search.draft()
 	a.selectedCommit.Set(st.SelectedCommit)
 	a.selectedWCFile.Set(st.SelectedWCFile)
 	a.selectedDetFile.Set(st.SelectedDetFile)
@@ -255,10 +280,7 @@ func (a *app) activateTab(path string) {
 		return
 	}
 	a.saveActiveTabState()
-	if a.watchStop != nil {
-		a.watchStop()
-		a.watchStop = nil
-	}
+	a.stopWatcher()
 	if a.cancelRepo != nil {
 		a.cancelRepo()
 		a.cancelRepo = nil
@@ -283,7 +305,8 @@ func (a *app) activateTab(path string) {
 	a.tabToken++
 
 	if a.cfg.Watch.DebounceMs > 0 {
-		go a.startWatcher(ctx, gen, tab.Info)
+		seq := a.beginWatcherStart()
+		go a.startWatcher(ctx, gen, tab.Info, seq)
 	}
 	a.scheduler.Switch(gen)
 	if a.windowHidden {
@@ -334,10 +357,7 @@ func (a *app) closeRepo(path string) bool {
 	}
 	wasActive := a.repoPath.Peek() == key
 	if wasActive {
-		if a.watchStop != nil {
-			a.watchStop()
-			a.watchStop = nil
-		}
+		a.stopWatcher()
 		if a.cancelRepo != nil {
 			a.cancelRepo()
 			a.cancelRepo = nil

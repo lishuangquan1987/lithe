@@ -65,6 +65,14 @@ func (s *refreshScheduler) stopTimers() {
 	s.maxToken = 0
 }
 
+// SetTiming applies changed watcher debounce settings to future events. Any
+// pending timer belongs to the old timing and is discarded.
+func (s *refreshScheduler) SetTiming(debounce, maxWait time.Duration) {
+	s.stopTimers()
+	s.debounce = debounce
+	s.maxWait = maxWait
+}
+
 func (s *refreshScheduler) start(reason refreshReason) {
 	s.stopTimers()
 	s.inFlight = true

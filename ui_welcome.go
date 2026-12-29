@@ -89,7 +89,33 @@ func recentRepoRow(a *app, path string) {
 				ant.Spinner().Label("正在打开仓库")
 			})
 		})
+		pin := ant.Button("置顶", ant.ButtonText(), ant.AriaLabel("置顶最近仓库 "+path),
+			ant.OnClick(func() { a.pinRecentRepo(path) }))
+		pin.Disabled(func() bool {
+			recent := a.recentRepos.Get()
+			return a.openBusy.Get() || len(recent) == 0 || recent[0] == path
+		})
 		remove := ant.Button("移除", ant.ButtonText(), ant.OnClick(func() { a.forgetRecentRepo(path) }))
 		remove.Disabled(func() bool { return a.openBusy.Get() })
+	})
+	row.ContextMenu(func(m *ui.Menu) {
+		pinItem := m.Item("置顶")
+		if recent := a.recentRepos.Peek(); a.openBusy.Peek() || (len(recent) > 0 && recent[0] == path) {
+			pinItem.Disabled(true)
+		}
+		pinItem.OnClick(func() {
+			if !a.openBusy.Peek() {
+				a.pinRecentRepo(path)
+			}
+		})
+		removeItem := m.Item("移除")
+		if a.openBusy.Peek() {
+			removeItem.Disabled(true)
+		}
+		removeItem.OnClick(func() {
+			if !a.openBusy.Peek() {
+				a.forgetRecentRepo(path)
+			}
+		})
 	})
 }

@@ -40,7 +40,13 @@ func explainGitError(action string, err error, repoPath string) dialogSpec {
 	case ErrCanceled:
 		return dialogSpec{}
 	case ErrTimeout:
-		spec.Summary = fmt.Sprintf("操作超时（%d 秒）", int(networkTimeout/time.Second))
+		timeout := networkTimeout
+		if hasGE && ge.Timeout > 0 {
+			timeout = ge.Timeout
+		} else if hasGE && ge.Op == "clone" {
+			timeout = cloneTimeout
+		}
+		spec.Summary = fmt.Sprintf("操作超时（%d 秒）", int(timeout/time.Second))
 		spec.Next = "检查网络或稍后重试"
 	case ErrGitMissing:
 		spec.Summary = "未找到 git 命令，请安装 Git 2.30 或更新版本，并确认其在 PATH 中"

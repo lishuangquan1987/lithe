@@ -678,7 +678,17 @@ func historyDetailPane(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel]) {
 			ui.Loading(func() {
 				ant.Skeleton(ant.SkeletonRows(8), ant.SkeletonTitle(false))
 			}, func() {
-				historyDetailLoaded(a, log, row, detail)
+				historyDetailLoaded(a, row, detail, func(parent string) bool {
+					for _, cr := range log.Peek().Commits {
+						if cr.Hash == parent {
+							a.logQuery.Set("")
+							a.historyAuthor.Set("")
+							a.selectedCommit.Set(parent)
+							return true
+						}
+					}
+					return false
+				})
 			})
 		})
 	})
@@ -699,7 +709,7 @@ func historyDetailError(a *app, err error, reset func()) {
 
 type historyFileSelection struct{ Selected, Next string }
 
-func historyDetailLoaded(a *app, log *ui.Async[LogModel], row CommitRow, detail *ui.Async[CommitDetail]) {
+func historyDetailLoaded(a *app, row CommitRow, detail *ui.Async[CommitDetail], selectParent func(string) bool) {
 	ui.Watch(func() historyFileSelection {
 		d := detail.Get()
 		sel := a.selectedDetFile.Get()
@@ -726,13 +736,8 @@ func historyDetailLoaded(a *app, log *ui.Async[LogModel], row CommitRow, detail 
 							for _, p := range row.Parents {
 								parent := p
 								ant.Button(shortHashLabel(parent), ant.ButtonText(), ant.Size(ant.Small), ant.OnClick(func() {
-									for _, cr := range log.Peek().Commits {
-										if cr.Hash == parent {
-											a.logQuery.Set("")
-											a.historyAuthor.Set("")
-											a.selectedCommit.Set(parent)
-											return
-										}
+									if selectParent != nil && selectParent(parent) {
+										return
 									}
 									a.notifyInfo("父提交未加载")
 								}))

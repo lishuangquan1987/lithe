@@ -34,6 +34,8 @@ type appHooks struct {
 	loadCommitDetail     func(context.Context, *gitRunner, RepoInfo, Commit) (CommitDetail, error)
 	loadStashDetail      func(context.Context, *gitRunner, RepoInfo, Stash) (StashDetail, error)
 	verifyCommit         func(context.Context, *gitRunner, RepoInfo, string) error
+	searchAll            func(context.Context, *gitRunner, RepoInfo, SearchQuery, int, int) (SearchResult, error)
+	searchPaths          func(context.Context, *gitRunner, RepoInfo, []string, int) (map[string][]string, error)
 	loadFileDiff         func(context.Context, *gitRunner, RepoInfo, DiffRequest, int, int, *diffCache) (FileDiff, error)
 	continueOp           func(context.Context, *gitService, RepoInfo, string) error
 	abortOp              func(context.Context, *gitService, RepoInfo, string) error
@@ -44,6 +46,14 @@ type appHooks struct {
 	pullWithOptions      func(context.Context, *gitService, RepoInfo, PullRequest) error
 	pushWithOptions      func(context.Context, *gitService, RepoInfo, PushRequest) error
 	remoteURLs           func(context.Context, *gitRunner, RepoInfo) (map[string]string, error)
+	addRemote            func(context.Context, *gitService, RepoInfo, string, string) error
+	removeRemote         func(context.Context, *gitService, RepoInfo, string) error
+	loadGitFlowConfig    func(context.Context, *gitRunner, RepoInfo) (GitFlowConfig, error)
+	initGitFlow          func(context.Context, *gitService, RepoInfo, GitFlowConfig) error
+	startGitFlow         func(context.Context, *gitService, RepoInfo, GitFlowConfig, GitFlowKind, string) error
+	finishGitFlow        func(context.Context, *gitService, RepoInfo, GitFlowConfig, GitFlowKind, string) error
+	cloneRepo            func(context.Context, *gitRunner, CloneRequest, func(string)) (RepoInfo, error)
+	probeCloneSource     func(context.Context, *gitRunner, string) ([]string, error)
 	mergeWithOptions     func(context.Context, *gitService, RepoInfo, string, MergeOptions) error
 	stashPush            func(context.Context, *gitService, RepoInfo, StashOptions) error
 	createBranchEx       func(context.Context, *gitService, RepoInfo, string, string, bool) error
@@ -70,6 +80,8 @@ func defaultAppHooks() appHooks {
 		loadCommitDetail:   loadCommitDetail,
 		loadStashDetail:    loadStashDetail,
 		verifyCommit:       verifyCommitObject,
+		searchAll:          loadSearchAll,
+		searchPaths:        loadSearchPaths,
 		loadFileDiff:       loadFileDiff,
 		continueOp: func(ctx context.Context, svc *gitService, rr RepoInfo, op string) error {
 			return svc.ContinueOp(ctx, rr, op)
@@ -97,6 +109,30 @@ func defaultAppHooks() appHooks {
 		},
 		remoteURLs: func(ctx context.Context, g *gitRunner, rr RepoInfo) (map[string]string, error) {
 			return newGitService(g).RemoteURLs(ctx, rr)
+		},
+		addRemote: func(ctx context.Context, svc *gitService, rr RepoInfo, name, url string) error {
+			return svc.AddRemote(ctx, rr, name, url)
+		},
+		removeRemote: func(ctx context.Context, svc *gitService, rr RepoInfo, name string) error {
+			return svc.RemoveRemote(ctx, rr, name)
+		},
+		loadGitFlowConfig: func(ctx context.Context, g *gitRunner, rr RepoInfo) (GitFlowConfig, error) {
+			return newGitService(g).ReadGitFlowConfig(ctx, rr)
+		},
+		initGitFlow: func(ctx context.Context, svc *gitService, rr RepoInfo, cfg GitFlowConfig) error {
+			return svc.InitGitFlow(ctx, rr, cfg)
+		},
+		startGitFlow: func(ctx context.Context, svc *gitService, rr RepoInfo, cfg GitFlowConfig, kind GitFlowKind, suffix string) error {
+			return svc.StartGitFlow(ctx, rr, cfg, kind, suffix)
+		},
+		finishGitFlow: func(ctx context.Context, svc *gitService, rr RepoInfo, cfg GitFlowConfig, kind GitFlowKind, branch string) error {
+			return svc.FinishGitFlow(ctx, rr, cfg, kind, branch)
+		},
+		cloneRepo: func(ctx context.Context, g *gitRunner, req CloneRequest, onProgress func(string)) (RepoInfo, error) {
+			return cloneGitRepository(ctx, g, req, onProgress)
+		},
+		probeCloneSource: func(ctx context.Context, g *gitRunner, url string) ([]string, error) {
+			return probeCloneSource(ctx, g, url)
 		},
 		mergeWithOptions: func(ctx context.Context, svc *gitService, rr RepoInfo, rev string, o MergeOptions) error {
 			return svc.Merge(ctx, rr, rev, o)
@@ -212,6 +248,7 @@ type app struct {
 	historyOrder       *ui.Signal[HistoryOrder]
 	historyAuthor      *ui.Signal[string]
 	logLimit           *ui.Signal[int]
+	search             *searchViewState
 	selectedCommit     *ui.Signal[string]
 	selectedText       *ui.Signal[string]
 	selectedWCFile     *ui.Signal[string]
@@ -234,6 +271,7 @@ type app struct {
 	errorDialog        *ui.Signal[dialogSpec]
 	lastNotice         *ui.Signal[string]
 	watchStop          func()
+	watchSeq           int
 	openSeq            int
 	activeWrite        bool
 	tabs               map[string]*repoTab
@@ -341,6 +379,7 @@ func newApp(cfg Config, saver *configSaver, runner *gitRunner, svc *gitService, 
 	a.historyOrder = ui.NewSignal(historyOrderFromConfig(cfg.HistoryOrder))
 	a.historyAuthor = ui.NewSignal("")
 	a.logLimit = ui.NewSignal(400)
+	a.search = newSearchViewState()
 	a.selectedCommit = ui.NewSignal("")
 	a.selectedText = ui.NewSignal("")
 	a.selectedWCFile = ui.NewSignal("")
@@ -416,10 +455,7 @@ func (a *app) start() {
 }
 
 func (a *app) shutdown() {
-	if a.watchStop != nil {
-		a.watchStop()
-		a.watchStop = nil
-	}
+	a.stopWatcher()
 	if a.cancelRepo != nil {
 		a.cancelRepo()
 		a.cancelRepo = nil
@@ -484,6 +520,35 @@ func removeRecentRepo(cfg Config, root string) Config {
 	return cfg
 }
 
+// moveRecentRepoToFront pins an existing recent repository without changing
+// which repository the next launch restores.
+func moveRecentRepoToFront(cfg Config, root string) Config {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return cfg
+	}
+	root = filepath.Clean(root)
+	found := false
+	for _, repo := range cfg.RecentRepos {
+		if filepath.Clean(strings.TrimSpace(repo)) == root {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return cfg
+	}
+	recent := make([]string, 0, len(cfg.RecentRepos)+1)
+	recent = append(recent, root)
+	for _, repo := range cfg.RecentRepos {
+		if filepath.Clean(strings.TrimSpace(repo)) != root {
+			recent = append(recent, repo)
+		}
+	}
+	cfg.RecentRepos = cleanRecentRepos(recent)
+	return cfg
+}
+
 func (a *app) saveConfig(cfg Config) {
 	a.cfg = cfg
 	if a.persist != nil {
@@ -504,6 +569,12 @@ func (a *app) forgetRecentRepo(root string) {
 		a.cfg = cfg
 		return
 	}
+	a.saveConfig(cfg)
+}
+
+func (a *app) pinRecentRepo(root string) {
+	cfg := moveRecentRepoToFront(a.cfg, root)
+	a.recentRepos.Set(append([]string{}, cfg.RecentRepos...))
 	a.saveConfig(cfg)
 }
 
@@ -628,7 +699,22 @@ func (a *app) finishOpen(seq int, path string, restore bool, rr RepoInfo, err er
 	a.afterOpenAttempt(restore)
 }
 
-func (a *app) startWatcher(ctx context.Context, gen int, rr RepoInfo) {
+// beginWatcherStart reserves a generation token before the hook runs in its
+// goroutine. A stop or newer start invalidates any late post from an old one.
+func (a *app) beginWatcherStart() int {
+	a.watchSeq++
+	return a.watchSeq
+}
+
+func (a *app) stopWatcher() {
+	a.watchSeq++
+	if a.watchStop != nil {
+		a.watchStop()
+		a.watchStop = nil
+	}
+}
+
+func (a *app) startWatcher(ctx context.Context, gen int, rr RepoInfo, seq int) {
 	onChange := func() {
 		a.post(func() {
 			if a.repoGen.Peek() != gen {
@@ -640,7 +726,8 @@ func (a *app) startWatcher(ctx context.Context, gen int, rr RepoInfo) {
 	var unavailableOnce bool
 	onUnavailable := func(error) {
 		a.post(func() {
-			if a.repoGen.Peek() != gen || unavailableOnce {
+			if a.repoGen.Peek() != gen || ctx.Err() != nil ||
+				seq != a.watchSeq || a.cfg.Watch.DebounceMs <= 0 || unavailableOnce {
 				return
 			}
 			unavailableOnce = true
@@ -653,7 +740,8 @@ func (a *app) startWatcher(ctx context.Context, gen int, rr RepoInfo) {
 		return
 	}
 	a.post(func() {
-		if a.repoGen.Peek() != gen || ctx.Err() != nil {
+		if a.repoGen.Peek() != gen || ctx.Err() != nil ||
+			seq != a.watchSeq || a.cfg.Watch.DebounceMs <= 0 {
 			if stop != nil {
 				stop()
 			}
@@ -1010,6 +1098,18 @@ func writeActionName(op string) string {
 		return "删除贮藏"
 	case "init":
 		return "初始化仓库"
+	case "clone":
+		return "克隆仓库"
+	case "remote-add":
+		return "添加远端"
+	case "remote-remove":
+		return "移除远端"
+	case "gitflow-init":
+		return "初始化 Git Flow"
+	case "gitflow-start":
+		return "创建 Git Flow 分支"
+	case "gitflow-finish":
+		return "完成 Git Flow 分支"
 	case "hunk-stage":
 		return "暂存差异块"
 	case "hunk-unstage":
@@ -1039,6 +1139,14 @@ func (a *app) runWriteResult(op, label string, network bool, onResult func(err e
 }
 
 func (a *app) runWriteWithResult(op, label string, network bool, onSuccess func(), onResult func(error, bool), fn func(context.Context) error) {
+	a.runWriteWithTimeout(op, label, network, networkTimeout, onSuccess, onResult, fn)
+}
+
+// runWriteWithTimeout is runWriteWithResult for operations with their own
+// deadline, such as the 600 s clone. A network timeout remains cancelable
+// through a.cancelNetwork and has no other special path.
+func (a *app) runWriteWithTimeout(op, label string, network bool, timeout time.Duration,
+	onSuccess func(), onResult func(error, bool), fn func(context.Context) error) {
 	if a.busyCount.Peek() > 0 {
 		return
 	}
@@ -1059,7 +1167,10 @@ func (a *app) runWriteWithResult(op, label string, network bool, onSuccess func(
 
 	ctx := base
 	if network {
-		nctx, cancel := context.WithTimeout(base, networkTimeout)
+		if timeout <= 0 {
+			timeout = networkTimeout
+		}
+		nctx, cancel := context.WithTimeout(base, timeout)
 		ctx = nctx
 		a.cancelNetwork = cancel
 	}

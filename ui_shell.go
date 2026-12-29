@@ -625,8 +625,17 @@ func (a *app) openExplorerRepo(m Meta) {
 	if m.Repo.Root == "" {
 		return
 	}
-	if err := openPathFunc(m.Repo.Root); err != nil {
+	if err := openExplorerFunc(m.Repo.Root); err != nil {
 		a.notifyInfo("无法打开资源管理器：" + firstLine(err.Error()))
+	}
+}
+
+func (a *app) openTerminalAtRepo(root string) {
+	if root == "" {
+		return
+	}
+	if err := openTerminalFunc(root); err != nil {
+		a.notifyInfo("无法打开终端：" + firstLine(err.Error()))
 	}
 }
 
@@ -958,7 +967,7 @@ func (a *app) mainPane(meta *ui.Async[Meta], pick *ui.Memo[string]) {
 		workingCopyView(a, meta)
 	}, func() {
 		ui.Show(func() bool { return pick.Get() == "search" }, func() {
-			searchLandingView(a, meta)
+			searchView(a, meta)
 		}, func() {
 			ui.Show(func() bool { return strings.HasPrefix(pick.Get(), "st:") }, func() {
 				ui.DynamicOn(func() string { return stashViewKey(meta.Get(), pick.Get()) }, func(key string) {
@@ -968,17 +977,6 @@ func (a *app) mainPane(meta *ui.Async[Meta], pick *ui.Memo[string]) {
 				historyView(a, meta)
 			})
 		})
-	})
-}
-
-// searchLandingView is the real Search destination while the full history
-// query UI is delivered by its own task. It never presents dead controls.
-func searchLandingView(a *app, meta *ui.Async[Meta]) {
-	t := ui.Untrack(ui.Current().Theme)
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Gap(6)).Children(func() {
-		ui.Text("Search").Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(t.Text))
-		ui.Text("提交搜索按消息、作者、哈希与路径查找；完整查询界面尚未接入。此仓库的侧栏仍可浏览引用。").
-			Style(s.FontSize(13), s.TextColor(t.TextMuted), s.Width(s.Fill))
 	})
 }
 

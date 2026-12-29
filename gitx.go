@@ -26,6 +26,7 @@ const (
 	readTimeout       = 10 * time.Second
 	localWriteTimeout = 300 * time.Second
 	networkTimeout    = 120 * time.Second
+	cloneTimeout      = 600 * time.Second
 	maxDiagnostic     = 64 << 10
 	maxStructuredOut  = 16 << 20
 )
@@ -38,10 +39,11 @@ type gitRequest struct {
 	Stdin       []byte
 	OutputLimit int
 	Timeout     time.Duration
-	// NoLiteralPathspec is used only by stash --include-untracked/--all/--keep-index
-	// with no paths: Git's stash leaves untracked entries out or fails with its
-	// internal pathspec when literal mode is forced without a pathspec. With any
-	// user path, literal mode stays enabled.
+	// NoLiteralPathspec clears GIT_LITERAL_PATHSPECS for the few requests that
+	// supply their own pathspec rules: stash --include-untracked/--all/
+	// --keep-index with no paths (Git rejects its internal pathspec in forced
+	// literal mode) and Search's explicit :(literal,icase) path. User paths
+	// normally stay in literal mode.
 	NoLiteralPathspec bool
 }
 
@@ -229,6 +231,9 @@ func (g *gitRunner) run(ctx context.Context, req gitRequest) (gitOutput, error) 
 
 	ge := classifyGitError(req.Op, stderrText, exitCode, ctxErr)
 	ge.Args = args
+	if ge.Kind == ErrTimeout {
+		ge.Timeout = timeout
+	}
 	if ge.Kind == ErrGit && ctxErr == nil && stderrText == "" && !isExitErr {
 		ge.Stderr = redactSecrets(runErr.Error())
 	}
@@ -242,6 +247,31 @@ func (g *gitRunner) read(ctx context.Context, dir, op string, limit int, args ..
 		Kind:        kindRead,
 		Args:        args,
 		OutputLimit: limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if out.Truncated {
+		return nil, &GitError{
+			Kind:     ErrGit,
+			Op:       op,
+			ExitCode: -1,
+			Stderr:   "git 输出超过 16 MiB",
+		}
+	}
+	return out.Data, nil
+}
+
+// readWithoutLiteralPathspec lets a read pass an explicit pathspec magic such
+// as :(literal,icase). Git rejects that magic while GIT_LITERAL_PATHSPECS=1.
+func (g *gitRunner) readWithoutLiteralPathspec(ctx context.Context, dir, op string, limit int, args ...string) ([]byte, error) {
+	out, err := g.run(ctx, gitRequest{
+		Dir:               dir,
+		Op:                op,
+		Kind:              kindRead,
+		Args:              args,
+		OutputLimit:       limit,
+		NoLiteralPathspec: true,
 	})
 	if err != nil {
 		return nil, err
@@ -424,7 +454,7 @@ func extractLockPath(stderr string) string {
 
 func isConflictGitOp(op string) bool {
 	op = strings.ToLower(strings.TrimSpace(op))
-	for _, name := range []string{"merge", "rebase", "cherry-pick", "revert", "pull", "stash-apply", "stash-pop"} {
+	for _, name := range []string{"merge", "rebase", "cherry-pick", "revert", "pull", "stash-apply", "stash-pop", "gitflow-finish"} {
 		if op == name || strings.HasPrefix(op, name+" ") ||
 			strings.HasPrefix(op, name+"-") || strings.HasPrefix(op, name+"_") {
 			return true

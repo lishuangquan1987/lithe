@@ -50,6 +50,10 @@ type dialogController struct {
 	merge      *mergeDialogState
 	stash      *stashDialogState
 	discardDlg *discardDialogState
+	remote     *remoteManagerState
+	settings   *settingsDialogState
+	gitFlow    *gitFlowDialogState
+	clone      *cloneDialogState
 }
 
 type branchDialogState struct {
@@ -154,6 +158,10 @@ func newDialogController(a *app) *dialogController {
 		merge:      newMergeDialogState(),
 		stash:      newStashDialogState(),
 		discardDlg: newDiscardDialogState(),
+		remote:     newRemoteManagerState(),
+		settings:   newSettingsDialogState(),
+		gitFlow:    newGitFlowDialogState(),
+		clone:      newCloneDialogState(),
 	}
 }
 
@@ -1063,6 +1071,10 @@ func (a *app) mountDialogs() {
 	a.mountMergeDialog()
 	a.mountStashDialog()
 	a.mountDiscardDialog()
+	a.mountRemoteManager()
+	a.mountSettingsDialog()
+	a.mountGitFlowDialog()
+	a.mountCloneDialog()
 }
 
 func init() {
@@ -1079,6 +1091,8 @@ func init() {
 	// hook variables after init.
 	openPathFunc = platformOpenPath
 	revealPathFunc = platformRevealPath
+	openTerminalFunc = platformOpenTerminal
+	openExplorerFunc = platformOpenExplorer
 
 	parityDialogs.Pull = openPullDialog
 	parityDialogs.Push = openPushDialog
@@ -1087,4 +1101,9 @@ func init() {
 	parityDialogs.Stash = openStashDialog
 	parityDialogs.Discard = openDiscardDialog
 	parityDialogs.Tag = openTagDialog
+	parityDialogs.Remote = openRemoteManager
+	parityDialogs.Settings = openSettingsDialog
+	parityDialogs.GitFlow = openGitFlowDialog
+	parityDialogs.Clone = openCloneDialog
+	openTerminalRepo = func(a *app, root string) { a.openTerminalAtRepo(root) }
 }

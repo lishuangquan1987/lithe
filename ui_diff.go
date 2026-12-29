@@ -150,8 +150,10 @@ func openWorktreeAllowed(req DiffRequest, d FileDiff) bool {
 
 // Packages behind the two local file actions are replaceable in tests.
 var (
-	openPathFunc   = mygo.Shell.OpenPath
-	revealPathFunc = mygo.Shell.RevealItem
+	openPathFunc     = mygo.Shell.OpenPath
+	revealPathFunc   = mygo.Shell.RevealItem
+	openTerminalFunc = platformOpenTerminal
+	openExplorerFunc = platformOpenExplorer
 )
 
 func (a *app) runWorktreeAction(action, rel string, fn func(string) error) {

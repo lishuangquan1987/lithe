@@ -866,7 +866,7 @@ git push
 **文件：** 新 `ui_search.go`、`ui_settings.go`、`ui_remote.go`、`ui_gitflow.go`（或
 等价小文件）；`ui_welcome.go`、`ui_dialogs.go`、`app.go`、对应测试。
 
-- [ ] **步骤 1：Search 视图**
+- [x] **步骤 1：Search 视图**
   新搜索 view：字段/范围（当前已加载或全部历史）、取消/加载/空态；
   纯函数 `searchCommits(rows []CommitRow, q SearchQuery) []Commit` 对已加载
   message/author/hash/path 大小写不敏感匹配；打开命中提交详情和对应文件 diff。
@@ -886,24 +886,24 @@ git push
   - 测试 `TestSearch...` 含无命中、大小写、regex 特殊字符、hash 唯一/歧义、
     path、自身文件路径之外不接受 `..`、跨 repo 丢弃晚到结果、查看 diff 的
     导航、取消。不要将引用过滤框当提交搜索。
-- [ ] **步骤 2：远端与设置**
+- [x] **步骤 2：远端与设置**
   远端管理面板：remote/URL 表格、添加/删除 remote（实际 git remote add/remove
   且不删本地分支），空态；测试真实 remote 仓库。设置对话框：主题、diff 布局、
   watch 去抖/最大等待、最近仓库移除/置顶；保存经 `saveConfig` 原子持久化，
   非法输入 inline 反馈。系统实时主题仍不做轮询；不得放空开关。
-- [ ] **步骤 3：终端/资源管理器与 Git Flow**
+- [x] **步骤 3：终端/资源管理器与 Git Flow**
   `platform_*` 增加打开终端的可注入函数；点击在仓库根启动，测试替换 hook
   不启动真实终端。Git Flow 对话框/操作：初始化 master/develop 标识与命名前缀
   （按实际仓库状态默认/可编辑），feature/release/hotfix 的 start/finish 用真实
   `git switch -c`/merge/tag/delete；所有分支前缀字符串校验，finish 完成后刷新；
   未初始化仓库通过初始化流。每条流程写真实 git 集成测试。不可用/前置不足时
   禁用并显示原因，绝不空按钮。
-- [ ] **步骤 4：克隆/新建、欢迎页与仓库管理**
+- [x] **步骤 4：克隆/新建、欢迎页与仓库管理**
   克隆对话框（URL、目标目录、可选目录名、来源验证）；进度输出与取消映射
   `git clone --progress` 并接入网络取消；成功加入页签/最近；失败不声称成功。
   Welcome 的打开/初始化/克隆入口与最近仓库移除/置顶；`关闭页签` 与配置
   留存的页签路径冲突处理。测试真实本地 bare 仓库 clone 到临时目录。
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
 ```powershell
 go test -run 'Test(Search|Remote|Settings|Terminal|GitFlow|Clone|Welcome)' -count=1 -timeout 10m .

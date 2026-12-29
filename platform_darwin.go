@@ -13,3 +13,11 @@ func platformOpenPath(abs string) error {
 func platformRevealPath(abs string) error {
 	return exec.Command("open", "-R", abs).Run()
 }
+
+func platformOpenTerminal(dir string) error {
+	return exec.Command("open", "-a", "Terminal", dir).Run()
+}
+
+func platformOpenExplorer(dir string) error {
+	return exec.Command("open", dir).Run()
+}

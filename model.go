@@ -124,6 +124,9 @@ type Commit struct {
 	Subject        string
 	Body           string
 	Decorations    []Decoration
+	// Paths is a search-only index of changed paths, filled by the Search
+	// view for already-loaded History rows. Regular log reads leave it nil.
+	Paths []string
 }
 
 type LaneSlot struct {
@@ -236,6 +239,9 @@ type GitError struct {
 	Stderr   string
 	LockPath string
 	Version  string
+	// Timeout is the deadline that expired for an ErrTimeout. Zero lets the
+	// message fall back to the ordinary network timeout for legacy errors.
+	Timeout time.Duration
 }
 
 func (e *GitError) Error() string {

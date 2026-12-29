@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -231,4 +232,76 @@ func TestWelcomeChooseCancelIsNoOp(t *testing.T) {
 	if calls.Load() != 0 || a.openBusy.Peek() {
 		t.Fatal("cancelled directory chooser started an open")
 	}
+}
+
+func TestWelcomeRecentPinMovesToFrontWithoutChangingLastRepo(t *testing.T) {
+	dir := t.TempDir()
+	pa := filepath.Join(dir, "a")
+	pb := filepath.Join(dir, "b")
+	cfg := appTestConfig()
+	cfg.RecentRepos = []string{pa, pb}
+	cfg.LastRepo = pa
+	a, _ := newViewTestApp(cfg)
+	tt := ui.NewTester(a.view, 900, 600)
+	t.Cleanup(tt.Close)
+
+	clickRoleButton(t, tt, "置顶最近仓库 "+pb)
+	waitTesterUntil(t, tt, "recent pinned", func() bool {
+		recent := a.recentRepos.Peek()
+		return len(recent) == 2 && recent[0] == pb && recent[1] == pa
+	})
+	if a.cfg.LastRepo != pa {
+		t.Fatalf("welcome pin changed LastRepo for next launch: %q", a.cfg.LastRepo)
+	}
+	if a.repoPath.Peek() != "" || a.openBusy.Peek() {
+		t.Fatal("pinning a recent repo opened it")
+	}
+	if !anyDisabledButton(tt, "置顶最近仓库 "+pb) {
+		t.Fatal("already-first recent repo should not be pinnable again")
+	}
+}
+
+func TestWelcomeCloneEntryOpensRealDialog(t *testing.T) {
+	a, _ := newViewTestApp(appTestConfig())
+	tt := ui.NewTester(a.view, 900, 600)
+	t.Cleanup(tt.Close)
+	waitTesterUntil(t, tt, "welcome", func() bool { return tt.HasText("克隆仓库…") })
+	if parityDialogs.Clone == nil {
+		t.Fatal("clone dialog hook not wired at startup")
+	}
+	info, ok := tt.AccessByRole(ui.RoleButton, "克隆仓库…")
+	if !ok || info.Disabled {
+		t.Fatalf("welcome clone entry is unavailable: ok=%v info=%+v", ok, info)
+	}
+	if err := tt.Click("克隆仓库…"); err != nil {
+		t.Fatalf("click welcome clone: %v", err)
+	}
+	waitTesterUntil(t, tt, "clone dialog", func() bool {
+		return a.dialogs().clone.open.Peek() && tt.HasText("来源 URL")
+	})
+}
+
+func TestWelcomeRecentContextMenuPin(t *testing.T) {
+	dir := t.TempDir()
+	pa := filepath.Join(dir, "a")
+	pb := filepath.Join(dir, "b")
+	cfg := appTestConfig()
+	cfg.RecentRepos = []string{pa, pb}
+	a, _ := newViewTestApp(cfg)
+	tt := ui.NewTester(a.view, 900, 600)
+	t.Cleanup(tt.Close)
+	if err := tt.RightClick(middleEllipsis(pb, 72)); err != nil {
+		t.Fatalf("right-click recent row: %v", err)
+	}
+	labels := tt.Menu()
+	if !slices.Contains(labels, "置顶") || !slices.Contains(labels, "移除") {
+		t.Fatalf("recent context menu labels = %v", labels)
+	}
+	if err := tt.ChooseMenuItem("置顶"); err != nil {
+		t.Fatalf("click context pin: %v", err)
+	}
+	waitTesterUntil(t, tt, "recent pinned from context menu", func() bool {
+		recent := a.recentRepos.Peek()
+		return len(recent) == 2 && recent[0] == pb
+	})
 }

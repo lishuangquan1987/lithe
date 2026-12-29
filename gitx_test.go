@@ -241,6 +241,11 @@ func main() {
 			}
 		}
 		os.Exit(code)
+	case mode == "clone" && os.Getenv("LITHE_GITX_CLONE_STDERR") == "tail":
+		n, _ := strconv.Atoi(os.Getenv("LITHE_GITX_CLONE_STDERR_BYTES"))
+		writeN(os.Stderr, n)
+		fmt.Fprint(os.Stderr, os.Getenv("LITHE_GITX_CLONE_FATAL"))
+		os.Exit(1)
 	case mode == "all-args":
 		io.WriteString(os.Stdout, strings.Join(args, "\x00"))
 	default:
