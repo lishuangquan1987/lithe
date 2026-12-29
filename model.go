@@ -275,12 +275,13 @@ type DiffHunk struct {
 	Header      string // "@@ -a,b +c,d @@ ..."
 	Lines       []DiffHunkLine
 	Patch       string // Header and Lines verbatim, for git apply stdin
-	Fingerprint string // SHA-256 of Patch; stale-hunk check uses this, not an index
+	Fingerprint string // binds the whole patch digest and this hunk's Patch
 }
 
 type DiffPatch struct {
 	Header          string
 	Hunks           []DiffHunk
+	Digest          string // SHA-256 of the raw unified diff the hunks came from
 	UnsupportedNote string // binary / untracked / too large; empty when actionable
 }
 

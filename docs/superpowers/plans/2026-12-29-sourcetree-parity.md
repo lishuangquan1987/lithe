@@ -107,7 +107,7 @@ type DiffHunk struct {
 	Header      string // "@@ -a,b +c,d @@ ..."
 	Lines       []DiffHunkLine
 	Patch       string // Header and Lines verbatim, for git apply stdin
-	Fingerprint string // SHA-256 of Patch；应用时用于拒绝 stale hunk
+	Fingerprint string // binds the full patch digest and this hunk's Patch
 }
 
 type DiffPatch struct {
@@ -319,21 +319,23 @@ func loadDiffPatch(ctx context.Context, g *gitRunner, rr RepoInfo,
 	req DiffRequest) (DiffPatch, error)
 func parseDiffPatch(raw []byte) (DiffPatch, error)
 func hunkPatchByFingerprint(doc DiffPatch, fingerprint string) ([]byte, error)
-func hunkFingerprint(hunk DiffHunk) string
+func hunkFingerprintFor(docDigest, patch string) string
 ```
 
 实现把原始 patch 放在 `DiffPatch.Header` 与各 `DiffHunk.Patch` 中，不额外
 返回一整份原始字节，保持公共签名最小。
 
-- [ ] **步骤 1：先写真实补丁解析测试**
+- [x] **步骤 1：先写真实补丁解析测试**
   用一段含两个 hunk、`\ No newline at end of file`、空上下文行和中文文件名的
   unified diff 文本，断言：Header 含 `diff --git`/`---`/`+++`；每个 hunk 的
   `Header` 是 `@@ … @@` 行；`Lines` 逐字保留首字符；`Patch` 可再加 Header 拼回
-  原 patch；非法 hunk 返回 error 而非 panic。每个 `Fingerprint` 是 `Patch` 的
-  SHA-256 hex；同 doc 内不能出现同指纹的多个 hunk（若出现，解析报错而不是任选）。
+  原 patch；非法 hunk 返回 error 而非 panic。`DiffPatch.Digest` 是原始 diff 的
+  SHA-256；每个 `Fingerprint` 是 `Digest + NUL + hunk.Patch` 的 SHA-256 hex。
+  **任何 hunk/文件头变化都会让旧指纹全部失效**（同 doc 内不能出现同指纹的多个
+  hunk；若出现，解析报错而不是任选）。
   二进制无 `@@` 且含 `Binary files` → `UnsupportedNote` 非空；untracked 请求
   不尝试 hunk。
-- [ ] **步骤 2：实现 `loadDiffPatch`（只文本，有界）**
+- [x] **步骤 2：实现 `loadDiffPatch`（只文本，有界）**
   - 统一用现有 diff 安全参数并补全：`git diff --no-color --no-ext-diff
     --no-textconv --src-prefix=a/ --dst-prefix=b/ --unified=3 [--cached] -- <path(s)>`。
     `--no-textconv` 与禁外部程序是硬规则；固定 a/b prefix 防止用户配置改变补丁
@@ -349,7 +351,7 @@ func hunkFingerprint(hunk DiffHunk) string
     处理截断：截断时 `UnsupportedNote` 说明不能做 hunk 操作。
   - 解析只依赖 patch 文本，不再重新计算 old/new；与 `loadFileDiff` 的 2 MiB
     安全限制一致。任何 hunk 解析失败都返回错误。
-- [ ] **步骤 3：`gitService.ApplyHunk` 在写队列内重取并应用**
+- [x] **步骤 3：`gitService.ApplyHunk` 在写队列内重取并应用**
 
 ```go
 func (s *gitService) ApplyHunk(ctx context.Context, rr RepoInfo,
@@ -359,13 +361,13 @@ func (s *gitService) ApplyHunk(ctx context.Context, rr RepoInfo,
   规则：HunkStage 仅 DiffUnstaged、执行 `git apply --cached`；HunkUnstage 仅
   DiffStaged、执行 `git apply --cached --reverse`；HunkDiscard 仅 DiffUnstaged、
   执行 `git apply --reverse`（不加 `--cached`）。调用前在队列内重新
-  `loadDiffPatch`，**用 `hunkFingerprint` 精确查找**用户在界面上看到的那一块：
+  `loadDiffPatch`，**用 `hunkFingerprintFor(doc.Digest, h.Patch)` 精确查找**用户在界面上看到的那一块：
   对当前 doc 的每个 hunk 重算指纹，必须恰好一个匹配才取它，并以该当前补丁构造
   patch；不按 index 取块。若找不到/不唯一，返回可读 `GitError`（不应用 stale
   patch），UI 刷新后让用户重新选择。`hunkPatchByFingerprint` = Header + 匹配
   当前 hunk 原文并确保结束 `\n`；stdin 传给 `localWrite`。丢弃的工作区变更只能
   用 `HunkDiscard`，由对话框确认后调用；对已更改/同索引换块必须实际失败。
-- [ ] **步骤 4：真实 git 集成测试**
+- [x] **步骤 4：真实 git 集成测试**
   `TestHunkStageDiscardAndUnstage`：临时仓库有一个已跟踪文件、两个分离改动
   hunk；`HunkStage` 后 `git diff --cached` 仅含该 hunk、工作区仍含另一个；
   `HunkUnstage` 恢复该 hunk 到未暂存；`HunkDiscard` 只撤销目标 hunk 的工作区
@@ -376,12 +378,12 @@ func (s *gitService) ApplyHunk(ctx context.Context, rr RepoInfo,
   重命名/复制的实际补丁行为也写一条真实测试决定是否开放按钮。
   `TestLoadDiffPatchUntrackedHasNoHunkActions` 覆盖整文件暂存替代路径；
   `TestDiffPatchDisablesTextconv` 覆盖 `--no-textconv`。
-- [ ] **步骤 5：app async hook 与测试**
+- [x] **步骤 5：app async hook 与测试**
   `appHooks` 增 `loadDiffPatch`（默认 `loadDiffPatch`），键包含 RepoGen/Rev/
   Request；`ui_diff.go` 新 hunk 数据异步只在 diff pane 内创建。不改变
   `loadFileDiff` 的既有 2 MiB 缓存语义。视图测试用 fake hook 断言 hunk 按钮调用
   了正确的 action/fingerprint（不是 index）且 `Untracked()`/`StaticEffects()` 为空。
-- [ ] **步骤 6：运行并提交**
+- [x] **步骤 6：运行并提交**
 
 ```powershell
 go test -run 'Test(Hunk|LoadDiffPatch|ApplyHunk|DiffPatch)' -count=1 -timeout 6m .

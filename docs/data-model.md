@@ -335,10 +335,12 @@ type FileDiff struct {
 
 **SourceTree parity 的 hunk 数据**（计划任务 2/4）：`loadDiffPatch` 读取受
 `--no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ --unified=3` 保护的
-文本 unified diff，`DiffPatch{Header, Hunks, UnsupportedNote}`；每个
-`DiffHunk{Header, Lines, Patch, Fingerprint}` 保留原文并用 Patch 的 SHA-256 指纹
-识别，UI 提交的是指纹而不是可变 index。`ApplyHunk` 在写队列内重取当前 diff，
-指纹缺失/不唯一即失败。支持范围与暂不开放的重命名/复制边界见交互规格 §4.2。
+文本 unified diff，`DiffPatch{Header, Hunks, Digest, UnsupportedNote}`；`Digest`
+是原始 unified diff 的 SHA-256。每个 `DiffHunk{Header, Lines, Patch, Fingerprint}`
+保留原文；`Fingerprint` 绑定整份原文的 Digest 与该 hunk 的 Patch（任何 hunk 或
+文件头变化都会让旧指纹失效），UI 提交的是指纹而不是可变 index。`ApplyHunk` 在
+写队列内重取当前 diff，指纹缺失/不唯一即失败。支持范围与暂不开放的重命名/复制
+边界见交互规格 §4.2。
 
 - **Key 构造**（不透明字符串，分隔符用 NUL，路径不可能包含 NUL）：
   - 未暂存/未跟踪：`"\x01" + path`

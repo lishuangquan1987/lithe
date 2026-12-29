@@ -29,6 +29,7 @@ type appHooks struct {
 	openRepo         func(context.Context, *gitRunner, string) (RepoInfo, error)
 	loadMeta         func(context.Context, *gitRunner, RepoInfo) (Meta, error)
 	loadHistory      func(context.Context, *gitRunner, RepoInfo, HistoryQuery, int, int) (LogModel, error)
+	loadDiffPatch    func(context.Context, *gitRunner, RepoInfo, DiffRequest) (DiffPatch, error)
 	loadCommitDetail func(context.Context, *gitRunner, RepoInfo, Commit) (CommitDetail, error)
 	loadFileDiff     func(context.Context, *gitRunner, RepoInfo, DiffRequest, int, int, *diffCache) (FileDiff, error)
 	initRepo         func(context.Context, *gitRunner, string) error
@@ -41,6 +42,7 @@ func defaultAppHooks() appHooks {
 		openRepo:         openRepo,
 		loadMeta:         loadMeta,
 		loadHistory:      loadHistory,
+		loadDiffPatch:    loadDiffPatch,
 		loadCommitDetail: loadCommitDetail,
 		loadFileDiff:     loadFileDiff,
 		initRepo:         initGitRepo,
@@ -784,6 +786,21 @@ func (a *app) newFileDiffAsync(req DiffRequest) *ui.Async[FileDiff] {
 		},
 		func(fctx context.Context, key diffKey) (FileDiff, error) {
 			return a.hooks.loadFileDiff(fctx, a.runner, rr, key.Request, key.RepoGen, key.Rev, a.diffCache)
+		},
+	)
+}
+
+// newDiffPatchAsync loads the actionable unified patch for the same request as
+// newFileDiffAsync. It is separate because only working-tree text patches can
+// be staged/discarded by hunk; the read-only FileDiff covers every source.
+func (a *app) newDiffPatchAsync(req DiffRequest) *ui.Async[DiffPatch] {
+	rr := a.repoInfo.Peek()
+	return ui.NewAsync(
+		func() diffKey {
+			return diffKey{RepoGen: a.repoGen.Get(), Rev: a.refreshRev.Get(), Request: req}
+		},
+		func(fctx context.Context, key diffKey) (DiffPatch, error) {
+			return a.hooks.loadDiffPatch(fctx, a.runner, rr, key.Request)
 		},
 	)
 }
