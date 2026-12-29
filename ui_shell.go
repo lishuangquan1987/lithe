@@ -478,9 +478,7 @@ func (a *app) mainPane(meta *ui.Async[Meta], pick *ui.Memo[string]) {
 	ui.Show(func() bool { return pick.Get() == "working" }, func() {
 		workingCopyView(a, meta)
 	}, func() {
-		ui.Show(func() bool { return pick.Get() == "history" }, func() {
-			historyView(a, meta)
-		})
+		historyView(a, meta)
 	})
 }
 

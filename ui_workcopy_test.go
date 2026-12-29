@@ -228,7 +228,7 @@ func TestWorkMenuItems(t *testing.T) {
 	if items := workMenuItemList(untracked, false, true); items[0].ID != wcMenuDelete || items[0].Label != "删除文件…" {
 		t.Fatalf("untracked menu = %+v", items)
 	}
-	items = workMenuItemList(staged, false, false)
+	items = workMenuItemList(staged, false, workFilePresent(staged))
 	if len(items) != 3 || items[0].Label != "取消暂存" {
 		t.Fatalf("staged menu = %+v", items)
 	}
@@ -236,8 +236,8 @@ func TestWorkMenuItems(t *testing.T) {
 		if i == 0 && it.Disabled {
 			t.Fatalf("unstage disabled while idle: %+v", it)
 		}
-		if i == 1 && !it.Disabled {
-			t.Fatalf("staged reveal enabled without known worktree file: %+v", it)
+		if i == 1 && it.Disabled {
+			t.Fatalf("staged reveal should be available for an existing non-deleted path: %+v", it)
 		}
 		if i == 2 && it.Disabled {
 			t.Fatalf("copy disabled: %+v", it)

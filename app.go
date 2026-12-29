@@ -478,10 +478,6 @@ func (a *app) finishOpen(seq int, path string, restore bool, rr RepoInfo, err er
 // repo context stop, the new generation is written, settings update and the
 // refresh scheduler switches to the new repository.
 func (a *app) acceptRepo(rr RepoInfo) {
-	if a.repoPath.Peek() == rr.Root && a.repoGen.Peek() > 0 {
-		a.rememberRepo(rr.Root)
-		return
-	}
 	if a.watchStop != nil {
 		a.watchStop()
 		a.watchStop = nil

@@ -244,6 +244,11 @@ func historyRow(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel], r CommitR
 	t := ui.Untrack(ui.Current().Theme)
 	row := ui.Row().Style(s.Width(s.Fill), s.Height(28), s.Align(s.Center), s.Gap(8))
 	row.OnClick(func() { a.selectedCommit.Set(r.Hash) })
+	row.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 1 {
+			a.selectedCommit.Set(r.Hash)
+		}
+	})
 	row.ContextMenu(func(m *ui.Menu) {
 		busy := a.busyCount.Peek() > 0
 		item := m.Item("检出此提交")
@@ -415,19 +420,20 @@ func historyDetailLoaded(a *app, log *ui.Async[LogModel], row CommitRow, detail 
 				ant.Button("复制哈希", ant.ButtonText(), ant.Size(ant.Small), ant.OnClick(func() { a.copyText(row.Hash) }))
 			})
 			if len(row.Parents) > 0 {
-				p := row.Parents[0]
 				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 					ui.Text("父提交 ").Style(s.FontSize(12), s.TextColor(t.TextMuted))
-					ant.Button(shortHashLabel(p), ant.ButtonText(), ant.Size(ant.Small), ant.OnClick(func() {
-						for _, cr := range log.Peek().Commits {
-							if cr.Hash == p {
-								a.logQuery.Set("")
-								a.selectedCommit.Set(p)
-								return
+					for _, p := range row.Parents {
+						ant.Button(shortHashLabel(p), ant.ButtonText(), ant.Size(ant.Small), ant.OnClick(func() {
+							for _, cr := range log.Peek().Commits {
+								if cr.Hash == p {
+									a.logQuery.Set("")
+									a.selectedCommit.Set(p)
+									return
+								}
 							}
-						}
-						a.notifyInfo("父提交未加载")
-					}))
+							a.notifyInfo("父提交未加载")
+						}))
+					}
 				})
 			}
 			if len(row.Parents) > 1 {

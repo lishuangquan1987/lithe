@@ -216,12 +216,11 @@ func workMenuItemList(c Change, busy, exists bool) []workMenuItem {
 	return nil
 }
 
-// workFilePresent is the conservative snapshot-only existence check: an
-// unstaged change whose status is not D still has its worktree file. A staged
-// change cannot tell (its worktree version may have changed), so reveal stays
-// disabled for it rather than claiming the file is there.
+// workFilePresent is the snapshot-only existence hint. Deleted and untracked
+// paths are handled separately; the actual filesystem check happens in the
+// background action before it opens the file manager.
 func workFilePresent(c Change) bool {
-	return c.Group == GroupUnstaged && c.Status != 'D'
+	return c.Status != 'D' && c.Status != '?'
 }
 
 // The task 20 dialog file installs these two confirmations; until then the
@@ -365,6 +364,11 @@ func (a *app) workingCopyRow(meta *ui.Async[Meta], row workRow, lr ui.ListRow) {
 		).TruncateMiddle().Tooltip(workPathLabel(c))
 	})
 
+	lr.Element().OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 1 {
+			a.selectedWCFile.Set(c.Key)
+		}
+	})
 	lr.Element().ContextMenu(func(m *ui.Menu) { a.buildWorkcopyMenu(meta, c, m) })
 }
 
@@ -389,7 +393,7 @@ func (a *app) buildWorkcopyMenu(meta *ui.Async[Meta], c Change, m *ui.Menu) {
 func (a *app) runWorkcopyMenuItem(m Meta, c Change, id string) {
 	switch id {
 	case wcMenuUnstage:
-		a.unstagePaths(m, []string{c.Path})
+		a.unstagePaths(m, unstagePathList(c))
 	case wcMenuDiscard:
 		if confirmDiscardChanges != nil {
 			confirmDiscardChanges(a, m.Repo, []string{c.Path})
@@ -414,7 +418,7 @@ func (a *app) clickWorkHeading(m Meta, key string) {
 	case workStagedHeading:
 		for _, c := range m.Changes {
 			if c.Group == GroupStaged {
-				paths = append(paths, c.Path)
+				paths = append(paths, unstagePathList(c)...)
 			}
 		}
 		a.unstagePaths(m, paths)
@@ -433,7 +437,7 @@ func (a *app) toggleWorkChange(m Meta, c Change) {
 		return
 	}
 	if c.Group == GroupStaged {
-		a.unstagePaths(m, []string{c.Path})
+		a.unstagePaths(m, unstagePathList(c))
 		return
 	}
 	a.stagePaths(m, []string{c.Path})
@@ -469,6 +473,13 @@ func (a *app) unstagePaths(m Meta, paths []string) {
 		}
 		return a.svc.Unstage(ctx, rr, cleaned, hasHead)
 	})
+}
+
+func unstagePathList(c Change) []string {
+	if c.Group == GroupStaged && c.OrigPath != "" && c.OrigPath != c.Path {
+		return []string{c.OrigPath, c.Path}
+	}
+	return []string{c.Path}
 }
 
 func (a *app) workingCopyCommit(meta *ui.Async[Meta], st *workcopyState) {

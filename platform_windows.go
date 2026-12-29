@@ -23,5 +23,9 @@ func platformOpenPath(abs string) error {
 // platformRevealPath selects the worktree file in Explorer. The whole
 // /select,<absolute path> token is one argument; no shell is involved.
 func platformRevealPath(abs string) error {
-	return exec.Command("explorer.exe", "/select,"+abs).Run()
+	cmd := exec.Command("explorer.exe", "/select,"+abs)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
 }
