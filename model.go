@@ -237,3 +237,117 @@ func (e *GitError) Error() string {
 	}
 	return fmt.Sprintf("git %s failed (exit %d)", e.Op, e.ExitCode)
 }
+
+type AuthorIdentity struct {
+	Name, Email string
+}
+
+type HistoryScope uint8
+
+const (
+	HistoryAllBranches HistoryScope = iota
+	HistoryCurrentBranch
+	HistoryRef
+)
+
+type HistoryOrder uint8
+
+const (
+	HistoryDateOrder HistoryOrder = iota
+	HistoryAncestorOrder
+)
+
+type HistoryQuery struct {
+	Scope      HistoryScope
+	Ref        string
+	ShowRemote bool
+	Order      HistoryOrder
+	Author     string
+}
+
+type DiffHunkLine struct {
+	Kind byte // ' ', '+', '-', or '\\'
+	Text string
+}
+
+type DiffHunk struct {
+	Header      string // "@@ -a,b +c,d @@ ..."
+	Lines       []DiffHunkLine
+	Patch       string // Header and Lines verbatim, for git apply stdin
+	Fingerprint string // SHA-256 of Patch; stale-hunk check uses this, not an index
+}
+
+type DiffPatch struct {
+	Header          string
+	Hunks           []DiffHunk
+	UnsupportedNote string // binary / untracked / too large; empty when actionable
+}
+
+type FetchOptions struct {
+	AllRemotes bool
+	Prune      bool
+	Tags       bool
+}
+
+type PullRequest struct {
+	Remote, RemoteBranch, LocalBranch string
+	CommitMerge, IncludeMessages      bool
+	NoFastForward, Rebase             bool
+}
+
+type PushBranchPlan struct {
+	Local, RemoteBranch string
+	Track, Force        bool
+}
+
+type PushRequest struct {
+	Remote   string
+	Branches []PushBranchPlan
+	AllTags  bool
+}
+
+type MergeOptions struct {
+	NoCommit, IncludeMessages, NoFastForward, Rebase bool
+	RenameThreshold                                  int // 0 omitted; 1-100 maps to -X find-renames=<n>%
+}
+
+type StashOptions struct {
+	Message                                           string
+	Paths                                             []string
+	StagedOnly, KeepIndex, IncludeUntracked, AllStash bool
+}
+
+type TagOptions struct {
+	Name, Target, Message, PushRemote string
+	Lightweight, ForceMove            bool
+}
+
+type HunkAction uint8
+
+const (
+	HunkStage HunkAction = iota
+	HunkUnstage
+	HunkDiscard
+)
+
+type SearchField uint8
+
+const (
+	SearchMessage SearchField = iota
+	SearchAuthor
+	SearchHash
+	SearchPath
+)
+
+type SearchQuery struct {
+	Field      SearchField
+	Text       string
+	AllHistory bool
+}
+
+type SearchResult struct {
+	RepoGen int
+	Query   SearchQuery
+	Commits []Commit
+	HasMore bool
+}

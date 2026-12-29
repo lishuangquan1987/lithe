@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -288,4 +289,49 @@ func parseRemotes(data []byte) []string {
 	}
 	sort.Strings(remotes)
 	return remotes
+}
+
+var errAuthorIdentityUnconfigured = errors.New("author identity is not configured")
+
+func readAuthorIdentity(ctx context.Context, g *gitRunner, rr RepoInfo) (AuthorIdentity, error) {
+	if rr.Root == "" {
+		return AuthorIdentity{}, fmt.Errorf("readAuthorIdentity: RepoInfo.Root is empty")
+	}
+	raw, err := g.read(ctx, rr.Root, "author-identity", 1<<12, "var", "GIT_AUTHOR_IDENT")
+	if err != nil {
+		if isAuthorIdentityUnconfigured(err) {
+			return AuthorIdentity{}, errAuthorIdentityUnconfigured
+		}
+		return AuthorIdentity{}, err
+	}
+	identity, parseErr := parseAuthorIdentity(raw)
+	if parseErr != nil {
+		return AuthorIdentity{}, parseErr
+	}
+	return identity, nil
+}
+
+func isAuthorIdentityUnconfigured(err error) bool {
+	var ge *GitError
+	if !errors.As(err, &ge) || ge.Kind != ErrGit {
+		return false
+	}
+	lower := strings.ToLower(ge.Stderr)
+	return strings.Contains(lower, "author identity unknown") ||
+		strings.Contains(lower, "empty ident name") ||
+		strings.Contains(lower, "unable to auto-detect email address")
+}
+
+func parseAuthorIdentity(data []byte) (AuthorIdentity, error) {
+	text := strings.TrimSpace(string(data))
+	lt := strings.IndexByte(text, '<')
+	gt := strings.IndexByte(text, '>')
+	if lt <= 0 || gt <= lt+1 || strings.TrimSpace(text[lt+1:gt]) == "" {
+		return AuthorIdentity{}, fmt.Errorf("parseAuthorIdentity: malformed identity %q", text)
+	}
+	name := strings.TrimSpace(text[:lt])
+	if name == "" {
+		return AuthorIdentity{}, fmt.Errorf("parseAuthorIdentity: empty name in %q", text)
+	}
+	return AuthorIdentity{Name: name, Email: strings.TrimSpace(text[lt+1 : gt])}, nil
 }

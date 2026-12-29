@@ -39,7 +39,7 @@ Reset/Rebase/Cherry-pick、hunk 级操作、多仓库页签），保留 ant 主�
   当前范围声明，不提前宣称代码已实现）
 - 创建：`docs/superpowers/plans/2026-12-29-sourcetree-parity.md`（本文件）
 
-- [ ] **步骤 1：确认文档中的确定与未确定项**
+- [x] **步骤 1：确认文档中的确定与未确定项**
   - `sourcetree-parity.md` 写明用户选 B、实际窗口观察（菜单栏/页签/工具栏/
     WORKSPACE/History/File Status/八个对话框）、尚未核对的菜单。
   - `interactions.md` 不再以旧 Lithe 布局为验收标准；读完并修改与
@@ -49,7 +49,7 @@ Reset/Rebase/Cherry-pick、hunk 级操作、多仓库页签），保留 ant 主�
     `openRepos`/`historyShowRemote`/`historyOrder` 与 `cloneConfig` 深拷贝；
     performance 的交互链接不再指向已不存在的小节。其它历史 M1 描述由顶部 parity
     修订声明明确为历史；遇到真正矛盾在对应任务实现时同步改，不能拖到任务 11。
-- [ ] **步骤 2：提交并且尝试推送**
+- [x] **步骤 2：提交并且尝试推送**
 
 ```powershell
 git diff -- docs/sourcetree-parity.md docs/interactions.md docs/data-model.md docs/architecture.md docs/persistence.md docs/performance.md docs/product.md
@@ -186,7 +186,7 @@ type SearchResult struct {
 }
 ```
 
-- [ ] **步骤 1：先写 `model_test.go` 测试**
+- [x] **步骤 1：先写 `model_test.go` 测试**
   验证 `HistoryQuery` 的默认零值为 AllBranches + DateOrder；`DiffHunkLine.Kind`
   保留原文；`TagOptions`/`PushRequest` 字段的行为由后续任务测试覆盖。测试至少：
 
@@ -199,7 +199,7 @@ func TestHistoryQueryZeroDefaults(t *testing.T) {
 }
 ```
 
-- [ ] **步骤 2：写配置测试并实现**
+- [x] **步骤 2：写配置测试并实现**
   `Config` 增加 `OpenRepos []string`、`HistoryShowRemote bool`、
   `HistoryOrder string`（`date`/`ancestor`）。`defaultConfig()` 应设
   `HistoryShowRemote=true`、`HistoryOrder="date"`。
@@ -212,7 +212,7 @@ func TestHistoryQueryZeroDefaults(t *testing.T) {
   `TestCloneConfigCopiesOpenRepos`（修改 clone 后原切片不变）。
   测试：缺 fields 的旧 JSON 得到 `HistoryShowRemote=true, HistoryOrder=date`；
   新字段 round-trip、越界/未知 order 回落默认、OpenRepos 去重和 clone 拷贝。
-- [ ] **步骤 3：加载作者身份（带错误，不塞进每轮 loadMeta）**
+- [x] **步骤 3：加载作者身份（带错误，不塞进每轮 loadMeta）**
   在 `gitrefs.go` 增加：
 
 ```go
@@ -228,7 +228,7 @@ func readAuthorIdentity(ctx context.Context, g *gitRunner, rr RepoInfo) (AuthorI
   user.name/email` 后 identity 正确；`GIT_CONFIG_NOSYSTEM` / 空 HOME 的临时
   repo 未配置时命中有界 sentinel；模拟 context 取消时返回 error。`Meta` 不必
   新增 identity 字段（UI 单独加载）。
-- [ ] **步骤 4：测试并提交**
+- [x] **步骤 4：测试并提交**
 
 ```powershell
 go test -run 'Test(Config|LoadMeta|AuthorIdentity)' -count=1 -timeout 4m .

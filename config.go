@@ -19,15 +19,18 @@ type WatchConfig struct {
 }
 
 type Config struct {
-	Version       int         `json:"version"`
-	RecentRepos   []string    `json:"recentRepos"`
-	LastRepo      string      `json:"lastRepo"`
-	Theme         string      `json:"theme"`
-	DiffLayout    string      `json:"diffLayout"`
-	SidebarWidth  float64     `json:"sidebarWidth"`
-	HistorySplit  float64     `json:"historySplit"`
-	WorkcopySplit float64     `json:"workcopySplit"`
-	Watch         WatchConfig `json:"watch"`
+	Version           int         `json:"version"`
+	RecentRepos       []string    `json:"recentRepos"`
+	LastRepo          string      `json:"lastRepo"`
+	OpenRepos         []string    `json:"openRepos"`
+	HistoryShowRemote bool        `json:"historyShowRemote"`
+	HistoryOrder      string      `json:"historyOrder"`
+	Theme             string      `json:"theme"`
+	DiffLayout        string      `json:"diffLayout"`
+	SidebarWidth      float64     `json:"sidebarWidth"`
+	HistorySplit      float64     `json:"historySplit"`
+	WorkcopySplit     float64     `json:"workcopySplit"`
+	Watch             WatchConfig `json:"watch"`
 }
 
 type configNotice uint8
@@ -40,13 +43,16 @@ const (
 
 func defaultConfig() Config {
 	return Config{
-		Version:       1,
-		RecentRepos:   []string{},
-		Theme:         "system",
-		DiffLayout:    "split",
-		SidebarWidth:  260,
-		HistorySplit:  0.45,
-		WorkcopySplit: 0.48,
+		Version:           1,
+		RecentRepos:       []string{},
+		OpenRepos:         []string{},
+		HistoryShowRemote: true,
+		HistoryOrder:      "date",
+		Theme:             "system",
+		DiffLayout:        "split",
+		SidebarWidth:      260,
+		HistorySplit:      0.45,
+		WorkcopySplit:     0.48,
 		Watch: WatchConfig{
 			DebounceMs: 3000,
 			MaxWaitMs:  15000,
@@ -80,6 +86,12 @@ func normalizeConfig(cfg Config) Config {
 		}
 	}
 	cfg.RecentRepos = cleanRecentRepos(cfg.RecentRepos)
+	cfg.OpenRepos = cleanOpenRepos(cfg.OpenRepos)
+	switch cfg.HistoryOrder {
+	case "date", "ancestor":
+	default:
+		cfg.HistoryOrder = def.HistoryOrder
+	}
 	if cfg.LastRepo != "" {
 		cfg.LastRepo = filepath.Clean(cfg.LastRepo)
 	}
@@ -110,7 +122,15 @@ func clampConfigInt(v, lo, hi int) int {
 }
 
 func cleanRecentRepos(repos []string) []string {
-	out := make([]string, 0, min(len(repos), 10))
+	return cleanRepoPaths(repos, 10)
+}
+
+func cleanOpenRepos(repos []string) []string {
+	return cleanRepoPaths(repos, 20)
+}
+
+func cleanRepoPaths(repos []string, limit int) []string {
+	out := make([]string, 0, min(len(repos), limit))
 	seen := make(map[string]bool, len(repos))
 	for _, repo := range repos {
 		repo = strings.TrimSpace(repo)
@@ -123,7 +143,7 @@ func cleanRecentRepos(repos []string) []string {
 		}
 		seen[repo] = true
 		out = append(out, repo)
-		if len(out) == 10 {
+		if len(out) == limit {
 			break
 		}
 	}
@@ -188,6 +208,9 @@ func loadConfigAt(path string, now time.Time) (Config, configNotice) {
 	}
 	decodeConfigField(fields, "recentRepos", &cfg.RecentRepos)
 	decodeConfigField(fields, "lastRepo", &cfg.LastRepo)
+	decodeConfigField(fields, "openRepos", &cfg.OpenRepos)
+	decodeConfigField(fields, "historyShowRemote", &cfg.HistoryShowRemote)
+	decodeConfigField(fields, "historyOrder", &cfg.HistoryOrder)
 	decodeConfigField(fields, "theme", &cfg.Theme)
 	decodeConfigField(fields, "diffLayout", &cfg.DiffLayout)
 	decodeConfigField(fields, "sidebarWidth", &cfg.SidebarWidth)
@@ -295,6 +318,7 @@ func newConfigSaver(path string, initial Config, delay time.Duration,
 
 func cloneConfig(cfg Config) Config {
 	cfg.RecentRepos = append([]string{}, cfg.RecentRepos...)
+	cfg.OpenRepos = append([]string{}, cfg.OpenRepos...)
 	return cfg
 }
 
