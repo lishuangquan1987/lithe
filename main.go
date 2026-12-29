@@ -1,31 +1,34 @@
 package main
 
 import (
+	"context"
 	"log"
+	"time"
 
 	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-var (
-	page  = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(10), s.Padding(24))
-	title = s.Of(s.FontSize(34), s.FontWeight(s.Bold))
-	tag   = s.Of(s.FontSize(16), s.TextColor(s.Palette.TextMuted))
-	note  = s.Of(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-)
-
-// view is the starting point of the Lithe window. Milestone M1 replaces this
-// welcome screen with the repository workspace; see docs/roadmap.md.
-func view() {
-	ui.Column().Style(page).Children(func() {
-		ui.Text("Lithe").Style(title)
-		ui.Text("A light, native Git client.").Style(tag)
-		ui.Text("Scaffolding and design docs are in place — the workspace is next.").Style(note)
-	})
-}
-
+// main reads the settings synchronously before the event loop starts, then the
+// view creates the app and its signals once. The app is kept so the config
+// saver can flush its last snapshot after the window loop ends.
 func main() {
+	dir, dirErr := defaultConfigDir()
+	cfg := defaultConfig()
+	notice := configNoticeNone
+	cfgPath := ""
+	if dirErr != nil {
+		log.Printf("lithe: %v", dirErr)
+	} else {
+		cfgPath = configPathFrom(dir)
+		cfg, notice = loadConfigAt(cfgPath, time.Now())
+	}
+
+	saver := newConfigSaver(cfgPath, cfg, 300*time.Millisecond, saveConfigAtomic)
+	runner := newGitRunner()
+	svc := newGitService(runner)
+
+	var running *app
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
 			Title:     "Lithe",
@@ -35,11 +38,26 @@ func main() {
 			MinHeight: 480,
 			// Opens where the user left it last time.
 			StateKey: "main",
-			// The window shows the interface MyGo draws, not a web page.
-			Content: ui.View(view),
+			Content: ui.View(func() {
+				a := newApp(cfg, saver, runner, svc, realSchedulerClock{})
+				a.configNotice = notice
+				a.themeDark = mygo.Theme.IsDark
+				a.start()
+				running = a
+				a.view()
+			}),
 		})
 	})
-	if err := mygo.App.Run(); err != nil {
-		log.Fatal(err)
+
+	runErr := mygo.App.Run()
+	if running != nil {
+		running.shutdown()
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		_ = saver.Close(ctx)
+		cancel()
+	}
+	if runErr != nil {
+		log.Fatal(runErr)
 	}
 }

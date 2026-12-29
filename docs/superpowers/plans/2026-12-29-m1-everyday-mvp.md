@@ -759,7 +759,7 @@ func TestParseStatusGroupsAndSpecialPaths(t *testing.T) {
 		"# branch.ab +2 -1\x00" +
 		"1 M. N... 100644 100644 100644 aaa bbb src/空格 名字.go\x00" +
 		"1 .M N... 100644 100644 100644 aaa bbb quote\"name.txt\x00" +
-		"2 RM N... 100644 100644 100644 aaa bbb R100 old name.txt\x00new name.txt\x00" +
+		"2 RM ... R100 new name.txt\x00old name.txt\x00" +
 		"? notes\x00" +
 		"u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.go\x00")
 	got, err := parseStatus(in)
@@ -1339,7 +1339,7 @@ func pushArgsFor(branch BranchInfo, remotes []string) (args []string, blocked st
 测试要求：
 
 - `CreateBranch` 创建后当前分支仍是原来的；起点可为另一个本地分支或哈希。
-- `CheckoutBranch`、`CheckoutCommit`（detached）、`CheckoutRemote`（DWIM）成功；被 dirty worktree 阻止时返回 `ErrDirtyOverwrite`。
+- `CheckoutBranch`、`CheckoutCommit`（detached）、`CheckoutRemote` 成功；被 dirty worktree 阻止时返回 `ErrDirtyOverwrite`。实测 Git 的 `switch` 不做 `origin/feature` DWIM，因此 `CheckoutRemote` 在队列内用 `git remote` 找远程名，把 `origin/feature` 解析为本地短名 `feature` 后 `git switch -- feature`（创建/切到现有跟踪分支由 Git 自己完成）。
 - `DeleteBranch` 未合并先返回 `ErrBranchUnmerged`，`force=true` 后删除；当前分支的删除由 UI 禁用，服务不自动改当前分支。
 - 无上游、有 `origin` 的首次 Push 使用 `push -u origin <branch>` 并在成功后建立上游；无 `origin` 且只有一个远程时用唯一远程；多个远程且无 `origin` 时不调用 git，`blocked` 返回中文原因；无远程、 detached、无 HEAD 的禁用由 UI 判断，纯函数 `pushArgsFor` 也返回 blocked。
 - Fetch 更新远程 refs 并 prune（先删除裸库远端某分支再 Fetch）；Pull 快进快进；Push 遇到另一 clone 的新提交返回 `ErrNonFastForward`；Pull 产生冲突返回 `ErrConflict`，随后 `loadMeta` 能看到冲突 entry；取消 Fetch 后进程结束且 `ctx` 错误映射 `ErrCanceled`（测试用立刻取消的 context 或短超时控制，不等待 120 s）。
@@ -1364,7 +1364,7 @@ func pushArgsFor(branch BranchInfo, remotes []string) (args []string, blocked st
 |---|---|
 | `CheckoutBranch` | `git switch -- <name>` |
 | `CheckoutCommit` | `git switch --detach <hash>` |
-| `CheckoutRemote` | `git switch -- <remote-short-name>`（DWIM） |
+| `CheckoutRemote` | 队列内解析 `origin/feature` → 本地短名 `feature`，再 `git switch -- <短名>`（不直接依赖 Git 的 DWIM） |
 | `CreateBranch` | `git branch -- <name> [start]` |
 | `DeleteBranch` | `git branch -d -- <name>`；未合并后经确认 `git branch -D -- <name>` |
 | `Fetch` | `git fetch --all --prune`，走网络超时 |

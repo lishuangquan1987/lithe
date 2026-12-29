@@ -1,0 +1,1150 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/lishuangquan1987/mygo-antdesign/v2/ant"
+)
+
+// dialogSpec is what an error dialog shows. It is the shared shape of the
+// dialog code and the app's error reporting; every field is plain text.
+type dialogSpec struct {
+	Title   string
+	Summary string
+	Next    string
+	Raw     string
+}
+
+// appHooks are the side effects tests replace. Production points every field
+// at the real function wrapped here.
+type appHooks struct {
+	openRepo         func(context.Context, *gitRunner, string) (RepoInfo, error)
+	loadMeta         func(context.Context, *gitRunner, RepoInfo) (Meta, error)
+	loadLog          func(context.Context, *gitRunner, RepoInfo, string, int, int) (LogModel, error)
+	loadCommitDetail func(context.Context, *gitRunner, RepoInfo, Commit) (CommitDetail, error)
+	loadFileDiff     func(context.Context, *gitRunner, RepoInfo, DiffRequest, int, int, *diffCache) (FileDiff, error)
+	initRepo         func(context.Context, *gitRunner, string) error
+	startWatcher     func(context.Context, RepoInfo, int, func(), func(error)) (<-chan struct{}, func(), error)
+	chooseDir        func() (string, bool)
+}
+
+func defaultAppHooks() appHooks {
+	return appHooks{
+		openRepo:         openRepo,
+		loadMeta:         loadMeta,
+		loadLog:          loadLog,
+		loadCommitDetail: loadCommitDetail,
+		loadFileDiff:     loadFileDiff,
+		initRepo:         initGitRepo,
+		startWatcher:     startRepoWatcher,
+		chooseDir:        chooseDirDialog,
+	}
+}
+
+// metaKey, logKey, detailKey and diffKey are the inputs whose change starts a
+// new background fetch. Every one carries the repository generation so a late
+// answer can never be shown for another repository.
+type metaKey struct {
+	RepoGen, Rev int
+}
+
+type logKey struct {
+	RepoGen int
+	Ref     string
+	Limit   int
+	Rev     int
+}
+
+type detailKey struct {
+	RepoGen int
+	Hash    string
+}
+
+type diffKey struct {
+	RepoGen int
+	Rev     int
+	Request DiffRequest
+}
+
+type app struct {
+	cfg       Config
+	saver     *configSaver
+	runner    *gitRunner
+	svc       *gitService
+	diffCache *diffCache
+	scheduler *refreshScheduler
+	clock     schedulerClock
+	themeDark func() bool
+
+	backgroundCtx    context.Context
+	cancelBackground context.CancelFunc
+	repoCtx          context.Context
+	cancelRepo       context.CancelFunc
+
+	repoPath        *ui.Signal[string]
+	repoInfo        *ui.Signal[RepoInfo]
+	repoGen         *ui.Signal[int]
+	refreshRev      *ui.Signal[int]
+	openBusy        *ui.Signal[bool]
+	openTarget      *ui.Signal[string]
+	busyCount       *ui.Signal[int]
+	busyLabel       *ui.Signal[string]
+	busyVisible     *ui.Signal[bool]
+	busyNetwork     *ui.Signal[bool]
+	busyCanceling   *ui.Signal[bool]
+	recentRepos     *ui.Signal[[]string]
+	cancelNetwork   context.CancelFunc
+	sidebarPick     *ui.Signal[string]
+	logQuery        *ui.Signal[string]
+	historyRef      *ui.Signal[string]
+	logLimit        *ui.Signal[int]
+	selectedCommit  *ui.Signal[string]
+	selectedWCFile  *ui.Signal[string]
+	selectedDetFile *ui.Signal[string]
+	diffLayout      *ui.Signal[string]
+	sidebarWidth    *ui.Signal[float32]
+	historySplit    *ui.Signal[float32]
+	workcopySplit   *ui.Signal[float32]
+	commitMessage   *ui.Signal[string]
+	amend           *ui.Signal[bool]
+	errorDialogOpen *ui.Signal[bool]
+	errorDialog     *ui.Signal[dialogSpec]
+	lastNotice      *ui.Signal[string]
+	watchStop       func()
+	openSeq         int
+	activeWrite     bool
+
+	sidebarCollapsed *ui.Signal[map[string]bool]
+
+	ctx          *ui.Context
+	postFn       func(func())
+	persist      func(Config)
+	hooks        appHooks
+	configNotice configNotice
+
+	startupPending bool
+	visInit        bool
+	windowHidden   bool
+	windowActive   bool
+	splitInit      bool
+	busySeq        int
+}
+
+// realSchedulerClock is the production clock behind the refresh scheduler and
+// the 150 ms busy delay.
+type realSchedulerClock struct{}
+
+func (realSchedulerClock) AfterFunc(d time.Duration, fn func()) schedulerTimer {
+	return time.AfterFunc(d, fn)
+}
+
+func initGitRepo(ctx context.Context, g *gitRunner, dir string) error {
+	dir = filepath.Clean(dir)
+	_, err := g.run(ctx, gitRequest{
+		Dir:         filepath.Dir(dir),
+		Op:          "init",
+		Kind:        kindLocalWrite,
+		Args:        []string{"init", dir},
+		Timeout:     60 * time.Second,
+		OutputLimit: maxStructuredOut,
+	})
+	return err
+}
+
+func chooseDirDialog() (string, bool) {
+	got, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Title:             "选择仓库目录",
+		Directory:         true,
+		CreateDirectories: true,
+	})
+	if err != nil || len(got) == 0 {
+		return "", false
+	}
+	return got[0], true
+}
+
+func newApp(cfg Config, saver *configSaver, runner *gitRunner, svc *gitService, clock schedulerClock) *app {
+	cfg = normalizeConfig(cfg)
+	if clock == nil {
+		clock = realSchedulerClock{}
+	}
+	if runner == nil {
+		runner = newGitRunner()
+	}
+	if svc == nil {
+		svc = newGitService(runner)
+	}
+	a := &app{
+		cfg:       cfg,
+		saver:     saver,
+		runner:    runner,
+		svc:       svc,
+		clock:     clock,
+		diffCache: newDiffCache(),
+		themeDark: func() bool { return false },
+	}
+	a.hooks = defaultAppHooks()
+	a.backgroundCtx, a.cancelBackground = context.WithCancel(context.Background())
+
+	a.repoPath = ui.NewSignal("")
+	a.repoInfo = ui.NewSignal(RepoInfo{})
+	a.repoGen = ui.NewSignal(0)
+	a.refreshRev = ui.NewSignal(0)
+	a.openBusy = ui.NewSignal(false)
+	a.openTarget = ui.NewSignal("")
+	a.busyCount = ui.NewSignal(0)
+	a.busyLabel = ui.NewSignal("")
+	a.busyVisible = ui.NewSignal(false)
+	a.busyNetwork = ui.NewSignal(false)
+	a.busyCanceling = ui.NewSignal(false)
+	a.recentRepos = ui.NewSignalFunc(append([]string{}, cfg.RecentRepos...), slices.Equal)
+	a.sidebarPick = ui.NewSignal("")
+	a.logQuery = ui.NewSignal("")
+	a.historyRef = ui.NewSignal("")
+	a.logLimit = ui.NewSignal(400)
+	a.selectedCommit = ui.NewSignal("")
+	a.selectedWCFile = ui.NewSignal("")
+	a.selectedDetFile = ui.NewSignal("")
+	a.diffLayout = ui.NewSignal(cfg.DiffLayout)
+	sidebar, historyPercent, workcopyPercent := splitsFromConfig(cfg)
+	a.sidebarWidth = ui.NewSignal(sidebar)
+	a.historySplit = ui.NewSignal(historyPercent)
+	a.workcopySplit = ui.NewSignal(workcopyPercent)
+	a.commitMessage = ui.NewSignal("")
+	a.amend = ui.NewSignal(false)
+	a.errorDialogOpen = ui.NewSignal(false)
+	a.errorDialog = ui.NewSignal(dialogSpec{})
+	a.lastNotice = ui.NewSignal("")
+	a.sidebarCollapsed = ui.NewSignalFunc(map[string]bool{}, mapsEqual)
+
+	a.persist = func(old Config) {
+		if a.saver != nil {
+			a.saver.Set(old)
+		}
+	}
+	a.scheduler = newRefreshScheduler(clock,
+		time.Duration(cfg.Watch.DebounceMs)*time.Millisecond,
+		time.Duration(cfg.Watch.MaxWaitMs)*time.Millisecond,
+		func(fn func()) { a.post(fn) },
+		a.onSchedulerRefresh)
+	return a
+}
+
+func mapsEqual(a, b map[string]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// post hands fn to the window's main thread. A test may replace it with a
+// queue of its own; without a window the callback runs inline.
+func (a *app) post(fn func()) {
+	if a.postFn != nil {
+		a.postFn(fn)
+		return
+	}
+	if a.ctx != nil {
+		a.ctx.Post(fn)
+		return
+	}
+	fn()
+}
+
+func (a *app) onSchedulerRefresh(refreshReason) {
+	a.refreshRev.Set(a.refreshRev.Peek() + 1)
+}
+
+// start marks the app as ready for its one startup pass: the root view's first
+// watch then shows the config notice and tries to restore the last repository.
+func (a *app) start() {
+	a.startupPending = true
+}
+
+func (a *app) shutdown() {
+	if a.watchStop != nil {
+		a.watchStop()
+		a.watchStop = nil
+	}
+	if a.cancelRepo != nil {
+		a.cancelRepo()
+		a.cancelRepo = nil
+	}
+	if a.cancelBackground != nil {
+		a.cancelBackground()
+	}
+	if a.cancelNetwork != nil {
+		a.cancelNetwork()
+		a.cancelNetwork = nil
+	}
+	a.openSeq++
+	if a.saver != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		_ = a.saver.Close(ctx)
+	}
+}
+
+// --- settings helpers -------------------------------------------------------
+
+// addRecentRepo cleans cfg's list by the config rules, puts root first and
+// makes it lastRepo. Other fields are left alone.
+func addRecentRepo(cfg Config, root string) Config {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return cfg
+	}
+	root = filepath.Clean(root)
+	recent := make([]string, 0, 10)
+	recent = append(recent, root)
+	recent = append(recent, cfg.RecentRepos...)
+	cfg.RecentRepos = cleanRecentRepos(recent)
+	cfg.LastRepo = root
+	return cfg
+}
+
+// removeRecentRepo removes root from the recent list and clears lastRepo when
+// it pointed at root. Other fields are left alone.
+func removeRecentRepo(cfg Config, root string) Config {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return cfg
+	}
+	root = filepath.Clean(root)
+	kept := make([]string, 0, len(cfg.RecentRepos))
+	for _, repo := range cfg.RecentRepos {
+		repo = strings.TrimSpace(repo)
+		if repo == "" {
+			continue
+		}
+		repo = filepath.Clean(repo)
+		if repo == root {
+			continue
+		}
+		kept = append(kept, repo)
+	}
+	cfg.RecentRepos = cleanRecentRepos(kept)
+	if cfg.LastRepo != "" && filepath.Clean(cfg.LastRepo) == root {
+		cfg.LastRepo = ""
+	}
+	return cfg
+}
+
+func (a *app) saveConfig(cfg Config) {
+	a.cfg = cfg
+	if a.persist != nil {
+		a.persist(cfg)
+	}
+}
+
+func (a *app) rememberRepo(root string) {
+	cfg := addRecentRepo(a.cfg, root)
+	a.recentRepos.Set(append([]string{}, cfg.RecentRepos...))
+	a.saveConfig(cfg)
+}
+
+func (a *app) forgetRecentRepo(root string) {
+	cfg := removeRecentRepo(a.cfg, root)
+	a.recentRepos.Set(append([]string{}, cfg.RecentRepos...))
+	a.saveConfig(cfg)
+}
+
+// --- notifications and error specs -----------------------------------------
+
+func (a *app) notify(text string, typ ant.Status) {
+	a.lastNotice.Set(text)
+	ctx := a.ctx
+	a.post(func() {
+		if ctx == nil || a.ctx == nil {
+			return
+		}
+		ant.Message(text, ant.MessageType(typ))
+	})
+}
+
+func (a *app) notifyInfo(text string)    { a.notify(text, ant.StatusInfo) }
+func (a *app) notifySuccess(text string) { a.notify(text, ant.StatusSuccess) }
+func (a *app) notifyWarning(text string) { a.notify(text, ant.StatusWarning) }
+
+func gitErrorKind(err error) (ErrorKind, bool) {
+	var ge *GitError
+	if errors.As(err, &ge) {
+		return ge.Kind, true
+	}
+	return ErrGit, false
+}
+
+func rawGitError(err error) string {
+	var ge *GitError
+	if errors.As(err, &ge) {
+		cmd := "git"
+		if len(ge.Args) > 0 {
+			cmd += " " + strings.Join(ge.Args, " ")
+		}
+		if strings.TrimSpace(ge.Stderr) == "" {
+			return cmd
+		}
+		return cmd + "\n" + strings.TrimRight(ge.Stderr, "\n")
+	}
+	return err.Error()
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return strings.TrimSpace(s)
+}
+
+// describeAppError builds the error dialog's text for a failed action.
+func describeAppError(action string, err error, repoPath string) dialogSpec {
+	if err == nil {
+		return dialogSpec{}
+	}
+	spec := dialogSpec{Title: action + "失败", Summary: firstLine(err.Error()), Next: "", Raw: rawGitError(err)}
+	if kind, ok := gitErrorKind(err); ok {
+		switch kind {
+		case ErrCanceled:
+			return dialogSpec{}
+		case ErrTimeout:
+			spec.Summary = "操作超时"
+			spec.Next = "检查网络或稍后重试"
+		case ErrGitMissing:
+			spec.Summary = "未找到 git 命令，请安装 Git 2.30 或更新版本，并确认其在 PATH 中"
+		case ErrGitOld:
+			var ge *GitError
+			_ = errors.As(err, &ge)
+			if ge != nil && ge.Version != "" {
+				spec.Summary = "当前 git 版本为 " + ge.Version + "，Lithe 需要 2.30 或更新版本"
+			} else {
+				spec.Summary = "当前 git 版本过低，Lithe 需要 2.30 或更新版本"
+			}
+		case ErrUnsafeRepo:
+			spec.Summary = "Git 拒绝了此仓库，疑似所有者不匹配（dubious ownership）"
+			if repoPath != "" {
+				spec.Next = "执行 git config --global --add safe.directory " + quotePath(repoPath)
+			} else {
+				spec.Next = "执行 git config --global --add safe.directory <仓库路径>"
+			}
+		case ErrLocked:
+			var ge *GitError
+			_ = errors.As(err, &ge)
+			spec.Summary = "另一个 git 进程正在操作此仓库"
+			if ge != nil && ge.LockPath != "" {
+				spec.Next = "等待其他操作结束；Lithe 不会自动删除 " + ge.LockPath
+			}
+		case ErrAuth:
+			spec.Summary = "远程仓库认证失败，请检查凭据助手或 SSH 密钥。"
+		case ErrNetwork:
+			spec.Summary = "网络连接失败，请检查网络与远程地址。"
+			spec.Next = "检查网络与远程地址"
+		case ErrNonFastForward:
+			spec.Summary = "推送被拒绝：远程有本地没有的提交"
+			spec.Next = "先拉取（Pull）再推送；需要覆盖时 M2 提供强制推送（with-lease）"
+		case ErrDirtyOverwrite:
+			spec.Summary = "本地改动会被覆盖"
+			spec.Next = "先提交或贮藏改动"
+		case ErrBranchUnmerged:
+			spec.Summary = "分支尚未合并到当前分支"
+		case ErrNotRepo:
+			spec.Summary = "所选目录不是 Git 工作区"
+		}
+	}
+	return spec
+}
+
+func quotePath(p string) string {
+	if strings.ContainsAny(p, " \t\"'") {
+		return "\"" + strings.ReplaceAll(p, "\"", "\\\"") + "\""
+	}
+	return p
+}
+
+func (a *app) showErrorDialog(action string, err error) {
+	spec := describeAppError(action, err, a.repoPath.Peek())
+	if spec.Title == "" {
+		return
+	}
+	a.errorDialog.Set(spec)
+	a.errorDialogOpen.Set(true)
+}
+
+// --- opening repositories ---------------------------------------------------
+
+func (a *app) openRepo(path string) {
+	a.beginOpen(path, false)
+}
+
+func (a *app) startupOpen(path string) {
+	a.beginOpen(path, true)
+}
+
+func (a *app) beginOpen(path string, restore bool) {
+	if a.openBusy.Peek() {
+		return
+	}
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return
+	}
+	path = filepath.Clean(path)
+	a.openSeq++
+	seq := a.openSeq
+	a.openBusy.Set(true)
+	a.openTarget.Set(path)
+	ctx := a.backgroundCtx
+	go func() {
+		rr, err := a.hooks.openRepo(ctx, a.runner, path)
+		a.post(func() { a.finishOpen(seq, path, restore, rr, err) })
+	}()
+}
+
+func (a *app) finishOpen(seq int, path string, restore bool, rr RepoInfo, err error) {
+	if seq != a.openSeq {
+		return
+	}
+	a.openBusy.Set(false)
+	a.openTarget.Set("")
+	if err != nil {
+		a.handleOpenFailure(path, restore, err)
+		return
+	}
+	a.acceptRepo(rr)
+}
+
+// acceptRepo installs a repository that preflight accepted: old watcher and
+// repo context stop, the new generation is written, settings update and the
+// refresh scheduler switches to the new repository.
+func (a *app) acceptRepo(rr RepoInfo) {
+	if a.repoPath.Peek() == rr.Root && a.repoGen.Peek() > 0 {
+		a.rememberRepo(rr.Root)
+		return
+	}
+	if a.watchStop != nil {
+		a.watchStop()
+		a.watchStop = nil
+	}
+	if a.cancelRepo != nil {
+		a.cancelRepo()
+		a.cancelRepo = nil
+	}
+	ctx, cancel := context.WithCancel(a.backgroundCtx)
+	a.repoCtx = ctx
+	a.cancelRepo = cancel
+
+	gen := a.repoGen.Peek() + 1
+	a.repoGen.Set(gen)
+	a.repoPath.Set(rr.Root)
+	a.repoInfo.Set(rr)
+
+	a.sidebarPick.Set("")
+	a.logQuery.Set("")
+	a.historyRef.Set("")
+	a.logLimit.Set(400)
+	a.selectedCommit.Set("")
+	a.selectedWCFile.Set("")
+	a.selectedDetFile.Set("")
+	a.commitMessage.Set("")
+	a.amend.Set(false)
+	a.busyVisible.Set(false)
+
+	a.rememberRepo(rr.Root)
+
+	if a.cfg.Watch.DebounceMs > 0 {
+		go a.startWatcher(ctx, gen, rr)
+	}
+	a.scheduler.Switch(gen)
+	if a.windowHidden {
+		// The visibility watch cannot tell the scheduler about a generation
+		// that did not exist yet; align the new one when opened while hidden.
+		a.scheduler.SetVisible(gen, false)
+	}
+}
+
+func (a *app) startWatcher(ctx context.Context, gen int, rr RepoInfo) {
+	onChange := func() {
+		a.post(func() {
+			if a.repoGen.Peek() != gen {
+				return
+			}
+			a.scheduler.Event(gen)
+		})
+	}
+	var unavailableOnce bool
+	onUnavailable := func(error) {
+		a.post(func() {
+			if a.repoGen.Peek() != gen || unavailableOnce {
+				return
+			}
+			unavailableOnce = true
+			a.notifyInfo("文件监听不可用，请在改动后手动刷新")
+		})
+	}
+	_, stop, err := a.hooks.startWatcher(ctx, rr, 10000, onChange, onUnavailable)
+	if err != nil {
+		onUnavailable(err)
+		return
+	}
+	a.post(func() {
+		if a.repoGen.Peek() != gen || ctx.Err() != nil {
+			if stop != nil {
+				stop()
+			}
+			return
+		}
+		a.watchStop = stop
+	})
+}
+
+// isNotRepoFailure reports the two open failures that mean the recorded path
+// is no longer a usable repository.
+func isNotRepoFailure(err error) bool {
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if kind, ok := gitErrorKind(err); ok && kind == ErrNotRepo {
+		return true
+	}
+	return false
+}
+
+func (a *app) handleOpenFailure(path string, restore bool, err error) {
+	if kind, ok := gitErrorKind(err); ok && kind == ErrCanceled {
+		return
+	}
+	kind, _ := gitErrorKind(err)
+	if kind == ErrUnsafeRepo || kind == ErrGitMissing || kind == ErrGitOld {
+		a.showErrorDialog("打开仓库", err)
+		return
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		if restore {
+			a.forgetRecentRepo(path)
+		}
+		a.notifyInfo("仓库路径不存在：" + path)
+		return
+	}
+	if kind == ErrNotRepo {
+		if restore {
+			a.forgetRecentRepo(path)
+		}
+		a.notifyInfo("无法打开仓库：" + path + " 不是 Git 工作区")
+		return
+	}
+	a.notifyInfo("无法打开仓库：" + firstLine(err.Error()))
+}
+
+// initRepo opens a chosen directory, initialising it first only when it
+// exists and is not already part of a repository.
+func (a *app) initRepo(path string) {
+	if a.openBusy.Peek() {
+		return
+	}
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return
+	}
+	path = filepath.Clean(path)
+	a.openSeq++
+	seq := a.openSeq
+	a.openBusy.Set(true)
+	a.openTarget.Set(path)
+	ctx := a.backgroundCtx
+	go func() {
+		already := false
+		rr, err := a.hooks.openRepo(ctx, a.runner, path)
+		if err == nil {
+			already = true
+		} else if kind, _ := gitErrorKind(err); kind == ErrNotRepo {
+			if st, statErr := os.Stat(path); statErr == nil && st.IsDir() {
+				if initErr := a.hooks.initRepo(ctx, a.runner, path); initErr != nil {
+					err = initErr
+				} else {
+					rr, err = a.hooks.openRepo(ctx, a.runner, path)
+				}
+			}
+		}
+		a.post(func() { a.finishInit(seq, path, already, rr, err) })
+	}()
+}
+
+func (a *app) finishInit(seq int, path string, already bool, rr RepoInfo, err error) {
+	if seq != a.openSeq {
+		return
+	}
+	a.openBusy.Set(false)
+	a.openTarget.Set("")
+	if err != nil {
+		if kind, ok := gitErrorKind(err); ok && kind == ErrCanceled {
+			return
+		}
+		a.showErrorDialog("初始化仓库", err)
+		return
+	}
+	a.acceptRepo(rr)
+	if already {
+		a.notifyInfo("这是一个已有仓库，已直接打开")
+	} else {
+		a.notifySuccess("已初始化仓库")
+	}
+}
+
+func (a *app) chooseAndOpen() {
+	path, ok := a.hooks.chooseDir()
+	if !ok {
+		return
+	}
+	a.openRepo(path)
+}
+
+func (a *app) chooseAndInit() {
+	path, ok := a.hooks.chooseDir()
+	if !ok {
+		return
+	}
+	a.initRepo(path)
+}
+
+// --- asynchronous loaders ---------------------------------------------------
+
+// newMetaAsync must be called while a view component is being made. The
+// returned async belongs to that component: one repository generation gets
+// one meta value, and rev changes keep the old snapshot until the next lands.
+func (a *app) newMetaAsync() *ui.Async[Meta] {
+	rr := a.repoInfo.Peek()
+	return ui.NewAsync(
+		func() metaKey {
+			return metaKey{RepoGen: a.repoGen.Get(), Rev: a.refreshRev.Get()}
+		},
+		func(fctx context.Context, key metaKey) (Meta, error) {
+			defer func() {
+				a.post(func() { a.scheduler.Complete(key.RepoGen) })
+			}()
+			if rr.Root == "" {
+				return Meta{}, nil
+			}
+			return a.hooks.loadMeta(fctx, a.runner, rr)
+		},
+	)
+}
+
+// newLogAsync belongs to the same view component as meta. It resolves the
+// empty historyRef to the current branch (or HEAD when detached) and never
+// runs git log for an unborn repository.
+func (a *app) newLogAsync(meta *ui.Async[Meta]) *ui.Async[LogModel] {
+	rr := a.repoInfo.Peek()
+	return ui.NewAsync(
+		func() logKey {
+			m := meta.Get()
+			gen := a.repoGen.Get()
+			if !m.Branch.HasHead {
+				return logKey{RepoGen: gen}
+			}
+			ref := a.historyRef.Get()
+			if ref == "" {
+				if m.Branch.Detached || m.Branch.Name == "" {
+					ref = "HEAD"
+				} else {
+					ref = m.Branch.Name
+				}
+			}
+			limit := a.logLimit.Get()
+			if limit < 400 {
+				limit = 400
+			}
+			return logKey{RepoGen: gen, Ref: ref, Limit: limit, Rev: a.refreshRev.Get()}
+		},
+		func(fctx context.Context, key logKey) (LogModel, error) {
+			if key.Ref == "" || rr.Root == "" {
+				return LogModel{}, nil
+			}
+			return a.hooks.loadLog(fctx, a.runner, rr, key.Ref, key.Limit, key.RepoGen)
+		},
+	)
+}
+
+// newCommitDetailAsync loads the file list of one immutable commit. Its key
+// has no rev: a commit's detail does not change when the work tree does.
+func (a *app) newCommitDetailAsync(commit Commit) *ui.Async[CommitDetail] {
+	rr := a.repoInfo.Peek()
+	return ui.NewAsync(
+		func() detailKey {
+			return detailKey{RepoGen: a.repoGen.Get(), Hash: commit.Hash}
+		},
+		func(fctx context.Context, key detailKey) (CommitDetail, error) {
+			return a.hooks.loadCommitDetail(fctx, a.runner, rr, commit)
+		},
+	)
+}
+
+// newFileDiffAsync loads one file's two sides. refreshRev is part of the key,
+// so a refresh asks again; the selection identity (FileDiff.Key) does not
+// change. The app owns the LRU text cache.
+func (a *app) newFileDiffAsync(req DiffRequest) *ui.Async[FileDiff] {
+	rr := a.repoInfo.Peek()
+	return ui.NewAsync(
+		func() diffKey {
+			return diffKey{RepoGen: a.repoGen.Get(), Rev: a.refreshRev.Get(), Request: req}
+		},
+		func(fctx context.Context, key diffKey) (FileDiff, error) {
+			return a.hooks.loadFileDiff(fctx, a.runner, rr, key.Request, key.RepoGen, key.Rev, a.diffCache)
+		},
+	)
+}
+
+// --- write helper -----------------------------------------------------------
+
+func writeActionName(op string) string {
+	switch op {
+	case "stage":
+		return "暂存"
+	case "unstage":
+		return "取消暂存"
+	case "discard":
+		return "丢弃改动"
+	case "delete-untracked":
+		return "删除文件"
+	case "commit":
+		return "提交"
+	case "fetch":
+		return "获取"
+	case "pull":
+		return "拉取"
+	case "push":
+		return "推送"
+	case "checkout":
+		return "检出"
+	case "create-branch":
+		return "创建分支"
+	case "delete-branch":
+		return "删除分支"
+	case "init":
+		return "初始化仓库"
+	default:
+		return op
+	}
+}
+
+// runWrite runs one serialised repository write on a goroutine. It checks busy
+// on the UI thread, turns busy signals on in the same frame, and returns to
+// the UI thread with the result: success callback, one scheduler refresh (a
+// failure may change the work tree too) and the matching notice.
+func (a *app) runWrite(op, label string, network bool, onSuccess func(), fn func(context.Context) error) {
+	if a.busyCount.Peek() > 0 {
+		return
+	}
+	gen := a.repoGen.Peek()
+	base := a.repoCtx
+	if base == nil {
+		base = a.backgroundCtx
+	}
+	a.busySeq++
+	seq := a.busySeq
+	a.activeWrite = true
+	a.busyCount.Set(1)
+	a.busyLabel.Set(label)
+	a.busyVisible.Set(false)
+	a.busyNetwork.Set(network)
+	a.busyCanceling.Set(false)
+	a.cancelNetwork = nil
+
+	ctx := base
+	if network {
+		nctx, cancel := context.WithTimeout(base, networkTimeout)
+		ctx = nctx
+		a.cancelNetwork = cancel
+	}
+	timer := a.clock.AfterFunc(150*time.Millisecond, func() {
+		a.post(func() {
+			if a.busySeq == seq && a.busyCount.Peek() > 0 {
+				a.busyVisible.Set(true)
+			}
+		})
+	})
+
+	go func() {
+		err := fn(ctx)
+		a.post(func() {
+			a.finishWrite(seq, gen, op, network, onSuccess, timer, err)
+		})
+	}()
+}
+
+func (a *app) finishWrite(seq, gen int, op string, network bool, onSuccess func(), timer schedulerTimer, err error) {
+	if timer != nil {
+		timer.Stop()
+	}
+	if seq != a.busySeq {
+		return
+	}
+	a.busyCount.Set(0)
+	a.busyVisible.Set(false)
+	a.busyLabel.Set("")
+	a.busyNetwork.Set(false)
+	a.busyCanceling.Set(false)
+	a.activeWrite = false
+	if network {
+		if a.cancelNetwork != nil {
+			a.cancelNetwork()
+		}
+		a.cancelNetwork = nil
+	}
+	if err != nil {
+		kind, _ := gitErrorKind(err)
+		if errors.Is(err, context.Canceled) {
+			kind = ErrCanceled
+		} else if errors.Is(err, context.DeadlineExceeded) {
+			kind = ErrTimeout
+		}
+		switch kind {
+		case ErrCanceled:
+			a.notifyInfo("已取消")
+		case ErrConflict:
+			a.notifyWarning("已产生冲突，请解决后提交或中止")
+		case ErrNothingToDo:
+			a.notifyInfo("没有可提交的改动")
+		default:
+			a.showErrorDialog(writeActionName(op), err)
+		}
+	} else if onSuccess != nil {
+		onSuccess()
+	}
+	// Every write, success or failure, asks for one fresh snapshot.
+	if gen == a.repoGen.Peek() {
+		a.scheduler.Immediate(gen)
+	}
+}
+
+// cancelActiveWrite asks the running network operation to stop. Only a
+// network write has a cancel handle; the label turns into "正在取消…" once.
+func (a *app) cancelActiveWrite() {
+	if a.cancelNetwork == nil || a.busyCanceling.Peek() {
+		return
+	}
+	a.busyCanceling.Set(true)
+	a.busyLabel.Set("正在取消…")
+	cancel := a.cancelNetwork
+	cancel()
+}
+
+// --- actions used by the shell and the sidebar -----------------------------
+
+func (a *app) refreshNow() {
+	gen := a.repoGen.Peek()
+	if gen == 0 || a.repoPath.Peek() == "" {
+		return
+	}
+	a.scheduler.Immediate(gen)
+}
+
+func (a *app) doFetch(m Meta) {
+	if m.Repo.Root == "" {
+		return
+	}
+	if len(m.Remotes) == 0 {
+		a.notifyInfo("没有配置远程仓库")
+		return
+	}
+	rr := m.Repo
+	a.runWrite("fetch", "获取中…", true, nil, func(ctx context.Context) error {
+		return a.svc.Fetch(ctx, rr)
+	})
+}
+
+func (a *app) doPull(m Meta) {
+	if m.Repo.Root == "" {
+		return
+	}
+	if m.Branch.Upstream == "" {
+		a.notifyInfo("当前分支没有上游，先推送一次或设置上游")
+		return
+	}
+	rr := m.Repo
+	a.runWrite("pull", "拉取中…", true, nil, func(ctx context.Context) error {
+		return a.svc.Pull(ctx, rr)
+	})
+}
+
+func (a *app) doPush(m Meta) {
+	if m.Repo.Root == "" {
+		return
+	}
+	if _, blocked := pushArgsFor(m.Branch, m.Remotes); blocked != "" {
+		a.notifyInfo(blocked)
+		return
+	}
+	rr, branch, remotes := m.Repo, m.Branch, m.Remotes
+	a.runWrite("push", "推送中…", true, nil, func(ctx context.Context) error {
+		return a.svc.Push(ctx, rr, branch, remotes)
+	})
+}
+
+func (a *app) doCheckoutBranch(m Meta, name string) {
+	if m.Repo.Root == "" {
+		return
+	}
+	rr := m.Repo
+	a.runWrite("checkout", "检出中…", false, func() {
+		a.notifySuccess("已切换分支 " + name)
+	}, func(ctx context.Context) error {
+		return a.svc.CheckoutBranch(ctx, rr, name)
+	})
+}
+
+func (a *app) doCheckoutRemote(m Meta, name string) {
+	if m.Repo.Root == "" {
+		return
+	}
+	rr := m.Repo
+	a.runWrite("checkout", "检出中…", false, func() {
+		a.notifySuccess("已切换分支 " + name)
+	}, func(ctx context.Context) error {
+		return a.svc.CheckoutRemote(ctx, rr, name)
+	})
+}
+
+func (a *app) doCheckoutCommit(m Meta, hash string) {
+	if m.Repo.Root == "" {
+		return
+	}
+	rr := m.Repo
+	a.runWrite("checkout", "检出中…", false, func() {
+		a.notifySuccess("已检出提交 " + hash)
+	}, func(ctx context.Context) error {
+		return a.svc.CheckoutCommit(ctx, rr, hash)
+	})
+}
+
+// refVisibleInMeta reports whether a sidebar pick still names something in
+// the snapshot. Workspace rows always count while a repository is loaded.
+func refVisibleInMeta(m Meta, pick string) bool {
+	if pick == "history" || pick == "working" {
+		return true
+	}
+	for _, ref := range m.Refs {
+		switch ref.Kind {
+		case RefLocalBranch:
+			if pick == "b:"+ref.FullName {
+				return true
+			}
+		case RefRemoteBranch:
+			if pick == "r:"+ref.FullName {
+				return true
+			}
+		case RefTag:
+			if pick == "t:"+ref.FullName {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// refForPick returns the ref a sidebar row shows history for.
+func refForPick(m Meta, pick string) string {
+	for _, ref := range m.Refs {
+		var key string
+		switch ref.Kind {
+		case RefLocalBranch:
+			key = "b:" + ref.FullName
+		case RefRemoteBranch:
+			key = "r:" + ref.FullName
+		case RefTag:
+			key = "t:" + ref.FullName
+		}
+		if key == pick {
+			return ref.Name
+		}
+	}
+	return ""
+}
+
+// applyMetaDefaults is the watch apply body: it never runs on a background
+// goroutine. It picks the default view only when nothing is chosen, falls back
+// to history when the chosen ref vanished, and records the ref it sees.
+func (a *app) applyMetaDefaults(m Meta) {
+	if m.Repo.Root == "" {
+		return
+	}
+	pick := a.sidebarPick.Peek()
+	if pick == "" {
+		if len(m.Changes) > 0 {
+			a.sidebarPick.Set("working")
+		} else {
+			a.sidebarPick.Set("history")
+		}
+		return
+	}
+	if !refVisibleInMeta(m, pick) {
+		a.sidebarPick.Set("history")
+		a.historyRef.Set("")
+		return
+	}
+	if strings.HasPrefix(pick, "b:") || strings.HasPrefix(pick, "r:") || strings.HasPrefix(pick, "t:") {
+		if a.historyRef.Peek() == "" {
+			if ref := refForPick(m, pick); ref != "" {
+				a.historyRef.Set(ref)
+			}
+		}
+	}
+	if pick == "history" && a.historyRef.Peek() != "" {
+		a.historyRef.Set("")
+	}
+}
+
+// resolvedLogRef is the ref the history log source should ask for.
+func (a *app) resolvedLogRef(m Meta) string {
+	if !m.Branch.HasHead {
+		return ""
+	}
+	if ref := a.historyRef.Peek(); ref != "" {
+		return ref
+	}
+	if m.Branch.Detached || m.Branch.Name == "" {
+		return "HEAD"
+	}
+	return m.Branch.Name
+}
+
+// setSidebarPick is the click handler shared by the shell and tests. Switching
+// the history source clears the local history filter and selection and starts
+// the log window at 400 again.
+func (a *app) setSidebarPick(m Meta, row sidebarRow) {
+	if row.Kind == sideWorkspace && row.Key == "history" {
+		a.sidebarPick.Set("history")
+		a.historyRef.Set("")
+		a.logQuery.Set("")
+		a.selectedCommit.Set("")
+		a.selectedDetFile.Set("")
+		a.logLimit.Set(400)
+		return
+	}
+	if row.Kind == sideWorkspace {
+		a.sidebarPick.Set("working")
+		return
+	}
+	oldRef := a.historyRef.Peek()
+	newRef := row.Ref
+	if oldRef != newRef || a.sidebarPick.Peek() != row.Key {
+		a.logQuery.Set("")
+		a.selectedCommit.Set("")
+		a.selectedDetFile.Set("")
+		a.logLimit.Set(400)
+	}
+	a.sidebarPick.Set(row.Key)
+	a.historyRef.Set(newRef)
+}
