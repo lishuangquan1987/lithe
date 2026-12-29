@@ -15,7 +15,7 @@ func TestPullArgsValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"pull", "--no-edit", "origin", "main"}; !reflect.DeepEqual(args, want) {
+	if want := []string{"pull", "--no-edit", "--no-rebase", "origin", "main"}; !reflect.DeepEqual(args, want) {
 		t.Fatalf("default pull args = %#v, want %#v", args, want)
 	}
 	all := base
@@ -27,7 +27,7 @@ func TestPullArgsValidation(t *testing.T) {
 	rebase := base
 	rebase.Rebase = true
 	args, err = pullArgs(rebase)
-	if err != nil || !containsArg(args, "--rebase") || containsArg(args, "--no-edit") {
+	if err != nil || !containsArg(args, "--rebase") || containsArg(args, "--no-edit") || containsArg(args, "--no-rebase") {
 		t.Fatalf("rebase args=%#v err=%v", args, err)
 	}
 	for _, bad := range []PullRequest{

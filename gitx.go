@@ -218,7 +218,7 @@ func (g *gitRunner) run(ctx context.Context, req gitRequest) (gitOutput, error) 
 		stderrText += "\n输出已截断（上限 64 KiB）"
 	}
 
-	if errors.Is(runErr, exec.ErrNotFound) && ctxErr == nil {
+	if (errors.Is(runErr, exec.ErrNotFound) || errors.Is(runErr, os.ErrNotExist)) && ctxErr == nil {
 		ge := &GitError{
 			Kind:     ErrGitMissing,
 			Op:       req.Op,

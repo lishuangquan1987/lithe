@@ -89,11 +89,22 @@ func remoteURLError(raw string) string {
 		return "不支持的远端 URL 协议：" + prefix
 	}
 	if filepath.IsAbs(raw) || filepath.VolumeName(raw) != "" ||
+		isWindowsDrivePath(raw) ||
 		strings.HasPrefix(raw, "./") || strings.HasPrefix(raw, ".\\") ||
 		strings.HasPrefix(raw, "../") || strings.HasPrefix(raw, "..\\") {
 		return ""
 	}
 	return "请输入有效的远端 URL（例如 https://…、git@host:path 或本地仓库路径）"
+}
+
+// isWindowsDrivePath recognizes C:\repo and C:/repo even when the app runs
+// on a Unix-like system, so a remote URL's validation does not depend on the
+// host OS. Git itself will still decide whether the path exists.
+func isWindowsDrivePath(raw string) bool {
+	if len(raw) < 3 || raw[1] != ':' || (raw[2] != '\\' && raw[2] != '/') {
+		return false
+	}
+	return (raw[0] >= 'A' && raw[0] <= 'Z') || (raw[0] >= 'a' && raw[0] <= 'z')
 }
 
 func checkedRemoteURL(op, raw string) (string, error) {

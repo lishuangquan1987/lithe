@@ -377,7 +377,7 @@ func (s *gitService) Fetch(ctx context.Context, rr RepoInfo) error {
 
 func (s *gitService) Pull(ctx context.Context, rr RepoInfo) error {
 	return s.writes.Do(ctx, "pull", func(ctx context.Context) error {
-		return s.g.networkWrite(ctx, rr.Root, "pull", "pull", "--no-edit")
+		return s.g.networkWrite(ctx, rr.Root, "pull", "pull", "--no-edit", "--no-rebase")
 	})
 }
 

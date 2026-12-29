@@ -168,7 +168,7 @@ func pullArgs(req PullRequest) ([]string, error) {
 	}
 	args := []string{"pull"}
 	if !req.Rebase {
-		args = append(args, "--no-edit")
+		args = append(args, "--no-edit", "--no-rebase")
 	}
 	if !req.CommitMerge {
 		args = append(args, "--no-commit")
