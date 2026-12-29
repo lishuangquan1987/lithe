@@ -216,11 +216,11 @@ func workMenuItemList(c Change, busy, exists bool) []workMenuItem {
 	return nil
 }
 
-// workFilePresent is the snapshot-only existence hint. Deleted and untracked
-// paths are handled separately; the actual filesystem check happens in the
+// workFilePresent is the snapshot-only existence hint: only a deleted worktree
+// path is known to be absent. The actual filesystem check happens in the
 // background action before it opens the file manager.
 func workFilePresent(c Change) bool {
-	return c.Status != 'D' && c.Status != '?'
+	return c.Status != 'D'
 }
 
 // The task 20 dialog file installs these two confirmations; until then the

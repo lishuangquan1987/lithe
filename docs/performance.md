@@ -170,6 +170,11 @@ go test -run '^$' -bench 'Benchmark(LayoutGraph10k|ParseStatus10k|Filter10kCommi
 | `BenchmarkFilter10kCommits` | 10.8 ms | 5.4 MB | 20,001 |
 
 `tools/benchrepo` 已可生成 10k 提交、300 分支、2k 工作区文件和 20 MB
-二进制的可复现仓库。冷启动、空闲 CPU、真机滚动帧、网络超时、监听风暴和
-浅色/深色人工走查尚未在这份实现记录中完成，因此 §6.2 的复选框保持未勾选；
-不得把这些合成数字当作端到端验收结果。
+二进制的可复现仓库。`TestLargeWorkcopyListVirtualizesAndSelectionDoesNotRebuildAll`
+记录 2000 行工作区视图初始 `Stats().Made=205`、切换选中 `Made=80`（阈值分别
+500/200），证明列表按可见行构建而非整表重建。
+
+冷启动、空闲 CPU、真机滚动帧、网络超时、监听风暴和真机人工走查尚未在这份
+实现记录中完成；`docs/acceptance/m1/` 的六张截图来自 `ui.NewTester`，是亮/暗
+视图验收图，不是真机截图。因此 §6.2 的复选框保持未勾选；不得把合成数字或
+测试器截图当作端到端验收结果。

@@ -65,6 +65,9 @@ func screenshotShellFixture(t *testing.T, meta Meta, theme string) (*app, *ui.Te
 }
 
 func TestWriteAcceptanceScreenshots(t *testing.T) {
+	if os.Getenv("LITHE_WRITE_ACCEPTANCE_SCREENSHOTS") != "1" {
+		t.Skip("set LITHE_WRITE_ACCEPTANCE_SCREENSHOTS=1 to regenerate docs/acceptance/m1 PNGs")
+	}
 	for _, mode := range []string{"light", "dark"} {
 		cfg := appTestConfig()
 		cfg.Theme = mode

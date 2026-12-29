@@ -228,6 +228,9 @@ func TestWorkMenuItems(t *testing.T) {
 	if items := workMenuItemList(untracked, false, true); items[0].ID != wcMenuDelete || items[0].Label != "删除文件…" {
 		t.Fatalf("untracked menu = %+v", items)
 	}
+	if items := workMenuItemList(untracked, false, workFilePresent(untracked)); items[1].Disabled {
+		t.Fatalf("untracked reveal should be available: %+v", items[1])
+	}
 	items = workMenuItemList(staged, false, workFilePresent(staged))
 	if len(items) != 3 || items[0].Label != "取消暂存" {
 		t.Fatalf("staged menu = %+v", items)
