@@ -24,7 +24,19 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev
-      - run: go test ./...
+      - name: go test ./...
+        id: go_test
+        shell: bash
+        run: |
+          set -o pipefail
+          go test ./... 2>&1 | tee go-test.log
+      - name: Surface failing tests as annotations
+        if: failure() && steps.go_test.outcome == 'failure'
+        shell: bash
+        run: |
+          grep -E -- '--- FAIL:|^FAIL[[:space:]]|^panic:|runtime error R6016|fatal error:' go-test.log | head -n 30 | while IFS= read -r line; do
+            printf '::error title=go test failure::%s\n' "$line"
+          done
       - run: go tool mygo vet .
       - run: CGO_ENABLED=0 go test ./...
       - if: matrix.linux == true
