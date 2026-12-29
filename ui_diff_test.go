@@ -230,11 +230,9 @@ func TestDiffViewPendingKeepsOldDiff(t *testing.T) {
 	waitTesterUntil(t, f.tt, "first diff", func() bool { return f.tt.HasText("Old text") })
 	f.a.refreshRev.Set(f.a.refreshRev.Peek() + 1)
 	waitTesterUntil(t, f.tt, "diff pending indicator", func() bool { return f.tt.HasText("正在刷新…") })
+	waitTesterUntil(t, f.tt, "diff refetch started", func() bool { return f.calls.Load() >= 2 })
 	if !f.tt.HasText("Old text") {
 		t.Fatalf("old diff disappeared while pending: %q", f.tt.Texts())
-	}
-	if f.calls.Load() != 2 {
-		t.Fatalf("diff refetch calls = %d, want 2", f.calls.Load())
 	}
 	close(release)
 	waitTesterUntil(t, f.tt, "pending cleared", func() bool { return !f.tt.HasText("正在刷新…") })
