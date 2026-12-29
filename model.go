@@ -88,6 +88,12 @@ type Stash struct {
 	Time     time.Time
 }
 
+type StashDetail struct {
+	Stash Stash
+	Files []FileChange
+	Base  string
+}
+
 type DecorationKind uint8
 
 const (

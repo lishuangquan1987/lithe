@@ -38,6 +38,11 @@ type gitRequest struct {
 	Stdin       []byte
 	OutputLimit int
 	Timeout     time.Duration
+	// NoLiteralPathspec is used only by stash --include-untracked/--all/--keep-index
+	// with no paths: Git's stash leaves untracked entries out or fails with its
+	// internal pathspec when literal mode is forced without a pathspec. With any
+	// user path, literal mode stays enabled.
+	NoLiteralPathspec bool
 }
 
 type gitOutput struct {
@@ -46,11 +51,13 @@ type gitOutput struct {
 }
 
 type gitRunner struct {
-	exe     string
-	sem     chan struct{}
-	mu      sync.Mutex
-	verOK   bool
-	version string
+	exe      string
+	sem      chan struct{}
+	mu       sync.Mutex
+	verOK    bool
+	version  string
+	verMajor int
+	verMinor int
 }
 
 func newGitRunner() *gitRunner {
@@ -87,13 +94,18 @@ var managedGitEnv = map[string]bool{
 }
 
 func gitEnv(kind commandKind) []string {
+	return gitEnvMode(kind, false)
+}
+
+func gitEnvMode(kind commandKind, noLiteralPathspec bool) []string {
 	env := make([]string, 0, len(os.Environ())+9)
 	for _, entry := range os.Environ() {
 		key := entry
 		if i := strings.IndexByte(entry, '='); i >= 0 {
 			key = entry[:i]
 		}
-		if managedGitEnv[strings.ToUpper(key)] {
+		if managedGitEnv[strings.ToUpper(key)] ||
+			(noLiteralPathspec && strings.EqualFold(key, "GIT_LITERAL_PATHSPECS")) {
 			continue
 		}
 		env = append(env, entry)
@@ -106,8 +118,10 @@ func gitEnv(kind commandKind) []string {
 		"GIT_PAGER=cat",
 		"LC_ALL=C",
 		"LANG=C",
-		"GIT_LITERAL_PATHSPECS=1",
 	)
+	if !noLiteralPathspec {
+		env = append(env, "GIT_LITERAL_PATHSPECS=1")
+	}
 	if kind == kindRead {
 		env = append(env, "GIT_OPTIONAL_LOCKS=0")
 	}
@@ -174,7 +188,7 @@ func (g *gitRunner) run(ctx context.Context, req gitRequest) (gitOutput, error) 
 
 	cmd := exec.CommandContext(runCtx, g.exe, fullArgs...)
 	cmd.Dir = req.Dir
-	cmd.Env = gitEnv(req.Kind)
+	cmd.Env = gitEnvMode(req.Kind, req.NoLiteralPathspec)
 	if req.Stdin != nil {
 		cmd.Stdin = bytes.NewReader(req.Stdin)
 	}
@@ -260,6 +274,18 @@ func (g *gitRunner) localWrite(ctx context.Context, dir, op string, stdin []byte
 		Kind:  kindLocalWrite,
 		Args:  args,
 		Stdin: stdin,
+	})
+	return err
+}
+
+func (g *gitRunner) localWriteWithoutLiteralPathspec(ctx context.Context, dir, op string, stdin []byte, args ...string) error {
+	_, err := g.run(ctx, gitRequest{
+		Dir:               dir,
+		Op:                op,
+		Kind:              kindLocalWrite,
+		Args:              args,
+		Stdin:             stdin,
+		NoLiteralPathspec: true,
 	})
 	return err
 }
@@ -470,7 +496,7 @@ func ensureGit(ctx context.Context, g *gitRunner) error {
 		return err
 	}
 	text := strings.TrimSpace(string(raw))
-	_, _, ok, parseErr := parseGitVersion(text)
+	major, minor, ok, parseErr := parseGitVersion(text)
 	if parseErr != nil {
 		ge := &GitError{
 			Kind:     ErrGit,
@@ -496,6 +522,17 @@ func ensureGit(ctx context.Context, g *gitRunner) error {
 	g.mu.Lock()
 	g.verOK = true
 	g.version = text
+	g.verMajor = major
+	g.verMinor = minor
 	g.mu.Unlock()
 	return nil
+}
+
+func (g *gitRunner) supportsStashStaged(ctx context.Context) (bool, error) {
+	if err := ensureGit(ctx, g); err != nil {
+		return false, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.verMajor > 2 || (g.verMajor == 2 && g.verMinor >= 35), nil
 }

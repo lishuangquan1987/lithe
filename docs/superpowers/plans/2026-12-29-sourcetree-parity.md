@@ -402,7 +402,7 @@ git push
 `model.go`（必要时类型调整）。每个方法都是写队列内 `g.localWrite` 或
 `g.networkWrite`，参数数组带 `--` 校验，超时与输出限额不降。
 
-- [ ] **步骤 1：拉取/推送/获取**
+- [x] **步骤 1：拉取/推送/获取**
   新增：
   ```go
   func (s *gitService) FetchWithOptions(ctx context.Context, rr RepoInfo, o FetchOptions) error
@@ -433,7 +433,7 @@ git push
     必须先经 `redactSecrets`**（`https://user:token@host/x` → `https://***@host/x`），
     不能让带凭据 URL 进入对话框或 Tooltip。无 URL 时给空。加
     `TestRemoteURLsRedactCredentials`。
-- [ ] **步骤 2：分支更多动作**
+- [x] **步骤 2：分支更多动作**
   ```go
   func (s *gitService) CreateBranchEx(ctx context.Context, rr RepoInfo,
       name, start string, checkout bool) error
@@ -442,7 +442,7 @@ git push
   ```
   `CreateBranchEx`：`git branch -- name [start]`，checkout 时 `git switch -c name [start]`（一个命令即原子）；删除本地沿用 `DeleteBranch(force)`；
   删除远程用 `git push --delete remote branch`（networkWrite），并校验 remote/branch。
-- [ ] **步骤 3：Merge/Rebase/Cherry-pick/Revert/Reset**
+- [x] **步骤 3：Merge/Rebase/Cherry-pick/Revert/Reset**
   ```go
   func (s *gitService) Merge(ctx context.Context, rr RepoInfo, rev string, o MergeOptions) error
   func (s *gitService) Rebase(ctx context.Context, rr RepoInfo, onto string) error
@@ -475,7 +475,7 @@ git push
     菜单/横幅只在 `Meta.Ops` 指示对应操作时显示可用项；无冲突可走恢复命令，
     冲突仍在时继续命令由 Git 拒绝而不是 UI 猜状态。
     `SkipOp` 只允许 rebase/cherry-pick/revert（merge 没有 skip），其余 op 拒绝。
-- [ ] **步骤 4：Stash 与 Tag**
+- [x] **步骤 4：Stash 与 Tag**
   ```go
   func (s *gitService) StashPush(ctx context.Context, rr RepoInfo, o StashOptions) error
   func (s *gitService) StashApply(ctx context.Context, rr RepoInfo, selector string, pop bool) error
@@ -513,12 +513,19 @@ git push
     `StagedOnly+KeepIndex`、`AllStash+Paths` 被拒绝；真实 git 做 `--staged`
     （supported=true）、`--keep-index`、`-u`、`--all`、带 paths 的 selected-files
     stash（selected 未暂存内容确实被藏）并断言 stash 内容和残留工作区。
+    实现陷阱：`gitRunner` 默认的 `GIT_LITERAL_PATHSPECS=1` 会让不带 pathspec 的
+    `stash push --include-untracked/--all` 留下未跟踪项，`--keep-index` 的无
+    pathspec 形式会报 pathspec 错误并留下错误状态；请求级
+    `gitRequest.NoLiteralPathspec` 仅对“无 Paths 的这类 stash”清除该变量
+    （含 `--keep-index`，已实测），任何用户 Paths 仍走 literal；写测试证明 `-u`
+    真把 new.txt 收入 stash 且工作区清了、`--keep-index` 保留 index 并 stash
+    其余改动，architecture §5.1 记录例外。
   - Tag: 轻量 `git tag name target`；附注 `git tag -a -m msg name target`；
     ForceMove 用 `-f`；target 默认 HEAD；名字校验复用分支名基础规则并拒绝空白/
     前导 `-`。PushRemote 非空则成功后 `git push remote refs/tags/name`（单独
     报告）。删除本地 `git tag -d name`；远端用 `git push remote --delete
     refs/tags/name`。
-- [ ] **步骤 4b：Stash 只读详情**
+- [x] **步骤 4b：Stash 只读详情**
   增加纯数据与 loader：
   ```go
   type StashDetail struct {
@@ -537,13 +544,13 @@ git push
   - 测试：stash 两个 tracked 改动后 `loadStashDetail` 的 Files/Base 正确且
     `loadFileDiff` 对该 request 返回改动文本；无 stash/非法 selector 报可读错。
     不可把 stash 当成普通提交 source 混用（DiffSource 保持三值）。
-- [ ] **步骤 5：真实 git 集成测试**
+- [x] **步骤 5：真实 git 集成测试**
   每个方法至少一条成功路径和一条失败/拒绝路径：`PullWithOptions`/`PushWithOptions`
   用本地 bare remote；Merge/Rebase/CherryPick/Revert/Reset 在临时仓库分支上做
   前后 commit 断言；Stash pop/apply/drop 及带未跟踪；Tag 轻量/附注/删除/远端
   删除；分支 checked-out 创建及远程删除。冲突后 `detectOps` 应检测状态；
   abort 恢复。不要使用用户仓库。
-- [ ] **步骤 6：运行、vet、commit**
+- [x] **步骤 6：运行、vet、commit**
 
 ```powershell
 go test -run 'Test(GitService|FetchWith|PullWith|PushWith|CreateBranchEx|Merge|Rebase|CherryPick|Revert|Reset|Stash|Tag|RemoteURL)' -count=1 -timeout 10m .

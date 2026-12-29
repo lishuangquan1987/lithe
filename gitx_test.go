@@ -760,6 +760,24 @@ func TestEnsureGitMalformedVersion(t *testing.T) {
 	}
 }
 
+func TestGitEnvNoLiteralPathspecException(t *testing.T) {
+	has := func(env []string, entry string) bool {
+		for _, e := range env {
+			if e == entry {
+				return true
+			}
+		}
+		return false
+	}
+	if env := gitEnv(kindLocalWrite); !has(env, "GIT_LITERAL_PATHSPECS=1") {
+		t.Fatal("default git env lost literal pathspec mode")
+	}
+	if env := gitEnvMode(kindLocalWrite, true); has(env, "GIT_LITERAL_PATHSPECS=1") ||
+		!has(env, "GIT_EDITOR=true") || !has(env, "LC_ALL=C") {
+		t.Fatalf("no-literal git env = %v", env)
+	}
+}
+
 func TestGitRunnerReadsRealGitOutput(t *testing.T) {
 	dir := t.TempDir()
 	cmd := exec.Command("git", "init", "-q", dir)

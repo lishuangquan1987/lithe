@@ -203,14 +203,14 @@ amend           *ui.Signal[bool]          // 修订上次提交
 
 ### 5.1 调用约定
 
-- **永不经过 shell**：`exec.CommandContext(ctx, "git", args...)`；所有 git 调用设置 `GIT_LITERAL_PATHSPECS=1`，路径以 `--` 隔离后再按字面解释，杜绝注入以及 `:(magic)` 与通配符展开。
+- **永不经过 shell**：`exec.CommandContext(ctx, "git", args...)`；默认所有 git 调用设置 `GIT_LITERAL_PATHSPECS=1`，路径以 `--` 隔离后再按字面解释，杜绝注入以及 `:(magic)` 与通配符展开。唯一例外是**没有携带任何 pathspec** 的 `stash push --include-untracked/--all/--keep-index`：实测强制 literal 时 Git 不会把未跟踪项放入 stash，且 `--keep-index` 的无 pathspec 形式会报 pathspec 错误并留下错误状态；只有这类无路径命令清除这个变量（请求级 `NoLiteralPathspec`，没有任何路径参数可被解释）；用户指定 `Paths`（“选中的文件”）时仍启用 literal。
 - **统一前缀**：`--no-pager -c core.quotepath=false -c color.ui=false -c core.fsmonitor=false`。`diff` / `show` 类命令再加 `--no-ext-diff --no-textconv`（防止用户或仓库配置里的外部 diff / textconv 命令改变输出或执行程序）。
 - **环境变量**：
 
 | 变量 | 值 | 用途 |
 |---|---|---|
 | `GIT_TERMINAL_PROMPT` | `0` | 禁止终端交互提示，避免进程挂死 |
-| `GIT_LITERAL_PATHSPECS` | `1` | 所有命令：路径只按字面解释，不被 `:(magic)` 或通配符展开 |
+| `GIT_LITERAL_PATHSPECS` | `1` | 默认所有命令：路径只按字面解释，不被 `:(magic)` 或通配符展开。例外见 §5.1：无 pathspec 的 stash include-untracked/all/keep-index 清除（有 pathspec 的选中文件 stash 仍为 1） |
 | `GIT_OPTIONAL_LOCKS` | `0`（仅只读命令） | 读取状态时不与写操作争抢 `index.lock` |
 | `GIT_MERGE_AUTOEDIT` | `no` | merge 不打开编辑器 |
 | `GIT_EDITOR` | `true`（依赖 Git 自带 sh 的 `true` 内建；M2 继续类命令才启用） | `git merge --continue` / `rebase --continue` 等不打开编辑器 |
@@ -431,7 +431,7 @@ lithe/
 
 ## 9. 安全与稳健性
 
-- **不拼 shell**：分支名、路径、提交信息一律作为参数或 stdin 传递；分支/标签名创建前做本地格式校验，所有命令设 `GIT_LITERAL_PATHSPECS=1` 并以 `--` 隔离路径，避免 `:(magic)` 与通配符解释。
+- **不拼 shell**：分支名、路径、提交信息一律作为参数或 stdin 传递；分支/标签名创建前做本地格式校验，默认 `GIT_LITERAL_PATHSPECS=1` 并以 `--` 隔离路径，避免 `:(magic)` 与通配符解释；唯一无 pathspec 的 stash 例外见 §5.1。
 - **不信任仓库/用户的输出类配置**：每次 git 调用显式中和颜色、pager、外部 diff、textconv、fsmonitor、交互编辑器与终端提示（§5.1）；不使用户输出的机器格式被配置污染，也不因这些配置触发外部程序。
 - **hooks 与凭据助手属用户信任范围**：写操作（提交、检出、合并等）会像终端 git 一样执行仓库 hooks；认证沿用系统凭据助手/SSH。应用不保存凭据、不读取或展示环境变量。README 与安全说明需告知“在不可信仓库中执行写操作会运行其 hooks”。
 - **safe.directory 不自动修改**：遇到 `dubious ownership` 只展示原因与可复制的 `git config --global --add safe.directory <path>` 命令，由用户决定。
