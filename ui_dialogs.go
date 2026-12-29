@@ -609,12 +609,7 @@ func (a *app) registerShortcuts() {
 		if a.repoPath.Peek() == "" {
 			return
 		}
-		a.sidebarPick.Set("history")
-		a.historyRef.Set("")
-		a.logQuery.Set("")
-		a.selectedCommit.Set("")
-		a.selectedDetFile.Set("")
-		a.logLimit.Set(400)
+		a.openHistoryWorkspace()
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
 		if a.repoPath.Peek() == "" {

@@ -48,7 +48,7 @@ func screenshotShellFixture(t *testing.T, meta Meta, theme string) (*app, *ui.Te
 	}
 	rows, maxLanes := layoutGraph(raw)
 	logs := LogModel{RepoGen: 1, Ref: "main", Limit: 400, MaxLanes: maxLanes, Commits: rows}
-	a.hooks.loadLog = func(context.Context, *gitRunner, RepoInfo, string, int, int) (LogModel, error) {
+	a.hooks.loadHistory = func(context.Context, *gitRunner, RepoInfo, HistoryQuery, int, int) (LogModel, error) {
 		return logs, nil
 	}
 	a.hooks.loadCommitDetail = func(_ context.Context, _ *gitRunner, _ RepoInfo, c Commit) (CommitDetail, error) {

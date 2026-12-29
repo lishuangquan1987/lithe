@@ -214,8 +214,8 @@ func TestSidebarView(t *testing.T) {
 	a.scheduler.Switch(1)
 	a.scheduler.Complete(1)
 	a.hooks.loadMeta = func(context.Context, *gitRunner, RepoInfo) (Meta, error) { return meta, nil }
-	a.hooks.loadLog = func(_ context.Context, _ *gitRunner, _ RepoInfo, ref string, limit, gen int) (LogModel, error) {
-		return LogModel{RepoGen: gen, Ref: ref, Limit: limit}, nil
+	a.hooks.loadHistory = func(_ context.Context, _ *gitRunner, _ RepoInfo, q HistoryQuery, limit, gen int) (LogModel, error) {
+		return LogModel{RepoGen: gen, Ref: q.Ref, Query: q, Limit: limit}, nil
 	}
 
 	tt := ui.NewTester(a.view, 1080, 700)

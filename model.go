@@ -151,6 +151,7 @@ type CommitRow struct {
 type LogModel struct {
 	RepoGen  int
 	Ref      string
+	Query    HistoryQuery
 	Limit    int
 	Commits  []CommitRow
 	HasMore  bool

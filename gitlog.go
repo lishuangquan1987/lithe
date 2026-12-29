@@ -118,16 +118,51 @@ func displayRefName(ref string) string {
 	return ref
 }
 
-func loadLog(ctx context.Context, g *gitRunner, rr RepoInfo, ref string, limit, repoGen int) (LogModel, error) {
+func buildHistoryArgs(q HistoryQuery, limit int) ([]string, error) {
 	if limit <= 0 || limit%400 != 0 {
-		return LogModel{}, fmt.Errorf("loadLog: limit %d must be a positive multiple of 400", limit)
+		return nil, fmt.Errorf("buildHistoryArgs: limit %d must be a positive multiple of 400", limit)
 	}
-	if ref == "" || strings.HasPrefix(ref, "-") {
-		return LogModel{}, fmt.Errorf("loadLog: invalid ref %q", ref)
+	var order string
+	switch q.Order {
+	case HistoryDateOrder:
+		order = "--date-order"
+	case HistoryAncestorOrder:
+		order = "--topo-order"
+	default:
+		return nil, fmt.Errorf("buildHistoryArgs: invalid order %d", q.Order)
 	}
-	data, err := g.read(ctx, rr.Root, "log", maxStructuredOut,
-		"log", "--topo-order", "-n", strconv.Itoa(limit), "--decorate=full", "-z",
-		"--format="+logFormat, ref, "--")
+	args := []string{"log", order, "-n", strconv.Itoa(limit), "--decorate=full", "-z", "--format=" + logFormat}
+	switch q.Scope {
+	case HistoryAllBranches:
+		if q.Ref != "" {
+			return nil, fmt.Errorf("buildHistoryArgs: all-branches query has ref %q", q.Ref)
+		}
+		args = append(args, "--branches", "--tags")
+		if q.ShowRemote {
+			args = append(args, "--remotes")
+		}
+	case HistoryCurrentBranch, HistoryRef:
+		ref := q.Ref
+		if q.Scope == HistoryCurrentBranch && ref == "" {
+			ref = "HEAD"
+		}
+		if ref == "" || strings.HasPrefix(ref, "-") {
+			return nil, fmt.Errorf("buildHistoryArgs: invalid ref %q", ref)
+		}
+		args = append(args, ref)
+	default:
+		return nil, fmt.Errorf("buildHistoryArgs: invalid scope %d", q.Scope)
+	}
+	return append(args, "--"), nil
+}
+
+func loadHistory(ctx context.Context, g *gitRunner, rr RepoInfo,
+	q HistoryQuery, limit, repoGen int) (LogModel, error) {
+	args, err := buildHistoryArgs(q, limit)
+	if err != nil {
+		return LogModel{}, err
+	}
+	data, err := g.read(ctx, rr.Root, "log", maxStructuredOut, args...)
 	if err != nil {
 		return LogModel{}, err
 	}
@@ -138,12 +173,32 @@ func loadLog(ctx context.Context, g *gitRunner, rr RepoInfo, ref string, limit, 
 	rows, maxLanes := layoutGraph(commits)
 	return LogModel{
 		RepoGen:  repoGen,
-		Ref:      ref,
+		Ref:      q.Ref,
+		Query:    q,
 		Limit:    limit,
 		Commits:  rows,
 		HasMore:  len(commits) == limit,
 		MaxLanes: maxLanes,
 	}, nil
+}
+
+func loadLog(ctx context.Context, g *gitRunner, rr RepoInfo, ref string, limit, repoGen int) (LogModel, error) {
+	return loadHistory(ctx, g, rr, HistoryQuery{Scope: HistoryRef, Ref: ref}, limit, repoGen)
+}
+
+func filterHistoryByAuthor(rows []CommitRow, author string) []CommitRow {
+	q := strings.ToLower(strings.TrimSpace(author))
+	if q == "" {
+		return rows
+	}
+	out := make([]CommitRow, 0, len(rows))
+	for _, r := range rows {
+		if strings.Contains(strings.ToLower(r.AuthorName), q) ||
+			strings.Contains(strings.ToLower(r.AuthorEmail), q) {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // parseNameStatus reads a NUL field stream of status/path pairs. Rename and

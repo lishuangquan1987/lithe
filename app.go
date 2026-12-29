@@ -28,7 +28,7 @@ type dialogSpec struct {
 type appHooks struct {
 	openRepo         func(context.Context, *gitRunner, string) (RepoInfo, error)
 	loadMeta         func(context.Context, *gitRunner, RepoInfo) (Meta, error)
-	loadLog          func(context.Context, *gitRunner, RepoInfo, string, int, int) (LogModel, error)
+	loadHistory      func(context.Context, *gitRunner, RepoInfo, HistoryQuery, int, int) (LogModel, error)
 	loadCommitDetail func(context.Context, *gitRunner, RepoInfo, Commit) (CommitDetail, error)
 	loadFileDiff     func(context.Context, *gitRunner, RepoInfo, DiffRequest, int, int, *diffCache) (FileDiff, error)
 	initRepo         func(context.Context, *gitRunner, string) error
@@ -40,7 +40,7 @@ func defaultAppHooks() appHooks {
 	return appHooks{
 		openRepo:         openRepo,
 		loadMeta:         loadMeta,
-		loadLog:          loadLog,
+		loadHistory:      loadHistory,
 		loadCommitDetail: loadCommitDetail,
 		loadFileDiff:     loadFileDiff,
 		initRepo:         initGitRepo,
@@ -58,9 +58,10 @@ type metaKey struct {
 
 type logKey struct {
 	RepoGen int
-	Ref     string
+	Query   HistoryQuery
 	Limit   int
 	Rev     int
+	Enabled bool
 }
 
 type detailKey struct {
@@ -89,38 +90,42 @@ type app struct {
 	repoCtx          context.Context
 	cancelRepo       context.CancelFunc
 
-	repoPath        *ui.Signal[string]
-	repoInfo        *ui.Signal[RepoInfo]
-	repoGen         *ui.Signal[int]
-	refreshRev      *ui.Signal[int]
-	openBusy        *ui.Signal[bool]
-	openTarget      *ui.Signal[string]
-	busyCount       *ui.Signal[int]
-	busyLabel       *ui.Signal[string]
-	busyVisible     *ui.Signal[bool]
-	busyNetwork     *ui.Signal[bool]
-	busyCanceling   *ui.Signal[bool]
-	recentRepos     *ui.Signal[[]string]
-	cancelNetwork   context.CancelFunc
-	sidebarPick     *ui.Signal[string]
-	logQuery        *ui.Signal[string]
-	historyRef      *ui.Signal[string]
-	logLimit        *ui.Signal[int]
-	selectedCommit  *ui.Signal[string]
-	selectedWCFile  *ui.Signal[string]
-	selectedDetFile *ui.Signal[string]
-	diffLayout      *ui.Signal[string]
-	sidebarWidth    *ui.Signal[float32]
-	historySplit    *ui.Signal[float32]
-	workcopySplit   *ui.Signal[float32]
-	commitMessage   *ui.Signal[string]
-	amend           *ui.Signal[bool]
-	errorDialogOpen *ui.Signal[bool]
-	errorDialog     *ui.Signal[dialogSpec]
-	lastNotice      *ui.Signal[string]
-	watchStop       func()
-	openSeq         int
-	activeWrite     bool
+	repoPath           *ui.Signal[string]
+	repoInfo           *ui.Signal[RepoInfo]
+	repoGen            *ui.Signal[int]
+	refreshRev         *ui.Signal[int]
+	openBusy           *ui.Signal[bool]
+	openTarget         *ui.Signal[string]
+	busyCount          *ui.Signal[int]
+	busyLabel          *ui.Signal[string]
+	busyVisible        *ui.Signal[bool]
+	busyNetwork        *ui.Signal[bool]
+	busyCanceling      *ui.Signal[bool]
+	recentRepos        *ui.Signal[[]string]
+	cancelNetwork      context.CancelFunc
+	sidebarPick        *ui.Signal[string]
+	logQuery           *ui.Signal[string]
+	historyRef         *ui.Signal[string]
+	historyAllBranches *ui.Signal[bool]
+	historyShowRemote  *ui.Signal[bool]
+	historyOrder       *ui.Signal[HistoryOrder]
+	historyAuthor      *ui.Signal[string]
+	logLimit           *ui.Signal[int]
+	selectedCommit     *ui.Signal[string]
+	selectedWCFile     *ui.Signal[string]
+	selectedDetFile    *ui.Signal[string]
+	diffLayout         *ui.Signal[string]
+	sidebarWidth       *ui.Signal[float32]
+	historySplit       *ui.Signal[float32]
+	workcopySplit      *ui.Signal[float32]
+	commitMessage      *ui.Signal[string]
+	amend              *ui.Signal[bool]
+	errorDialogOpen    *ui.Signal[bool]
+	errorDialog        *ui.Signal[dialogSpec]
+	lastNotice         *ui.Signal[string]
+	watchStop          func()
+	openSeq            int
+	activeWrite        bool
 
 	sidebarCollapsed *ui.Signal[map[string]bool]
 
@@ -209,6 +214,10 @@ func newApp(cfg Config, saver *configSaver, runner *gitRunner, svc *gitService, 
 	a.sidebarPick = ui.NewSignal("")
 	a.logQuery = ui.NewSignal("")
 	a.historyRef = ui.NewSignal("")
+	a.historyAllBranches = ui.NewSignal(true)
+	a.historyShowRemote = ui.NewSignal(cfg.HistoryShowRemote)
+	a.historyOrder = ui.NewSignal(historyOrderFromConfig(cfg.HistoryOrder))
+	a.historyAuthor = ui.NewSignal("")
 	a.logLimit = ui.NewSignal(400)
 	a.selectedCommit = ui.NewSignal("")
 	a.selectedWCFile = ui.NewSignal("")
@@ -498,6 +507,8 @@ func (a *app) acceptRepo(rr RepoInfo) {
 	a.sidebarPick.Set("")
 	a.logQuery.Set("")
 	a.historyRef.Set("")
+	a.historyAllBranches.Set(true)
+	a.historyAuthor.Set("")
 	a.logLimit.Set(400)
 	a.selectedCommit.Set("")
 	a.selectedWCFile.Set("")
@@ -686,9 +697,41 @@ func (a *app) newMetaAsync() *ui.Async[Meta] {
 	)
 }
 
-// newLogAsync belongs to the same view component as meta. It resolves the
-// empty historyRef to the current branch (or HEAD when detached) and never
-// runs git log for an unborn repository.
+func historyOrderFromConfig(order string) HistoryOrder {
+	if order == "ancestor" {
+		return HistoryAncestorOrder
+	}
+	return HistoryDateOrder
+}
+
+func historyQueryFor(m Meta, allBranches bool, ref string, showRemote bool, order HistoryOrder) HistoryQuery {
+	q := HistoryQuery{Order: order}
+	if allBranches {
+		q.Scope = HistoryAllBranches
+		q.ShowRemote = showRemote
+		return q
+	}
+	if ref != "" {
+		q.Scope, q.Ref = HistoryRef, ref
+		return q
+	}
+	q.Scope = HistoryCurrentBranch
+	if m.Branch.Detached || m.Branch.Name == "" {
+		q.Ref = "HEAD"
+	} else {
+		q.Ref = m.Branch.Name
+	}
+	return q
+}
+
+func (a *app) currentHistoryQuery(m Meta) HistoryQuery {
+	return historyQueryFor(m, a.historyAllBranches.Peek(), a.historyRef.Peek(),
+		a.historyShowRemote.Peek(), a.historyOrder.Peek())
+}
+
+// newLogAsync belongs to the same view component as meta. It never runs
+// git log for an unborn repository. The author search is intentionally not
+// part of the key: it filters rows already loaded by this query.
 func (a *app) newLogAsync(meta *ui.Async[Meta]) *ui.Async[LogModel] {
 	rr := a.repoInfo.Peek()
 	return ui.NewAsync(
@@ -698,25 +741,20 @@ func (a *app) newLogAsync(meta *ui.Async[Meta]) *ui.Async[LogModel] {
 			if !m.Branch.HasHead {
 				return logKey{RepoGen: gen}
 			}
-			ref := a.historyRef.Get()
-			if ref == "" {
-				if m.Branch.Detached || m.Branch.Name == "" {
-					ref = "HEAD"
-				} else {
-					ref = m.Branch.Name
-				}
-			}
+			q := historyQueryFor(m, a.historyAllBranches.Get(), a.historyRef.Get(),
+				a.historyShowRemote.Get(), a.historyOrder.Get())
+			q.Author = ""
 			limit := a.logLimit.Get()
 			if limit < 400 {
 				limit = 400
 			}
-			return logKey{RepoGen: gen, Ref: ref, Limit: limit, Rev: a.refreshRev.Get()}
+			return logKey{RepoGen: gen, Query: q, Limit: limit, Rev: a.refreshRev.Get(), Enabled: true}
 		},
 		func(fctx context.Context, key logKey) (LogModel, error) {
-			if key.Ref == "" || rr.Root == "" {
+			if !key.Enabled || rr.Root == "" {
 				return LogModel{}, nil
 			}
-			return a.hooks.loadLog(fctx, a.runner, rr, key.Ref, key.Limit, key.RepoGen)
+			return a.hooks.loadHistory(fctx, a.runner, rr, key.Query, key.Limit, key.RepoGen)
 		},
 	)
 }
@@ -1036,17 +1074,20 @@ func (a *app) applyMetaDefaults(m Meta) {
 	if !refVisibleInMeta(m, pick) {
 		a.sidebarPick.Set("history")
 		a.historyRef.Set("")
+		a.historyAllBranches.Set(true)
 		return
 	}
 	if strings.HasPrefix(pick, "b:") || strings.HasPrefix(pick, "r:") || strings.HasPrefix(pick, "t:") {
 		if a.historyRef.Peek() == "" {
 			if ref := refForPick(m, pick); ref != "" {
 				a.historyRef.Set(ref)
+				a.historyAllBranches.Set(false)
 			}
 		}
 	}
 	if pick == "history" && a.historyRef.Peek() != "" {
 		a.historyRef.Set("")
+		a.historyAllBranches.Set(true)
 	}
 }
 
@@ -1069,12 +1110,7 @@ func (a *app) resolvedLogRef(m Meta) string {
 // the log window at 400 again.
 func (a *app) setSidebarPick(m Meta, row sidebarRow) {
 	if row.Kind == sideWorkspace && row.Key == "history" {
-		a.sidebarPick.Set("history")
-		a.historyRef.Set("")
-		a.logQuery.Set("")
-		a.selectedCommit.Set("")
-		a.selectedDetFile.Set("")
-		a.logLimit.Set(400)
+		a.openHistoryWorkspace()
 		return
 	}
 	if row.Kind == sideWorkspace {
@@ -1091,4 +1127,27 @@ func (a *app) setSidebarPick(m Meta, row sidebarRow) {
 	}
 	a.sidebarPick.Set(row.Key)
 	a.historyRef.Set(newRef)
+	a.historyAllBranches.Set(false)
+}
+
+// openHistoryWorkspace is the shared reset for WORKSPACE → History and Ctrl+2.
+func (a *app) openHistoryWorkspace() {
+	a.sidebarPick.Set("history")
+	a.historyRef.Set("")
+	a.historyAllBranches.Set(true)
+	a.logQuery.Set("")
+	a.selectedCommit.Set("")
+	a.selectedDetFile.Set("")
+	a.logLimit.Set(400)
+}
+
+// setHistoryScope is the handler for the range control. All/current clear any
+// sidebar branch pick so a later meta refresh does not restore the old ref.
+func (a *app) setHistoryScope(allBranches bool) {
+	a.historyAllBranches.Set(allBranches)
+	a.historyRef.Set("")
+	a.sidebarPick.Set("history")
+	a.selectedCommit.Set("")
+	a.selectedDetFile.Set("")
+	a.logLimit.Set(400)
 }

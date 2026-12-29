@@ -478,6 +478,14 @@ func TestShortcutRefreshViewsAndFilter(t *testing.T) {
 	if a.sidebarPick.Peek() != "history" {
 		t.Fatalf("Ctrl/Cmd+2 pick = %q", a.sidebarPick.Peek())
 	}
+	a.historyAllBranches.Set(false)
+	a.historyRef.Set("feature/x")
+	tt.Key(ui.Cmd, ui.Key2)
+	tt.Frame()
+	if a.sidebarPick.Peek() != "history" || a.historyRef.Peek() != "" || !a.historyAllBranches.Peek() {
+		t.Fatalf("Ctrl/Cmd+2 did not reset history scope: pick=%q ref=%q all=%v",
+			a.sidebarPick.Peek(), a.historyRef.Peek(), a.historyAllBranches.Peek())
+	}
 	a.historyRef.Set("b:zeta")
 	tt.Key(ui.Cmd, ui.Key1)
 	tt.Frame()

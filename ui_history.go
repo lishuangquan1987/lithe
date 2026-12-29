@@ -89,7 +89,10 @@ func historyRelativeTime(now, t time.Time) string {
 	}
 }
 
-func historyDisplayRef(m Meta, historyRef string) string {
+func historyDisplayRef(m Meta, historyRef string, allBranches bool) string {
+	if allBranches {
+		return "所有分支"
+	}
 	if historyRef != "" {
 		return historyRef
 	}
@@ -149,7 +152,8 @@ type historySelection struct {
 func historyLoadedView(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel]) {
 	t := ui.Untrack(ui.Current().Theme)
 	rows := ui.NewMemoFunc(func() []CommitRow {
-		return filterCommits(log.Get().Commits, a.logQuery.Get())
+		byAuthor := filterHistoryByAuthor(log.Get().Commits, a.historyAuthor.Get())
+		return filterCommits(byAuthor, a.logQuery.Get())
 	}, func(a, b []CommitRow) bool { return reflect.DeepEqual(a, b) })
 	ui.Watch(func() historySelection {
 		rs := rows.Get()
@@ -164,7 +168,9 @@ func historyLoadedView(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel]) {
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.Shrink(1)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Padding(6, 10), s.Align(s.Center)).Children(func() {
-			ui.Text(func() string { return "历史 · " + historyDisplayRef(meta.Get(), a.historyRef.Get()) }).
+			ui.Text(func() string {
+				return "历史 · " + historyDisplayRef(meta.Get(), a.historyRef.Get(), a.historyAllBranches.Get())
+			}).
 				Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(t.Text))
 			input := ui.TextInput(a.logQuery)
 			input.Label("过滤提交").Placeholder("过滤提交…")
@@ -186,7 +192,7 @@ func historyLoadedView(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel]) {
 			ui.Text(func() string {
 				all := log.Get().Commits
 				shown := rows.Get()
-				if strings.TrimSpace(a.logQuery.Get()) == "" {
+				if strings.TrimSpace(a.logQuery.Get()) == "" && strings.TrimSpace(a.historyAuthor.Get()) == "" {
 					return fmt.Sprintf("已加载 %d", len(all))
 				}
 				return fmt.Sprintf("匹配 %d / 已加载 %d", len(shown), len(all))
@@ -208,10 +214,15 @@ func historyLoadedView(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel]) {
 
 func historyList(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel], rows *ui.Memo[[]CommitRow], t *ui.Theme) {
 	ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
-		ui.Show(func() bool { return strings.TrimSpace(a.logQuery.Get()) != "" }, func() {
+		ui.Show(func() bool {
+			return strings.TrimSpace(a.logQuery.Get()) != "" || strings.TrimSpace(a.historyAuthor.Get()) != ""
+		}, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
 				ant.Empty(ant.EmptyDescription("没有匹配的提交"))
-				ant.Button("清除过滤", ant.OnClick(func() { a.logQuery.Set("") }))
+				ant.Button("清除过滤", ant.OnClick(func() {
+					a.logQuery.Set("")
+					a.historyAuthor.Set("")
+				}))
 			})
 		}, func() {
 			historyEmpty("还没有提交", "提交第一个改动后，提交历史会显示在这里")

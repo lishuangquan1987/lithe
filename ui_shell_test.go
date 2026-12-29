@@ -26,8 +26,8 @@ func newShellFixture(t *testing.T, meta Meta) (*app, *fakeSchedulerClock) {
 	a.repoPath.Set(meta.Repo.Root)
 	a.repoGen.Set(1)
 	a.hooks.loadMeta = func(context.Context, *gitRunner, RepoInfo) (Meta, error) { return meta, nil }
-	a.hooks.loadLog = func(_ context.Context, _ *gitRunner, _ RepoInfo, ref string, limit, gen int) (LogModel, error) {
-		return LogModel{RepoGen: gen, Ref: ref, Limit: limit}, nil
+	a.hooks.loadHistory = func(_ context.Context, _ *gitRunner, _ RepoInfo, q HistoryQuery, limit, gen int) (LogModel, error) {
+		return LogModel{RepoGen: gen, Ref: q.Ref, Query: q, Limit: limit}, nil
 	}
 	a.scheduler.Switch(1)
 	a.scheduler.Complete(1)

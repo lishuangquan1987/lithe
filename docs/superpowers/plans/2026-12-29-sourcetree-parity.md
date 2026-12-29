@@ -253,7 +253,7 @@ func loadHistory(ctx context.Context, g *gitRunner, rr RepoInfo,
 	q HistoryQuery, limit, repoGen int) (LogModel, error)
 ```
 
-- [ ] **步骤 1：写参数单测（先失败）**
+- [x] **步骤 1：写参数单测（先失败）**
   `buildHistoryArgs` 纯函数，覆盖：
   - `HistoryAllBranches` + ShowRemote=true → `log --date-order -n 400 ... --branches --tags --remotes --`；
   - ShowRemote=false 不含 `--remotes`；
@@ -262,7 +262,7 @@ func loadHistory(ctx context.Context, g *gitRunner, rr RepoInfo,
     `--topo-order`。作者过滤**不传给 `git --author`**（那是未转义 regex，且每次
     键入都起 git 进程）：`buildHistoryArgs` 不读 `q.Author`。
   断言首段含 `"--decorate=full", "-z", "--format="+logFormat` 与 `--` 终止。
-- [ ] **步骤 2：实现 `loadHistory`，保留 `loadLog` 兼容**
+- [x] **步骤 2：实现 `loadHistory`，保留 `loadLog` 兼容**
   `loadLog` 仅包装 `HistoryRef` 的旧调用路径供旧测试/基准使用；新 UI 只走
   `loadHistory`。`LogModel` 增加 `Query HistoryQuery`（或保留 `Ref` 同时填显示
   用的值），`LogModel` 成功时写入实际 query。
@@ -272,7 +272,7 @@ func loadHistory(ctx context.Context, g *gitRunner, rr RepoInfo,
   行上做大小写不敏感的字面匹配（AuthorName 或 AuthorEmail），不重排图谱也不改
   query key；因此 `historyAuthor` 的大小写/输入法组合不触发 git 重载。测试
   `author="[a.+"` 这样的 regex 特殊字符按字面处理，不得报 Git regex 错误。
-- [ ] **步骤 3：改 app 查询信号**
+- [x] **步骤 3：改 app 查询信号**
   `app` 增加 `historyAllBranches *ui.Signal[bool]`（默认 true）、
   `historyShowRemote *ui.Signal[bool]`、`historyOrder *ui.Signal[HistoryOrder]`、
   `historyAuthor *ui.Signal[string]`。`historyRef` 保留为显式引用选择；
@@ -284,7 +284,7 @@ func loadHistory(ctx context.Context, g *gitRunner, rr RepoInfo,
   作者输入只存独立视图 signal、只过滤已加载行，不能改变 key 或触发 load。
   `newLogAsync`/hook 签名改为传 `HistoryQuery`（其中 Author 恒空）；所有返回写入
   只经主线程。`logKey` 的 comparable 字段必须全为可比较值（不要塞 slice）。
-- [ ] **步骤 4：视图与回落测试**
+- [x] **步骤 4：视图与回落测试**
   更新 `ui_history_test.go`/`ui_sidebar_test.go`：
   `TestHistoryBranchSelectionShowsHistory` 保持；
   `TestHistoryQueryControlsDriveLoad` 断言改变 scope/order/showRemote 后新 hook
@@ -295,7 +295,7 @@ func loadHistory(ctx context.Context, g *gitRunner, rr RepoInfo,
   对 `loadHistory` 加真实 git 用例：两个分支有不同提交，AllBranches 两者都包含；
   CurrentBranch 只含当前可达；date/ancestor 参数不崩；过滤 helper 对作者名/邮箱
   与特殊字符有表驱动用例。
-- [ ] **步骤 5：运行并 commit**
+- [x] **步骤 5：运行并 commit**
 
 ```powershell
 go test -run 'Test(BuildHistory|LoadHistory|HistoryQuery|History.*FallsBack|HistoryBranchSelection)' -count=1 -timeout 5m .
