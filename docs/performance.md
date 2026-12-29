@@ -151,3 +151,25 @@
 1. 用基准仓库复现并记录（帧统计、进程计数、内存）。
 2. 判断类别：主线程阻塞 / 过度重建 / 重复 git 调用 / 数据量无界 / 算法退化。
 3. 修复后补一条自动化测试或基准，防止回归；必要时更新本文预算表与 `docs/architecture.md`。
+
+### 6.4 M1 实现时的合成基准记录（2026-12-29）
+
+环境：Windows amd64，13th Gen Intel(R) Core(TM) i7-1360P，Go 1.27.3，
+Git 2.52.0。命令：
+
+```sh
+go test -run '^$' -bench 'Benchmark(LayoutGraph10k|ParseStatus10k|Filter10kCommits)$' -benchtime=1x -benchmem .
+```
+
+结果（单次调用，用于防回退，不等同于端到端帧预算）：
+
+| 基准 | 时间/次 | 分配/次 | 分配次数/次 |
+|---|---:|---:|---:|
+| `BenchmarkParseStatus10k` | 15.6 ms | 9.9 MB | 40,046 |
+| `BenchmarkLayoutGraph10k` | 4.2 ms | 3.8 MB | 30,000 |
+| `BenchmarkFilter10kCommits` | 10.8 ms | 5.4 MB | 20,001 |
+
+`tools/benchrepo` 已可生成 10k 提交、300 分支、2k 工作区文件和 20 MB
+二进制的可复现仓库。冷启动、空闲 CPU、真机滚动帧、网络超时、监听风暴和
+浅色/深色人工走查尚未在这份实现记录中完成，因此 §6.2 的复选框保持未勾选；
+不得把这些合成数字当作端到端验收结果。
