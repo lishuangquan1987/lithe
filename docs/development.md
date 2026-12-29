@@ -1,7 +1,7 @@
 # 开发指南
 
-> 面向参与 Lithe 开发与提交 PR 的贡献者。开始前请先读 [架构设计](architecture.md) 与 [性能设计](performance.md)。
-> 最后更新：2026-12-28
+> 面向参与 Lithe 开发与提交 PR 的贡献者。开始前请先读[架构设计](architecture.md)、[数据模型](data-model.md)、[交互规格](interactions.md)与[性能设计](performance.md)；配置与持久化约定见[持久化设计](persistence.md)。
+> 最后更新：2026-12-29
 
 ## 1. 环境要求
 
@@ -36,6 +36,7 @@ go tool mygo build -platform darwin/universal,windows/amd64,linux/amd64
 - `go tool mygo dev` 的应用名是 `Lithe Dev`，数据与正式版隔离。
 - 原生窗口按 `F12`（或 View → Toggle Developer Tools）打开 Inspector，可查看元素树、信号读一次（untracked）与每帧耗时。
 - 设置环境变量 `MYGO_FRAME_STATS=1` 可打印超过 8 ms 的帧。
+- 开发/测试时设置 `LITHE_CONFIG_DIR=/tmp/lithe-dev` 可隔离配置，避免改动真实配置；单元测试一律使用临时目录。配置结构与默认值见[持久化设计](persistence.md)。
 
 ## 3. 目录结构
 
@@ -101,8 +102,8 @@ go doc github.com/egoist/mygo/ui.List
 
 - 颜色只用主题色板（`s.Palette.*`、`s.LightDark(浅, 深)`），不写死浅色/深色值。
 - 尺寸单位 DIP；列表固定行高 28–30；正文 13，次要信息 12，标题 16–20。
-- 图标用内嵌 SVG（Lucide 风格线框），与文字同色；仅图标按钮必须有 `Label` 与 `Tooltip`。
-- 新增界面状态必须有空态/加载态/错误态。
+- 图标一律用 ant 内置图标（`ant.Icon` 与图标常量，见架构 §3.1），与文字同色，不引入第二套图标库；仅提交图节点/连线等特殊图形用 `Painter` 绘制；仅图标按钮必须有 `Label` 与 `Tooltip`。
+- 新增界面状态必须有空态/加载态/错误态（清单见交互规格 §10）。
 
 ## 5. 测试
 
@@ -119,6 +120,16 @@ go tool mygo vet .
 - **界面**：关键视图配 `ui.NewTester` 测试（查找文本/元素、点击、输入、推进虚拟时钟），并断言 `tt.Untracked()`、`tt.StaticEffects()` 为空。
 - **性能相关改动**：附基准或 `Stats()` 计数断言（例如“切换选中不新建行”）。
 - 新 bug 修复先写失败测试再修。
+
+### 5.1 CI（M1 首个 PR 前补齐 workflow）
+
+仓库目前没有 CI 配置；M1 开始提交 PR 前需加 `.github/workflows/ci.yml`，至少包含：
+
+- Linux：安装 GTK3 开发包，`go test ./...`、`go tool mygo vet .`、`CGO_ENABLED=0 go test ./...`、`go test -race ./...`；
+- macOS / Windows：`go test ./...`（无窗口视图测试不依赖显示服务）；
+- Go 版本从 `go.mod` 读取；`git` 用 runner 自带版本。
+
+测试需要真实 `git` 与临时目录，不访问网络（网络类测试用本地裸仓库做远端）。
 
 ## 6. UI 组件库：mygo-antdesign v2
 
@@ -159,7 +170,7 @@ Lithe 的界面控件统一来自 [mygo-antdesign](https://github.com/lishuangqu
 
 - **运行时切换主题/密度**（如跟随系统外观）：按库文档的最小方案——`themeMode` 信号变化 → `ui.Watch` 中 `ant.Apply(next)` → 主题修订号 `themeRev++` → `ui.DynamicOn(themeRev, …)` 重建根视图。ant 控件的度量与派生色在构建期求值，只调 `Apply` 不会更新已建控件；重建只在切换瞬间发生，滚动等状态用独立信号或 `ui.ScrollState` 保留。
 - **图标**：使用 ant 内置图标（`ant.Icon` 与图标常量），不引入第二套图标库。
-- **反馈**：短消息用 `Message`/`Notify`，失败详情与危险确认用 `Modal`，轻量操作用 `Popconfirm`；不再手写底部 Toast 组件。
+- **反馈**：短消息用 `Message`，失败详情与确认统一用 `Modal`（不使用 `Notify` / `Popconfirm`）；不再手写底部 Toast 组件。
 - **Locale**：默认简体中文；M2 用 `ant.SetLocale` 切换英文。
 - **常见坑**：
   - 信号只在视图/组件体内创建一次，不要在绑定或事件处理器的重跑路径里创建 `ui.NewSignal`。
@@ -188,7 +199,7 @@ Lithe 的界面控件统一来自 [mygo-antdesign](https://github.com/lishuangqu
 
 - [ ] `go test ./...` 与 `go tool mygo vet .` 通过（`CGO_ENABLED=0`）。
 - [ ] 新逻辑有测试；界面改动在浅色/深色下自查，并附截图。
-- [ ] 不引入主线程阻塞、无界读取或未去抖的刷新（对照性能硬规则 1–12）。
+- [ ] 不引入主线程阻塞、无界读取或未去抖的刷新（对照性能硬规则 1–14）。
 - [ ] 错误路径有可读提示与恢复方式。
 - [ ] 相关文档、CHANGELOG 已更新。
 
@@ -205,3 +216,6 @@ Lithe 的界面控件统一来自 [mygo-antdesign](https://github.com/lishuangqu
 | `go get .../mygo-antdesign/v2@v2.0.0` 报 `malformed file path ... invalid char` | 正常现象：该 tag 含不可打包的中文标点文件名；改用 `@main` 或 §6.1 的伪版本 |
 | 运行时调用 `ant.Apply` 后界面没换肤 | v2 需配合根视图重建（`themeRev` + `ui.DynamicOn`），见 §6.2 |
 | ant 控件不随切片变化刷新 | 改为 `*ui.Signal[[]T]` 或用 `ui.Dynamic` 重建该区域 |
+| 外部改动后界面约 3 s 才刷新 | 正常：文件监听尾部去抖默认 3 s（`watch.debounceMs`）；手动刷新/窗口聚焦/自身写操作是立即刷新。见[架构 §4.5](architecture.md#45-文件监听与刷新调度) |
+| 配置文件异常后启动回到默认 | 看配置目录下是否有 `config.json.bak-*`；结构见[持久化设计](persistence.md) |
+| 写操作报 `index.lock` 占用 | 另一个 git 进程正在操作该仓库；等其结束或由用户手动删除锁文件，Lithe 不自动删锁 |

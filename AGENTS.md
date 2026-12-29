@@ -3,7 +3,10 @@
 本文件约束所有参与 Lithe 开发的人与 AI 编码代理。开始改动前先读本文件，以及：
 
 - `README.md`
-- `docs/architecture.md`（尤其 §3 MyGo 编程模型要点、§3.1 UI 组件库、§5 Git 命令层规范）
+- `docs/architecture.md`（尤其 §3 MyGo 编程模型要点、§3.1 UI 组件库、§4.5 文件监听与刷新调度、§5 Git 命令层规范、§6 提交图布局）
+- `docs/data-model.md`（共享类型、状态映射、排序、错误分类、key 约定）
+- `docs/interactions.md`（界面布局、控件行为、对话框、快捷键、空/载/错态、选中回落）
+- `docs/persistence.md`（配置结构、原子写、启动恢复）
 - `docs/performance.md`（§3 工程硬规则）
 - `docs/development.md`（命令、编码约定、完成定义）
 - `docs/roadmap.md`（当前里程碑与任务范围）

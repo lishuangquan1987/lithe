@@ -1,0 +1,410 @@
+# 数据模型
+
+> 本文定义 Lithe 的共享数据类型、状态映射、排序规则与 key 约定；实现时类型放在 `git*.go` / `config.go` 等文件中，全部是纯数据（不依赖 `ui` 包），可独立单测。
+> 最后更新：2026-12-29 · 状态：M0 设计稿（M1 实施时落地）
+
+## 1. 约定
+
+- **快照不可变**：`Meta`、`LogModel`、`CommitDetail`、`FileDiff` 一旦在后台 goroutine 构造完成就只读；界面替换整个值，不就地修改。
+- **时间是 `time.Time`**：解析 `git` 输出的时间戳时保留时区（`%aI` / `%cI` 为 ISO 8601），只在展示层格式化。
+- **哈希不截断**：`Hash` 保存 `git` 给出的完整对象名（40 位 SHA-1 或 64 位 SHA-256，不做长度假设）；短哈希一律取 `git` 的 `%h` / `%(objectname:short)`，不在应用里手动切前 7 位。
+- **路径用 `/`**：git 输出中的路径原样保存（git 用 `/` 分隔）；只有访问工作区文件系统时才用 `filepath.FromSlash`。比较路径时不做大小写折叠（交给 git 判断），Windows 下同一路径的大小写差异按 git 的 `status` 输出为准。
+- **不依赖 map 顺序**：所有展示列表在加载器返回前已按本文规则排序。
+
+## 2. 仓库与会话标识
+
+```go
+type RepoInfo struct {
+    Root   string // 工作区根目录绝对路径（git rev-parse --show-toplevel）
+    GitDir string // 绝对 git 目录（git rev-parse --absolute-git-dir；worktree / 子模块下不是 <Root>/.git）
+    Name   string // filepath.Base(Root)，顶栏展示与窗口标题用
+}
+```
+
+- `repoGen int`：每次打开/切换仓库自增（App 级信号）。所有异步结果、监听事件与迟到回调都带 `repoGen`，不一致即丢弃。
+- 仓库身份以 `Root` 为准（`filepath.Clean` 后比较）。同一仓库通过符号链接或 Windows 不同大小写打开，按 `Root` 字符串去重（M1 不做 realpath 归一）。
+
+## 3. 工作区状态
+
+```go
+type Meta struct {
+    Repo    RepoInfo
+    Branch  BranchInfo
+    Refs    []Ref
+    Stashes []Stash
+    Changes []Change // 已按分组与路径排序
+    Ops     OpsState // 进行中的合并/变基/拣选/回退
+}
+
+type BranchInfo struct {
+    Name     string // 当前分支短名；分离 HEAD 时为空；空仓库为未出生分支名（见下）
+    ShortOID string // HEAD 的 git 缩写（git rev-parse --short HEAD）；HasHead=false 时为空
+    Detached bool
+    OID      string // HEAD 提交完整哈希；HasHead=false 时为空
+    HasHead  bool
+    Upstream string // 上游短名（origin/main），无则为空
+    Ahead    int
+    Behind   int
+}
+
+type OpsState struct {
+    Merge      bool // MERGE_HEAD 存在
+    Rebase     bool // rebase-merge/ 或 rebase-apply/ 存在
+    CherryPick bool // CHERRY_PICK_HEAD 存在
+    Revert     bool // REVERT_HEAD 存在
+}
+```
+
+`BranchInfo` 取值规则（对应 `git status --porcelain=v2 --branch` 的 `# branch.*` 头）：
+
+| 场景 | Name | ShortOID | Detached | HasHead | OID |
+|---|---|---|---|---|---|
+| 普通分支 | 分支短名 | HEAD 缩写 | false | true | HEAD |
+| 分离 HEAD | 空（顶栏显示 `detached @ <ShortOID>`） | HEAD 缩写 | true | true | HEAD |
+| 空仓库（未出生分支） | `status` 的 `branch.head`（如 `main`） | 空 | false | false | 空 |
+| 裸库 / 非仓库 | — | — | — | — | 打开时即以 `ErrNotRepo` 拒绝 |
+
+**Change 与分组**
+
+```go
+type ChangeGroup uint8
+
+const (
+    GroupUnstaged ChangeGroup = iota
+    GroupStaged
+)
+
+type ChangeStatus byte // 展示用状态字母：'A' 'M' 'D' 'R' 'C' 'T' 'U' '?'
+
+type Change struct {
+    Group    ChangeGroup
+    Status   ChangeStatus
+    Path     string // 新路径（重命名后的路径；其余为原路径）
+    OrigPath string // 仅 R/C 有值：旧路径
+    X, Y     byte   // porcelain v2 原始 X/Y 码，'.' 表示无
+    Conflict bool   // u 记录为 true
+    Key      string // 列表项 key：staged 为 "s\x00<path>"，unstaged 为 "u\x00<path>"
+}
+```
+
+**分组派生规则**（解析 `status --porcelain=v2 --branch -z` 后展开）：
+
+| 记录 | 已暂存分组 | 未暂存分组 |
+|---|---|---|
+| `1 XY ... path` | `X != '.'`：Status 取 X，Path=path | `Y != '.'`：Status 取 Y，Path=path |
+| `2 XY ... Xscore path\0origPath` | `X != '.'`：Status 取 X（通常 R/C），Path=新路径，OrigPath=旧路径 | `Y != '.'`：同左（Y 为 R/C 时） |
+| `u XY ... path` | 不进入 | 进入：Status=`U`，Conflict=true，X/Y 保留原始组合 |
+| `? path` | 不进入 | 进入：Status=`?`，X=Y=`?` |
+
+- 同一路径可同时出现在两个分组（部分暂存），key 带分组维度不会冲突。
+- 状态字母 → 中文标签 → 语义色（ant Token）：
+
+| Status | 字母 | 中文标签 | Tone | ant Token |
+|---|---|---|---|---|
+| A | `A` | 新增 | 成功 | `Success` |
+| M | `M` | 修改 | 警告 | `Warning` |
+| D | `D` | 删除 | 错误 | `Error` |
+| R | `R` | 重命名 | 信息 | `Info` |
+| C | `C` | 复制 | 信息 | `Info` |
+| T | `T` | 类型变更 | 警告 | `Warning` |
+| U | `U` | 冲突 | 错误 | `Error` |
+| ? | `?` | 未跟踪 | 成功 | `Success` |
+
+> 颜色表示**状态本身**，不表示分组：已暂存分组里的删除同样是红色。分组由列表分组标题表达。
+
+- 冲突子类（`u` 记录的 X/Y）在详情/悬停说明中的文案：
+
+| XY | 文案 |
+|---|---|
+| `UU` | 双方都修改 |
+| `AA` | 双方都新增 |
+| `DD` | 双方都删除 |
+| `AU` | 我方新增 |
+| `UA` | 对方新增 |
+| `DU` | 我方删除 |
+| `UD` | 对方删除 |
+
+- **组内排序**：`sort` 按 `Path` 的字节序升序；同路径不会同组重复。空分组不渲染。
+- **徽标数**：Working Copy 徽标 = `len(staged) + len(unstaged)`（部分暂存文件计 2），与列表中可见行数一致。
+
+## 4. 引用与贮藏
+
+```go
+type RefKind uint8
+
+const (
+    RefLocalBranch RefKind = iota
+    RefRemoteBranch
+    RefTag
+)
+
+type Ref struct {
+    Kind          RefKind
+    Name          string    // 展示短名：main / origin/main / v1.0.0
+    FullName      string    // refs/heads/main / refs/remotes/origin/main / refs/tags/v1.0.0
+    ShortOID      string    // %(objectname:short)
+    Upstream      string    // 仅本地分支：上游短名
+    Ahead, Behind int       // 仅本地分支：与上游的差距；无上游为 0
+    Current       bool      // %(HEAD) == "*"
+    CommitterDate time.Time // %(committerdate:unix)
+}
+
+type Stash struct {
+    Index    int       // stash@{Index}
+    Selector string    // "stash@{0}"
+    Hash     string    // %H，完整哈希
+    Message  string    // %gs（不含 "WIP on main: " 前缀，原样展示）
+    Time     time.Time // %ci
+}
+```
+
+- 远程符号引用（`refs/remotes/origin/HEAD`）不进入 `Refs`。
+- 标签不区分轻量/附注（`for-each-ref` 取到的解引用提交为 `objectname` 指向的提交；展示只用名字与短哈希）。
+- **排序**（加载器返回前完成）：
+  - 本地分支：当前分支置顶，其余按 `Name` 字节序升序；
+  - 远程分支：按 `Name` 字节序升序；
+  - 标签：按 `Name` 字节序升序；
+  - 贮藏：按 `Index` 升序（`stash@{0}` 最新在最前）。
+- Sidebar 每行 key：本地 `b:<FullName>`，远程 `r:<FullName>`，标签 `t:<FullName>`，贮藏 `st:<Selector>`，Workspace 行固定 `history` / `working`。
+
+## 5. 提交日志与提交图
+
+```go
+type DecorationKind uint8
+
+const (
+    DecHead DecorationKind = iota // "HEAD -> main" 里的 HEAD
+    DecLocalBranch
+    DecRemoteBranch
+    DecTag
+    DecOther // 其他（如 refs/stash 等；解析到但界面不画徽标）
+)
+
+type Decoration struct {
+    Kind   DecorationKind
+    Name   string // main / origin/main / v1.0.0
+    Target string // "HEAD -> main" 时 Name="HEAD", Target="main"
+    Current bool  // 该本地分支是当前分支（HEAD -> 它），用于高亮
+}
+
+type Commit struct {
+    Hash        string // %H 完整
+    ShortHash   string // %h（git 决定的缩写长度）
+    Parents     []string
+    AuthorName  string
+    AuthorEmail string
+    AuthorTime  time.Time // %aI
+    CommitterName  string
+    CommitterEmail string
+    CommitTime  time.Time // %cI，列表时间列使用
+    Subject     string    // %s
+    Body        string    // %b（不含 Subject）
+    Decorations []Decoration
+}
+
+type LaneSlot struct {
+    Hash  string // 该泳道正在等待的提交；空串表示空闲
+    Color uint8  // 0..7，调色板下标
+}
+
+type CommitRow struct {
+    Commit
+    Lane     int        // 节点所在泳道（真实列，可 ≥ 8；绘制时钳制，见架构 §6）
+    In       []LaneSlot // 行顶各泳道状态（长度 = 本行实际用到的最大列 + 1）
+    Out      []LaneSlot // 行底各泳道状态
+    Edges    []GraphEdge // 本行需要画的非竖直连接（见下）
+    IsMerge  bool        // len(Parents) > 1
+    Overflow bool        // 真实 Lane 或任一 In/Out 非空列 ≥ GraphDisplayLanes（8）
+}
+
+type GraphEdge struct {
+    FromCol int // 起点列（通常本行 Lane）
+    ToCol   int // 终点列（父提交所在泳道或节点列）
+    Kind    GraphEdgeKind
+}
+
+type GraphEdgeKind uint8
+
+const (
+    EdgeNodeIn   GraphEdgeKind = iota // 行顶 → 节点（In 中等于本提交哈希的泳道汇入节点）
+    EdgeNodeOut                       // 节点 → 行底父泳道
+)
+
+type LogModel struct {
+    RepoGen  int
+    Ref      string // 日志源：分支/标签/远程短名，或提交哈希（stash 详情），或 "HEAD"
+    Limit    int    // 本次请求的条数上限（400 的倍数）
+    Commits  []CommitRow
+    HasMore  bool // 返回条数 == Limit（可能还有更多，触底续载）
+    MaxLanes int  // 实际用到的最大泳道数（不截断；绘制宽度取 min(MaxLanes, 8)）
+}
+```
+
+- 网格布局常量：`RowHeight = 28 DIP`，`LaneWidth = 14 DIP`，`GraphDisplayLanes = 8`，泳道调色板 8 色，`Color = 槽位下标 % 8`。
+- 调色板（`ui_theme.go` 集中定义；优先取 ant 主题 Token，取不到时用下列回退值；自绘代码不得另写色值）：
+
+| 下标 | 色系 | 亮色 | 暗色 |
+|---|---|---|---|
+| 0 | 品牌蓝 | `#1677ff` | `#3c89e8` |
+| 1 | 青 | `#13c2c2` | `#13c2c2` |
+| 2 | 绿 | `#52c41a` | `#52c41a` |
+| 3 | 金 | `#faad14` | `#faad14` |
+| 4 | 紫 | `#722ed1` | `#9254de` |
+| 5 | 品红 | `#eb2f96` | `#f759ab` |
+| 6 | 火山橙 | `#fa541c` | `#ff7a45` |
+| 7 | 极客蓝 | `#2f54eb` | `#597ef7` |
+
+- 装饰解析（`%D`）：按 `, ` 切分；每项去掉首尾空白：
+  - `HEAD -> <name>`：产出两条 `Decoration`——`{DecHead, "HEAD", Target:<name>, Current:true}` 与 `{DecLocalBranch, <name>, Target:"", Current:true}`；
+  - `tag: <name>`：`{DecTag, <name>, "", false}`；
+  - 含 `/` 且不含 `HEAD ->`：`{DecRemoteBranch, <name>, "", false}`（形式 `origin/main`）；
+  - 其他（如 `HEAD` 单独出现、未知引用）：`{DecHead, "HEAD", "", false}` 或 `{DecOther, <原字符串>, "", false}`，界面忽略 `DecOther` 徽标。
+  - `origin/HEAD -> origin/main` 这类远程符号引用跳过，不产徽标。
+- 布局算法与绘制细节见[架构设计 §6](architecture.md#6-提交图布局算法)。
+- **续载**：`Limit += 400` 后以相同 `Ref` 重新取全量已加载范围并**从头完整重算布局**（不保留增量状态）；已有行的行号不变，列表按 key（`Hash`）保留选中与滚动位置。400 → 800 的重算在毫秒级，不构成性能风险。
+
+## 6. 提交详情
+
+```go
+type CommitDetail struct {
+    Hash    string
+    Files   []FileChange // 已按 Path 字节序排序
+    IsMerge bool         // 合并提交按第一父提交展示，界面标注“相对第一父提交”
+}
+
+type FileChange struct {
+    Status   ChangeStatus // A/M/D/R/C/T（不含 U/?）
+    Path     string
+    OrigPath string // 仅 R/C
+}
+```
+
+- 解析 `git diff --name-status -z -M <parent1> <hash>`（根提交用 `git diff-tree --root --no-commit-id -r -z --name-status -M <hash>`）。`-z` 输出为 `状态\0路径\0`，R/C 为 `状态\0旧路径\0新路径\0`；状态字段可能带相似度后缀（如 `R100`），解析时取首字母、忽略数字。
+- 合并提交不计算多父差异；根提交全部记为 A。
+
+## 7. 差异
+
+```go
+type DiffSource uint8
+
+const (
+    DiffUnstaged  DiffSource = iota // 暂存区 ↔ 工作区（未跟踪：空 ↔ 工作区）
+    DiffStaged                      // HEAD ↔ 暂存区
+    DiffCommit                      // 第一父 ↔ 提交（根提交：空 ↔ 提交）
+)
+
+type DiffKind uint8
+
+const (
+    DiffText    DiffKind = iota
+    DiffBinary          // 二进制，不进入 DiffView
+    DiffTooLarge        // 任一单侧超过 2 MiB，按截断文本展示
+    DiffSpecial         // 符号链接 / 子模块（mode 120000 / 160000）
+    DiffMissing         // 工作区文件已被外部删除等，无法读取
+)
+
+type FileDiff struct {
+    Key            string // 见下
+    Kind           DiffKind
+    Old, New       string // Kind 为 Text/TooLarge 时的文本；其余为空
+    OldTruncated   bool
+    NewTruncated   bool
+    SizeOld        int64  // 原侧字节数（未知为 -1）
+    SizeNew        int64
+    Note           string // Special 时的说明，如 "符号链接 → ../x"、"子模块 160000（不预览）"
+}
+```
+
+- **Key 构造**（不透明字符串，分隔符用 NUL，路径不可能包含 NUL）：
+  - 未暂存/未跟踪：`"\x01" + path`
+  - 已暂存：`"\x02" + path`
+  - 提交：`"\x03" + hash + "\x00" + path`
+- **上限与判定**：
+  - 每侧读取上限 **2 MiB**；超过即 `DiffTooLarge`，只保留前 2 MiB 文本并置对应 `Truncated`。
+  - 二进制判定：先看扩展名白名单（`png jpg jpeg gif bmp ico webp tiff psd pdf zip gz tgz bz2 xz 7z rar exe dll so dylib a o class jar war wasm mp3 mp4 m4a mov avi mkv woff woff2 ttf otf eot sqlite db`），命中直接 `DiffBinary`（不读内容）；否则读取前最多 8000 字节，含 NUL 字节判定为二进制。
+  - 超限且含混（大文件但不是二进制）：`DiffTooLarge`。
+  - 工作区文件不存在或不可读（权限/被外部删除）：`DiffMissing`。
+  - 符号链接/子模块：`DiffSpecial`，`Note` 给出 `readlink` 结果或模式说明；不做文本 diff。
+- 差异文本由 `ui/editor.DiffView` 做真正的行级比较；本模型只提供两侧文本与降级信息。
+
+## 8. 错误
+
+```go
+type ErrorKind uint8
+
+const (
+    ErrGit          ErrorKind = iota // 其他 git 失败（兜底）
+    ErrGitMissing   // 找不到 git 可执行文件
+    ErrGitOld       // git 版本低于最低要求 2.30
+    ErrNotRepo      // 目录不是 git 工作区 / 裸库
+    ErrUnsafeRepo   // dubious ownership（safe.directory）
+    ErrLocked       // index.lock 等锁文件被占用
+    ErrConflict     // 操作产生了未合并路径
+    ErrAuth         // 认证/凭据/SSH 失败
+    ErrNetwork      // 解析/连接/传输失败
+    ErrNonFastForward // 推被拒（需要先拉取）
+    ErrDirtyOverwrite // 本地改动会被覆盖，git 拒绝切换/合并
+    ErrNothingToDo  // nothing to commit / no changes added
+    ErrTimeout      // 超过单命令超时
+    ErrCanceled     // 用户主动取消
+)
+
+type GitError struct {
+    Kind     ErrorKind
+    Op       string // 操作标识，如 "status" "commit" "fetch"
+    Args     []string
+    ExitCode int    // 被取消/超时为 -1
+    Stderr   string // 原始 stderr（已按 §9 脱敏），≤ 64 KiB
+}
+```
+
+**分类规则**（按顺序匹配；分类在 `gitx` 执行器完成，UI 不解析 stderr）：
+
+| Kind | 判定 | 界面处理 |
+|---|---|---|
+| `ErrCanceled` | `ctx.Err() == context.Canceled` | 不弹错误，仅结束忙碌态（用户自己取消的） |
+| `ErrTimeout` | `ctx.Err() == context.DeadlineExceeded` | 错误 Modal，文案“操作超时（N 秒）”+ 下一步“检查网络或稍后重试” |
+| `ErrGitMissing` | 预检执行 `git --version` 启动失败（`exec.ErrNotFound` 等） | 错误 Modal：`未找到 git 命令，请安装 Git 2.30 或更新版本，并确认其在 PATH 中`；不进入仓库 |
+| `ErrGitOld` | `git --version` 输出的 `major.minor < 2.30` | 错误 Modal：`当前 git 版本为 X，Lithe 需要 2.30 或更新版本`；不进入仓库 |
+| `ErrConflict` | 非零退出且操作属 merge/rebase/cherry-pick/revert 且刷新后 `Meta.Changes` 含冲突，或 stderr 含 `CONFLICT` | 不弹 Modal；Message 提示“已产生冲突，请解决后继续或中止”；触发刷新 |
+| `ErrNotRepo` | 打开仓库预检失败（非仓库、裸库） | 欢迎页/打开流程内联或 Message；不进错误 Modal |
+| `ErrUnsafeRepo` | stderr 含 `detected dubious ownership` / `safe.directory` | 错误 Modal，附 `git config --global --add safe.directory <path>` 与复制按钮；**不自动改全局配置** |
+| `ErrLocked` | stderr 含 `index.lock` / `Unable to create '...lock'` / `Another git process` | 错误 Modal，解释“另一个 git 进程正在操作此仓库”，附锁文件路径；**不自动删锁** |
+| `ErrAuth` | stderr 含 `Authentication failed` / `could not read Username` / `terminal prompts disabled` / `Permission denied (publickey)` / `Host key verification failed` / `access denied` | 错误 Modal，下一步“检查凭据助手或 SSH 密钥配置” |
+| `ErrNetwork` | stderr 含 `Could not resolve host` / `Connection timed out` / `Connection refused` / `unable to access` / `Could not read from remote repository` / `SSL` / `TLS` / `The remote end hung up` | 错误 Modal，下一步“检查网络与远程地址” |
+| `ErrNonFastForward` | stderr 含 `non-fast-forward` / `fetch first` / `Updates were rejected` / `failed to push some refs` | 错误 Modal，下一步“先拉取（Pull）再推送；需要覆盖时 M2 提供强制推送（with-lease）” |
+| `ErrDirtyOverwrite` | stderr 含 `Your local changes to the following files would be overwritten` / `Please commit your changes or stash them` | 错误 Modal，下一步“先提交或贮藏改动” |
+| `ErrNothingToDo` | stderr 含 `nothing to commit` / `no changes added to commit` | 不弹 Modal，Message 提示“没有可提交的改动” |
+| `ErrGit` | 其余非零退出（兜底） | 错误 Modal（可读说明取 stderr 首个 `fatal:` / `error:` 行） |
+
+**脱敏**（构造 `GitError` 前执行）：
+
+- URL 中 userinfo：`scheme://user:token@host` → `scheme://***@host`。
+- 行内出现 `Authorization:`、`password=`、`token=` 的值替换为 `***`（大小写不敏感）。
+- 不采集、不展示环境变量。
+- `Args` 原样保留（只含命令参数，不含环境）；错误 Modal 展示 `git <Args>` 时路径过长可截断中段。
+
+## 9. 显示格式
+
+| 项 | 规则 |
+|---|---|
+| 提交时间列 | 相对时间：`d < 60s` → `刚刚`；`d < 60m` → `N 分钟前`；`d < 24h` → `N 小时前`；`d < 30*24h` → `N 天前`；否则本地日期 `2006-01-02`。`d` 为 `now - CommitTime`，为负（时钟偏差）按 `刚刚` |
+| 时间悬停 | 本地时间 `2006-01-02 15:04` |
+| 提交哈希 | `ShortHash`（git 缩写），等宽字体；悬停/复制给完整 `Hash` |
+| 字节数 | `1.2 KB / 3.4 MB`（1024 进制，一位小数，B 不带小数） |
+| 文件大小提示 | 二进制/过大时显示大小，如 `图标.png · 2.4 MB` |
+
+## 10. 信号与列表 key 约定
+
+- 列表项 key 必须稳定且唯一：
+  - 提交列表：`Hash`
+  - 工作区文件列表：`Change.Key`（`s\x00path` / `u\x00path`）
+  - 提交详情文件列表：`Path`
+  - 侧栏：见 §4
+  - 差异视图：`FileDiff.Key`
+- 选中态信号存 key（字符串），不存下标；刷新后 key 仍存在则保持选中，不存在则清空（交互规则见[交互规格](interactions.md)）。
+- 模型不含 UI 类型（`ui.Signal`、`ui.Element`）。
+
+## 11. 配置模型
+
+配置结构与默认值见[持久化设计](persistence.md)。模型层只暴露 `Config` 结构，字段与 JSON 同名（小驼峰）。
