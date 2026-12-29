@@ -26,6 +26,7 @@ func newRepoTestRepo(t *testing.T) string {
 	repoTestGit(t, dir, "init", "-q", "-b", "main")
 	repoTestGit(t, dir, "config", "user.name", "Repo Test")
 	repoTestGit(t, dir, "config", "user.email", "repo-test@example.invalid")
+	repoTestGit(t, dir, "config", "core.autocrlf", "false")
 	if err := os.WriteFile(filepath.Join(dir, "seed.txt"), []byte("seed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -44,9 +45,7 @@ func TestOpenRepoResolvesRootAndGitDirs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if filepath.Clean(got.Root) != filepath.Clean(root) {
-		t.Fatalf("root=%q want %q", got.Root, root)
-	}
+	requireSameFilePath(t, got.Root, root)
 	if !filepath.IsAbs(got.GitDir) || !filepath.IsAbs(got.CommonDir) {
 		t.Fatalf("non-absolute dirs: %+v", got)
 	}
@@ -81,9 +80,7 @@ func TestWorktreeUsesSeparateAdminAndCommonDirs(t *testing.T) {
 	if filepath.Clean(got.GitDir) == filepath.Clean(got.CommonDir) {
 		t.Fatalf("worktree GitDir and CommonDir should differ: %+v", got)
 	}
-	if filepath.Clean(got.Root) != filepath.Clean(wt) {
-		t.Fatalf("root=%q want %q", got.Root, wt)
-	}
+	requireSameFilePath(t, got.Root, wt)
 }
 
 func TestDetectOps(t *testing.T) {

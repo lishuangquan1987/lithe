@@ -38,12 +38,39 @@ func newTestRepo(t *testing.T) string {
 	testGit(t, dir, "init", "-q", "-b", "main")
 	testGit(t, dir, "config", "user.name", "Lithe Test")
 	testGit(t, dir, "config", "user.email", "lithe-test@example.invalid")
+	testGit(t, dir, "config", "core.autocrlf", "false")
 	if err := os.WriteFile(filepath.Join(dir, "seed.txt"), []byte("seed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	testGit(t, dir, "add", "--", "seed.txt")
 	testGit(t, dir, "commit", "-qm", "seed")
 	return dir
+}
+
+// sameFilePath compares two paths to the same existing filesystem entry.
+// This ignores platform path aliases such as macOS /var -> /private/var and
+// Windows short/local path forms, which t.TempDir and rev-parse may spell
+// differently.
+func sameFilePath(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	sa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	sb, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(sa, sb)
+}
+
+func requireSameFilePath(t *testing.T, got, want string) {
+	t.Helper()
+	if !sameFilePath(got, want) {
+		t.Fatalf("path=%q want same filesystem entry as %q", got, want)
+	}
 }
 
 func testRepoInfo(t *testing.T) RepoInfo {

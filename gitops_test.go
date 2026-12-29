@@ -28,6 +28,7 @@ func opsConfigureGitUser(t *testing.T, dir string) {
 	t.Helper()
 	testGit(t, dir, "config", "user.name", "Lithe Ops Test")
 	testGit(t, dir, "config", "user.email", "lithe-ops@example.invalid")
+	testGit(t, dir, "config", "core.autocrlf", "false")
 }
 
 func opsGitErr(dir string, args ...string) error {

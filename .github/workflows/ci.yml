@@ -34,10 +34,22 @@ jobs:
         if: failure() && steps.go_test.outcome == 'failure'
         shell: bash
         run: |
-          grep -E -- '--- FAIL:|^FAIL[[:space:]]|^panic:|runtime error R6016|fatal error:' go-test.log | head -n 30 | while IFS= read -r line; do
+          grep -B 8 -A 1 -E -- '--- FAIL:|WARNING: DATA RACE|^FAIL[[:space:]]|^panic:|runtime error R6016|fatal error:' go-test.log | head -n 60 | while IFS= read -r line; do
             printf '::error title=go test failure::%s\n' "$line"
           done
       - run: go tool mygo vet .
       - run: CGO_ENABLED=0 go test ./...
-      - if: matrix.linux == true
-        run: go test -race ./...
+      - name: go test -race ./...
+        if: matrix.linux == true
+        id: go_test_race
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -race ./... 2>&1 | tee go-test-race.log
+      - name: Surface race failures as annotations
+        if: failure() && steps.go_test_race.outcome == 'failure'
+        shell: bash
+        run: |
+          grep -B 12 -A 4 -E -- '--- FAIL:|WARNING: DATA RACE|^FAIL[[:space:]]|^panic:|fatal error:' go-test-race.log | head -n 100 | while IFS= read -r line; do
+            printf '::error title=go test -race failure::%s\n' "$line"
+          done

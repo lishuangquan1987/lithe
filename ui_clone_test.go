@@ -62,9 +62,7 @@ func TestCloneRealBareRepoAndProgress(t *testing.T) {
 		t.Fatalf("cloneGitRepository: %v", err)
 	}
 	dest := filepath.Join(parent, "remote")
-	if rr.Root != dest {
-		t.Fatalf("cloned root = %q, want %q", rr.Root, dest)
-	}
+	requireSameFilePath(t, rr.Root, dest)
 	if _, err := os.Stat(filepath.Join(dest, ".git")); err != nil {
 		t.Fatalf("cloned repo lacks .git: %v", err)
 	}
@@ -120,9 +118,7 @@ func TestCloneRelativeLocalURLResolvesAgainstOriginalParent(t *testing.T) {
 				t.Fatalf("clone relative URL %q: %v", tc.sourceRel, err)
 			}
 			dest := filepath.Join(parent, tc.dirName)
-			if rr.Root != dest {
-				t.Fatalf("cloned root = %q, want %q", rr.Root, dest)
-			}
+			requireSameFilePath(t, rr.Root, dest)
 			if got := testGit(t, dest, "rev-parse", "HEAD"); got != seedHead {
 				t.Fatalf("cloned HEAD = %q, want %q", got, seedHead)
 			}
@@ -402,20 +398,21 @@ func TestCloneDialogRealLocalBareSuccessAddsTabAndRecent(t *testing.T) {
 	waitDialogUntil(t, tt, "clone source verified", func() bool { return tt.HasText("来源可访问，发现 1 个分支：main") })
 	clickRoleButton(t, tt, "克隆")
 	dest := filepath.Join(parent, "remote")
-	waitDialogUntil(t, tt, "cloned repo activated", func() bool { return a.repoPath.Peek() == dest && a.busyCount.Peek() == 0 })
+	waitDialogUntil(t, tt, "cloned repo activated", func() bool { return sameFilePath(a.repoPath.Peek(), dest) && a.busyCount.Peek() == 0 })
 	if st.open.Peek() {
 		t.Fatal("successful clone left dialog open")
 	}
-	if _, ok := a.tabs[dest]; !ok {
+	root := a.repoPath.Peek()
+	if _, ok := a.tabs[root]; !ok {
 		t.Fatalf("cloned repo is not a tab: %v", a.openRepos.Peek())
 	}
-	if !slices.Contains(a.openRepos.Peek(), dest) {
+	if !slices.Contains(a.openRepos.Peek(), root) {
 		t.Fatalf("openRepos missing clone: %v", a.openRepos.Peek())
 	}
-	if len(a.recentRepos.Peek()) == 0 || a.recentRepos.Peek()[0] != dest {
+	if len(a.recentRepos.Peek()) == 0 || a.recentRepos.Peek()[0] != root {
 		t.Fatalf("recentRepos missing clone: %v", a.recentRepos.Peek())
 	}
-	if a.cfg.LastRepo != dest {
+	if a.cfg.LastRepo != root {
 		t.Fatalf("LastRepo = %q, want cloned repo", a.cfg.LastRepo)
 	}
 }
