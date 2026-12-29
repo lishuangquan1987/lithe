@@ -170,7 +170,8 @@ go test -run '^$' -bench 'Benchmark(LayoutGraph10k|ParseStatus10k|Filter10kCommi
 | `BenchmarkFilter10kCommits` | 10.8 ms | 5.4 MB | 20,001 |
 
 `tools/benchrepo` 已可生成 10k 提交、300 分支、2k 工作区文件和 20 MB
-二进制的可复现仓库。`TestLargeWorkcopyListVirtualizesAndSelectionDoesNotRebuildAll`
+二进制的可复现仓库；本次实跑生成用时约 22.7 s，`main` 历史为 10,000 提交、
+本地分支计数 301（含 `main`）。`TestLargeWorkcopyListVirtualizesAndSelectionDoesNotRebuildAll`
 记录 2000 行工作区视图初始 `Stats().Made=205`、切换选中 `Made=80`（阈值分别
 500/200），证明列表按可见行构建而非整表重建。
 

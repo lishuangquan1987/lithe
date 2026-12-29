@@ -11,6 +11,12 @@
 LITHE_WRITE_ACCEPTANCE_SCREENSHOTS=1 go test -run TestWriteAcceptanceScreenshots .
 ```
 
+Windows PowerShell：
+
+```powershell
+$env:LITHE_WRITE_ACCEPTANCE_SCREENSHOTS='1'; go test -run TestWriteAcceptanceScreenshots .
+```
+
 | 视图 | 亮色 | 暗色 |
 |---|---|---|
 | 欢迎页 | `welcome-light.png` | `welcome-dark.png` |
