@@ -2277,3 +2277,46 @@ M2/M3 条目均未混入实现任务；§2 的 D1–D11 已包含需要修改文
 - **规格覆盖：** 逐条对照 roadmap M1 六组条目，已为每项列出任务；第一次对读时补回了只读操作横幅、首次加载骨架/内联错误、`debounceMs=0` 不启动监听三个遗漏，并加上真实 git 的 C1/C2/C3 与视图 C4 证据要求。
 - **占位符扫描：** 已按 writing-plans 的禁用占位语清单复查，未把空泛短语或简略的跨任务引用作为交付内容；代码块给的是具体形状或完整调用片段，测试步骤给命令与预期结果必须通过。可变数字（性能实测、时间戳）由执行时命令产生并回填，不预先编造。
 - **类型一致性：** 统一 `loadMeta(ctx,g,rr)`、`loadLog(...,repoGen)`、`loadFileDiff(...,cache)`、`detectOps` 错误返回、`startRepoWatcher(...)(ready,stop,err)`、`dialogSpec`、`RepoInfo.CommonDir`、`Meta.Remotes`、`ui.Signal[float32]` 分栏单位、`themeToken` 以及 GitError 新字段；计划中的后续引用均使用这些已固定名称。
+
+---
+
+## 9. 执行记录（2026-12-30 回填）
+
+本计划任务 1–23 的实现已分散落在从 `9657015` 起的多轮提交中；随后另按
+`docs/superpowers/plans/2026-12-29-sourcetree-parity.md` 完成任务 6–11。
+本节只记录最终验证与未完成项，不改任务正文验收值，也不把未达标项勾成完成。
+
+截至 `eedbc9f`（SourceTree parity 任务 11 修复后）的复核：
+
+- `go test ./... -count=1 -timeout 25m` → PASS，报告耗时 623.452s；
+  `go tool mygo vet .` → exit 0；`go test -run '^$' ./...`（CGO_ENABLED=0）→
+  exit 0；`gofmt` / `git diff --check` 无输出。
+- `CGO_ENABLED=0 go test ./...` 的单进程尝试在 560.112s 结束并出现两项
+  时序性失败（`TestPullDialogDefaultsAndRequest`、`TestGitFlowInitStartFinishRealGit`）；
+  这两项在 CGO_ENABLED=0 单项复跑均通过。随后把 436 个顶层测试按 30 个
+  一组改为新进程分片（避免长跑累积的 Windows 线程资源噪声），15 片中
+  13 片通过；失败片中的 `TestCommitRoundTripsMessageAndAmendKeepsAuthor`、
+  `TestGitFlowInitStartFinishRealGit` 的 stderr 是 `runtime error R6016 -
+  not enough space for thread data`，两项在 CGO_ENABLED=0 下单独复跑分别
+  PASS 4.20s / 20.08s。保留此环境限制，不声称取得了单进程干净全绿。
+- `go test -race` 在 Windows 本机构建失败：
+  `runtime/cgo ... stddef.h: Invalid argument`（本机 gcc 工具链缺少该头文件），
+  属计划允许记录的 Windows 限制；`.github/workflows/ci.yml` 已配置
+  Ubuntu 安装 `libgtk-3-dev` 后运行 `go test -race ./...`，本地无法证明
+  CI 实际运行结果。
+- 2026-12-30 重新生成 10k 仓库的逐命令 profiling 已追加到
+  `docs/performance.md` §6.6：同一机器上五个只读 git 子命令串行
+  `loadMeta` 约 0.80–1.40s、`loadLog400` 约 0.24–0.38s，单进程启动是主因；
+  四个独立读并发也只能省约 25–45%（455–682ms），仍无法达到
+  loadMeta ≤100ms 预算。未实施并发化/缓存等高风险优化，性能继续如实
+  标为**未达标**。
+- 真机：2026-12-30 已通过 CUA 完成局部走查（文件状态→diff→暂存→提交
+  `6647187`→History 详情→Search 2 条→创建分支 `feature/cua-smoke`）并保留
+  5 张真实窗口图；合并/冲突/继续、stash/tag/reset、hunk 丢弃及
+  `docs/performance.md` §6.2 的滚动帧/冷启动/空闲 CPU 等完整人工清单仍未
+  验证，详见 `docs/acceptance/parity/README.md` 与
+  `docs/acceptance/m1/manual-status.md`。
+- 独立审核：任务 7–11 各有未参与实现的审核员逐轮复核并修复；任务 11 最终
+  复核关闭了 History 泳道/Search 单行渲染、busy 测试有效性、性能文档数字
+  与截图确定性等问题，未发现阻断项。真实未达标/未做项继续披露，不据此
+  勾选 `docs/performance.md` §6.2、roadmap 或本计划的未满足验收项。
