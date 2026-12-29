@@ -169,6 +169,25 @@ go test -run '^$' -bench 'Benchmark(LayoutGraph10k|ParseStatus10k|Filter10kCommi
 | `BenchmarkLayoutGraph10k` | 4.2 ms | 3.8 MB | 30,000 |
 | `BenchmarkFilter10kCommits` | 10.8 ms | 5.4 MB | 20,001 |
 
+对真实临时仓库（`tools/benchrepo` 生成：10,000 提交、300 本地分支、
+2,000 个工作区文件改动、20 MB 未跟踪二进制）运行：
+
+```sh
+LITHE_BENCH_REPO=<generated-dir> \
+  go test -run '^$' -bench 'Benchmark(LoadMetaReal|LoadLog400Real)$' -benchtime=5x -benchmem .
+```
+
+| 真实命令路径 | 时间/次（5 次平均） | 分配/次 | 预算 | 结论 |
+|---|---:|---:|---:|---|
+| `BenchmarkLoadMetaReal`（status + refs + stash + remote + ops） | 2,588 ms | 2.3 MB | 2k 文件工作区刷新 ≤100 ms | **未达标** |
+| `BenchmarkLoadLog400Real`（400 条 + 图布局） | 725 ms | 0.9 MB | 首屏 ≤150 ms（热缓存） | **未达标** |
+
+这两个数是在刚生成的冷仓库、Windows 上包含真实 `git` 子进程启动的
+实测（同机单次 git 进程本来偏慢）；它们不是可忽略的测量误差，也尚未做
+热缓存复测或定位是哪一段 git/解析耗时。因此 M1 性能预算不能标为通过；
+需要后续按 §6.3 对真实仓库做 profiling，再决定是否通过减少命令数、调整
+分页或缓存改善，不能把此处的数字删掉后宣称达标。
+
 `tools/benchrepo` 已可生成 10k 提交、300 分支、2k 工作区文件和 20 MB
 二进制的可复现仓库；本次实跑生成用时约 22.7 s，`main` 历史为 10,000 提交、
 本地分支计数 301（含 `main`）。`TestLargeWorkcopyListVirtualizesAndSelectionDoesNotRebuildAll`

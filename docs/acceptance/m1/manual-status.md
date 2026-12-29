@@ -10,6 +10,9 @@
 - 用 `tools/benchrepo` 创建了 30 提交、2 分支、5 个工作区改动、1 MiB
   二进制的临时验收仓库；也实跑了完整规模的生成器（10k 提交、300 分支、
   2k 工作区文件、20 MB 二进制，约 22.7 s）。
+- 在真实 10k 仓库上测得了 `BenchmarkLoadMetaReal` 约 2.59 s/次和
+  `BenchmarkLoadLog400Real` 约 725 ms/次；两项都高于 M1 预算，已如实写入
+  `docs/performance.md` §6.4，不能标记性能达标。
 - `docs/acceptance/m1/` 的六张截图来自 `ui.NewTester`，是视图验收图；历史
   截图使用经 `layoutGraph` 生成的行数据。
 
