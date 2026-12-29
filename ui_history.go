@@ -155,7 +155,7 @@ func historyLoadedView(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel]) {
 		rs := rows.Get()
 		sel := a.selectedCommit.Get()
 		return historySelection{Selected: sel, Next: historyCommitFallback(rs, sel)}
-	}, func(_, cur historySelection) {
+	}, func(cur, _ historySelection) {
 		if cur.Next != cur.Selected {
 			a.selectedCommit.Set(cur.Next)
 			a.selectedDetFile.Set("")
@@ -397,7 +397,7 @@ func historyDetailLoaded(a *app, log *ui.Async[LogModel], row CommitRow, detail 
 		d := detail.Get()
 		sel := a.selectedDetFile.Get()
 		return historyFileSelection{Selected: sel, Next: historyFileFallback(d.Files, sel)}
-	}, func(_, cur historyFileSelection) {
+	}, func(cur, _ historyFileSelection) {
 		if cur.Next != cur.Selected {
 			a.selectedDetFile.Set(cur.Next)
 		}
