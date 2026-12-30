@@ -2454,3 +2454,36 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   该断言增加 `head` 与 `rev-parse-short` 诊断，随后旧测试单跑 `-count=6`
   PASS 39.206 s、新增测试通过、二测试共同 `-count=2` PASS 38.087 s，
   未能复现，保留诊断以便下次。生产代码无改动；未勾 §6.2/任务 11。
+
+### 9.7 第四次 CUA 局部真机走查：Push 拒绝、Pull 冲突与成功 Push（2026-12-30 续）
+
+- 在已推送 `70f7de8` 重建 `Lithe.exe`（33.2 s，18.5 MB）并用 CUA 打开真实
+  窗口（1066×693）；自建配置目录与临时仓库 `lithe-cua-conflict16-20261230`
+  中 local `9e22901` / origin/main `b240ce2` 在同一文件同处改动（共同父
+  `f6757e4`），状态 `[ahead 1, behind 1]`。本轮新增 7 张 `real-cua4-*.png`，
+  界面写操作经工具栏按钮/无障碍 Invoke 完成，未用系统输入；结果另用 git
+  CLI 核对。
+- **Push 非快进拒绝**：Push 默认 origin/main；提交后弹窗“推送失败”+
+  “推送被拒绝：远程有本地没有的提交”+“先拉取（Pull）再推送；需要覆盖时
+  M2 提供强制推送（with-lease）”，详情含
+  `! [rejected] main -> main (non-fast-forward)`；关掉弹窗后底层对话框内联
+  同一红字；取消后 CLI 核对本地/远端 HEAD 仍为 `9e22901`/`b240ce2`，未发生
+  推送。
+- **Pull 冲突/继续/中止**：Pull 默认 origin→main→main；提交后对话框内联
+  “操作产生了未合并的冲突”、toast “已产生冲突，请解决后提交或中止”；关闭
+  后横幅“合并进行中…”，继续禁用并提示“请先解决并暂存冲突文件”，中止可用，
+  CLI 见 `MERGE_HEAD=b240ce2`/`UU shared.txt`/stage1-3/冲突标记。git CLI 写
+  `resolved pull line` 并暂存后“继续”启用，点击出现“已继续操作”；HEAD
+  `a4cb852` 双父 `9e22901 b240ce2`、status `[ahead 2]`、未合并项 0。随后 UI
+  Push 成功 toast “已推送 origin”，远端 main 与 `git ls-remote` 都到
+  `a4cb852`，本地 clean 且 `## main...origin/main`。仅在临时仓库恢复 refs
+  到 `9e22901`/`b240ce2` 再次 Pull 冲突后点“中止”，出现“已中止操作”、横幅
+  消失，CLI HEAD 回 `9e22901`、无 `MERGE_HEAD`、未合并项 0、文件回 local
+  内容。冲突文件仍由 git CLI 解决/暂存，不是内置冲突编辑器。
+- 上述证据与边界同步到 `docs/acceptance/parity/README.md`、
+  `docs/acceptance/m1/manual-status.md` 与 CHANGELOG。仍未完成：重置到该
+  提交三模式、Git Flow、强制推送 with-lease、远程分支/标签删除、远端管理写，
+  以及 §6.2 真机清单（滚动帧、冷启动、空闲 CPU、20 MB 二进制、断网、2k 文件/
+  监听风暴、跨平台监听、启动亮暗）；§6.2、任务 11 步骤 1/4 与 M1 退出标准
+  保持未完成。本轮未改生产代码；结束已关闭窗口并清理自建配置、仓库和临时
+  数据，仅保留 7 张截图与文档。

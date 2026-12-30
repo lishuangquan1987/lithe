@@ -2,11 +2,12 @@
 
 本目录是任务 11 新增的最终视图示意图（2026-12-30）。10 张亮/暗 PNG 由
 `TestWriteParityScreenshots` 在 **`ui.NewTester`（1080×700）** 中根据固定
-临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附三批真机窗口
+临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附四批真机窗口
 图：5 张 `real-cua-*.png` 来自 `889fbd3` 构建（1334×867），12 张
 `real-cua2-*.png` 来自 `ce0496b` 构建（1066×693），13 张
 `real-cua3-*.png` 来自 `ad24f9b` 构建、本次 merge 冲突错误文案修复构建及
-审核修正后的最终构建（1066×693）。它们是 2026-12-30 在本机 Windows 上
+审核修正后的最终构建（1066×693），7 张 `real-cua4-*.png` 来自 `70f7de8`
+构建（1066×693）。它们是 2026-12-30 在本机 Windows 上
 通过 CUA 打开真实 `Lithe.exe`、操作自建临时验收仓库时截取的，均不是合成
 截图。它们只覆盖下文的局部走查，不替代 `docs/performance.md` §6.2 的完整
 真机性能/人工验收，也不覆盖 `docs/acceptance/m1/manual-status.md` 记录的
@@ -43,7 +44,7 @@ $env:LITHE_WRITE_PARITY_SCREENSHOTS='1'; go test -run '^TestWriteParityScreensho
 5 个视图 × 亮/暗 = 10 张图。夹具里的作者、时间、路径、提交信息与差异是
 测试数据，不代表真实用户仓库；Search 图是已加载范围结果，不是 AllHistory
 搜索截图。上表 10 张 tester 图没有单独覆盖 Pull、Merge、GitFlow、Remote、
-Settings、Stash、Tag 等对话框。后文两批真实 CUA 走查不是这些 tester 图
+Settings、Stash、Tag 等对话框。后文四批真实 CUA 走查不是这些 tester 图
 的覆盖范围，也没有真机滚动帧、冷启动、内存/CPU 或系统外观切换的完整
 证据。
 
@@ -195,30 +196,80 @@ annotated tag、rebase 冲突中止和继续。**当时仍未验证**：reset、
    证据。任务 11 步骤 1、4 与 §6.2 保持未完成。走查结束已关闭窗口并清理
    本轮自建配置与临时仓库。
 
+## 第四次真实 CUA 走查（2026-12-30：Push 非快进拒绝、Pull 冲突与成功 Push）
+
+在已推送 `70f7de8`（生产代码与 `e043264` 相同）上重新 `go tool mygo build`
+成功（33.2 s，`Lithe.exe` 18.5 MB），用本轮新建的独立配置目录与临时仓库
+`lithe-cua-conflict16-20261230` 通过 CUA 打开真实窗口（1066×693）。仓库
+初始共同提交 `f6757e4`；local 的 `main` 为 `9e22901`（local pull change），
+从另一 clone 推送到 `origin.git` 的 `origin/main` 为 `b240ce2`（remote pull
+change），两边在同一文件同一行改动，状态 `[ahead 1, behind 1]`。7 张
+`real-cua4-*.png` 是真实窗口图，结果另用 git CLI 核对；界面操作经工具栏
+按钮/无障碍 Invoke 完成，未使用系统输入。
+
+1. **Push 非快进拒绝**：工具栏“推送”对话框默认 `origin`、勾选 main、
+   远程分支 main；提交后弹窗标题“推送失败”，正文“推送被拒绝：远程有本地
+   没有的提交”与“先拉取（Pull）再推送；需要覆盖时 M2 提供强制推送
+   （with-lease）”，详情含真实 `! [rejected] main -> main (non-fast-forward)`
+   （`real-cua4-push-dialog.png`、`real-cua4-push-nonff-error.png`）。关闭
+   弹窗后底层 Push 对话框仍有同行内联红字（`real-cua4-push-nonff-inline.png`）；
+   取消后 git CLI 核对本地仍 `9e22901`、远端仍 `b240ce2`，工作区仍为 local
+   改动，没有发生任何 push。
+2. **Pull 冲突**：工具栏“拉取”对话框默认 `origin` → `main` → `main`，默认
+   “立即提交合并的改动”勾选。提交后对话框内联“操作产生了未合并的冲突”，
+   上方 toast “已产生冲突，请解决后提交或中止”；关闭对话框后横幅显示
+   “合并进行中：解决冲突并暂存后可以继续或中止本次操作。”，“继续”禁用并
+   提示“请先解决并暂存冲突文件”，“中止”可用
+   （`real-cua4-pull-conflict-dialog.png`、`real-cua4-pull-conflict-banner.png`）。
+   CLI 核对 `MERGE_HEAD=b240ce2`、`UU shared.txt`、索引 stage 1/2/3 与
+   `<<<<<<< HEAD` 冲突标记均存在。
+3. **解决后继续并成功 Push**：用 git CLI 写 `resolved pull line` 并
+   `git add shared.txt` 后，“继续”启用；点击出现“已继续操作”。CLI 核对
+   HEAD `a4cb852` 的两个父提交是 `9e22901 b240ce2`、`MERGE_HEAD` 消失、
+   未合并项 0、status 为 `## main...origin/main [ahead 2]`、文件保持解决
+   内容。随后工具栏“推送”成功，toast “已推送 origin”
+   （`real-cua4-push-success.png`）；`git ls-remote origin` 与远端 main
+   均为 `a4cb852`，本地 status 为 `## main...origin/main` 且干净。
+4. **再次冲突并中止**：仅在临时仓库把 local/远端 ref 恢复为 `9e22901` /
+   `b240ce2`（fetch 后再次 `[ahead 1, behind 1]`）并重复 Pull；出现真实
+   `UU shared.txt` 后关闭对话框，点“中止”出现“已中止操作”，刷新后横幅
+   消失（`real-cua4-pull-conflict-aborted.png`）。CLI 核对 HEAD 回到
+   `9e22901`、`MERGE_HEAD` 消失、未合并项 0、`shared.txt` 仍是 local 改动
+   内容。冲突文件由 git CLI 解决/暂存、由 Lithe 按钮继续或中止，不是内置
+   冲突编辑器。
+5. **边界**：本轮只覆盖普通 Push 的非快进拒绝/成功与 Pull 冲突继续/中止；
+   强制推送（with-lease）、远程分支/标签删除、远端管理写、Git Flow 仍未
+   真机验证。History 右键“重置到该提交…”三模式也未补上。§6.2 的滚动帧、
+   冷启动、空闲 CPU、20 MB 二进制、断网、2k 文件监听风暴、跨平台监听与
+   启动亮暗切换仍缺真机证据；任务 11 步骤 1、4 与 §6.2 保持未完成。走查
+   结束已关闭窗口并清理本轮自建配置、仓库与截图之外的临时数据。
+
 ## 最终独立审核记录（2026-12-30）
 
 任务 11 后由未参与实现的审核者按目标/文档/完整 diff 独立复核，发现的问题
 （性能文档旧数字、无效 busy 测试、截图 hover/描述、History 图泳道坐标、
 Search 作者列换行）均已修复并复核关闭；审核确认无阻断。复核后仍诚实保留
-的未完成项：10k 仓库性能未达标（`LoadMetaReal` 1.245–2.241 s > 100 ms
-预算，`LoadLog400Real` 300–685 ms > 150 ms 预算）、页签 `Stats().Made`
-阈值未量化；独立审核时真机只完成了第一轮局部 CUA 走查，随后追加第二、三
-轮（见上文）同样只覆盖局部，`docs/performance.md` §6.2 多项人工/性能验收
+的未完成项：10k 仓库性能未达标（当时 `LoadMetaReal` 1.245–2.241 s；
+后续 §6.7 优化后仍 535–739 ms > 100 ms 预算，`LoadLog400Real` 300–685 ms
+> 150 ms 预算）、页签 `Stats().Made` 阈值未量化；独立审核时真机只完成了
+第一轮局部 CUA 走查，随后追加第二、三、四轮（见上文）同样只覆盖局部，
+`docs/performance.md` §6.2 多项人工/性能验收
 仍缺。任务 11 计划中步骤 1、4 保持未勾。第三轮发现的 merge 错误文案另行
 修复并经独立审核两轮复核；其余审核后改动为真机证据文档。
 
 ## 仍缺的真机人工项
 
-见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-30 共完成三次真实
+见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-30 共完成四次真实
 窗口局部走查：第一轮（`889fbd3`；打开临时仓库 → 文件状态/选中 diff →
 暂存 → 提交 → History 详情 → Search → 创建并检出分支）；第二轮
 （`ce0496b`；hunk 丢弃、stash 创建/只读详情、annotated tag、rebase 冲突
 中止及解决暂存后的继续）；第三轮（`ad24f9b` 及修复后；重置所有 hard
-reset to HEAD、真实 merge 冲突中止/解决暂存后继续，并修复冲突错误文案）。
-先前权限桥超时的记录保留。
+reset to HEAD、真实 merge 冲突中止/解决暂存后继续，并修复冲突错误文案）；
+第四轮（`70f7de8`；Push 非快进拒绝、Pull 冲突解决继续、成功 Push 与
+再次 Pull 冲突中止）。先前权限桥超时的记录保留。
 
 **仍未完成**：History 上下文菜单“重置到该提交…”的 Soft/Mixed/Hard 三模式、
-pull/push 冲突、Git Flow、远程写等真机操作，以及真机滚动帧、冷启动到首帧、
-空闲 CPU、20 MB 二进制、断网/取消、2k 文件与监听风暴、跨平台监听、启动时
-系统亮暗切换。`docs/performance.md` §6.2 与 M1 退出标准因此仍未达成，
-任务 11 步骤 1、4 保持未勾。
+Git Flow、强制推送（with-lease）、远程分支/标签删除、远端管理写等未覆盖的
+真机操作，以及真机滚动帧、冷启动到首帧、空闲 CPU、20 MB 二进制、断网/取消、
+2k 文件与监听风暴、跨平台监听、启动时系统亮暗切换。`docs/performance.md`
+§6.2 与 M1 退出标准因此仍未达成，任务 11 步骤 1、4 保持未勾。

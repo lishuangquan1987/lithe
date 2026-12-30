@@ -195,3 +195,37 @@
   尝试结束后停掉本轮自行启动的 Lithe 进程（标题栏关闭请求派发后窗口仍
   列出，故仅按本轮 PID 停止），并删除本轮创建的配置目录与临时仓库；
   同轮创建的 10k 基准仓库 round14 也已删除。
+
+## 2026-12-30 续：第四次 CUA 局部真机走查（Push 拒绝、Pull 冲突、成功 Push）
+
+- 在已推送 `70f7de8`（生产代码与 `e043264` 相同）上重新 `go tool mygo build`
+  成功（33.2 s，`Lithe.exe` 18.5 MB），用本轮新建的独立配置目录与临时仓库
+  `lithe-cua-conflict16-20261230` 通过 CUA 打开真实窗口（1066×693）；local
+  `9e22901` 与远端 `origin/main` `b240ce2` 在同一文件同处改动，状态
+  `[ahead 1, behind 1]`。新增 7 张真实窗口图 `real-cua4-*.png`；操作经
+  工具栏按钮/无障碍 Invoke 完成，未用系统输入，结果用 git CLI 核对。
+- **Push 非快进拒绝**：Push 对话框默认 origin/main，提交后弹窗“推送失败”+
+  “推送被拒绝：远程有本地没有的提交”+“先拉取（Pull）再推送；需要覆盖时
+  M2 提供强制推送（with-lease）”，详情含真实
+  `! [rejected] main -> main (non-fast-forward)`；关闭弹窗后底层对话框仍
+  有同一内联红字。取消后 CLI 核对本地/远端 HEAD 仍 `9e22901`/`b240ce2`，
+  没有发生 push。
+- **Pull 冲突**：默认 origin→main→main 的 Pull 提交后，对话框内联
+  “操作产生了未合并的冲突”、toast “已产生冲突，请解决后提交或中止”；
+  关闭后横幅“合并进行中…”、继续禁用并提示“请先解决并暂存冲突文件”、
+  中止可用。CLI 核对 `MERGE_HEAD=b240ce2`、`UU shared.txt`、索引 stage 1/2/3
+  与冲突标记。git CLI 写 `resolved pull line` 并暂存后“继续”启用，点击出现
+  “已继续操作”；HEAD `a4cb852` 双父 `9e22901 b240ce2`、status `[ahead 2]`、
+  未合并项 0。随后 UI Push 成功 toast “已推送 origin”，`git ls-remote origin`
+  与远端 main 都到 `a4cb852`，本地 status 为干净的 `## main...origin/main`。
+- **再次冲突中止**：临时仓库恢复 local/远端 ref 到 `9e22901`/`b240ce2` 并
+  再次 Pull；冲突后关闭对话框点“中止”出现“已中止操作”，刷新后横幅消失；
+  CLI 核对 HEAD 回到 `9e22901`、无 `MERGE_HEAD`、未合并项 0、`shared.txt`
+  恢复 local 内容。冲突由 git CLI 解决/暂存、Lithe 按钮继续或中止，不是
+  内置冲突编辑器。
+- **仍缺**：History“重置到该提交…”三模式（CUA 右键/系统输入受限，未绕过）、
+  Git Flow、强制推送 with-lease、远程分支/标签删除、远端管理写，以及 §6.2
+  的滚动帧、冷启动首帧、空闲 CPU、20 MB 二进制、断网/取消、2k 文件/监听
+  风暴、跨平台监听和启动亮暗切换。§6.2、任务 11 步骤 1/4 与 M1 退出标准
+  仍未完成。走查结束已关闭窗口、确认无 Lithe 进程，并清理自建配置与仓库；
+  本次 7 张图保留在 `docs/acceptance/parity/`。
