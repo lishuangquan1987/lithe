@@ -229,3 +229,38 @@
   风暴、跨平台监听和启动亮暗切换。§6.2、任务 11 步骤 1/4 与 M1 退出标准
   仍未完成。走查结束已关闭窗口、确认无 Lithe 进程，并清理自建配置与仓库；
   本次 7 张图保留在 `docs/acceptance/parity/`。
+
+## 2026-12-30 续：第五次 CUA 局部真机走查（Git Flow 全流程）
+
+- 沿用上一轮基于 `70f7de8` 构建的 `Lithe.exe`（生产代码与 `51deb60` 相同），
+  新建独立配置目录与临时仓库 `lithe-cua-gitflow17-20261230`（仅 master 与
+  初始提交 `3a5753e`，无 remote）；通过 CUA 打开真实窗口 1066×693，新增
+  7 张 `real-cua5-gitflow-*.png`。界面操作为窗口级无障碍操作
+  （SelectionItem.Select/Value.SetValue/后台 click），未用系统输入；结果
+  另用 git CLI 核对。
+- **初始化**：Git Flow 对话框默认识别 master、develop 分支名与 feature/、release/、hotfix/ 前缀；
+  版本标签前缀 `v` 经 setValue 生效。点击“初始化 Git Flow”后 UI 显示
+  “Git Flow 已初始化”与摘要；CLI：HEAD=develop，master=develop=`3a5753e`，
+  gitflow.branch.master/develop、三个前缀、gitflow.prefix.versiontag=v 均写入。
+- **Feature**：选 Feature，后缀 `login`，预览基于 develop；开始出现“已创建
+  Feature 分支”，CLI HEAD=`feature/login` 且同 `3a5753e`。git CLI 写
+  feature.txt 提交 `05049d7` 后完成，出现“已完成 Feature 分支 feature/login”；
+  刷新后无候选。CLI：develop `4137abf` 双父 `3a5753e 05049d7`，feature/login
+  分支删除且提交是 develop 祖先。
+- **Release**：后缀 `1.0`，从 master `3a5753e` 创建 release/1.0，git CLI 写
+  release.txt 提交 `0289b10` 后完成，toast“已完成 Release 分支 release/1.0”；
+  CLI：develop `56874ea`，master `e7ce7f5` 双父 `3a5753e 0289b10`，tag `v1.0`
+  →`e7ce7f5`，release/1.0 已删，master/develop 均含 `0289b10`。
+- **Hotfix**：后缀 `1.0.1`，从 master `e7ce7f5` 创建 hotfix/1.0.1，git CLI
+  写 hotfix.txt 提交 `007eab6` 后完成，toast“已完成 Hotfix 分支
+  hotfix/1.0.1”；CLI：develop `e8dd6c7`，master `aedd56e` 双父
+  `e7ce7f5 007eab6`，tag `v1.0.1`→`aedd56e`，hotfix/1.0.1 已删，
+  master/develop 均含 `007eab6`，status 0 项；刷新后侧栏显示 v1.0/v1.0.1。
+  Release/Hotfix 的完成 toast 截图是刷新前即时画面（侧栏旧态），最终状态
+  以刷新后的 `real-cua5-gitflow-final.png` 和 git CLI 为准。
+- **边界**：feature.txt/release.txt/hotfix.txt 的提交由 git CLI 完成，Lithe
+  负责初始化、起分支、合并与打标签，不是内置编辑器。Git Flow 三种分支流程
+  本轮已覆盖；仍缺 History reset-to-commit 三模式、强制推送 with-lease、
+  远程分支/标签删除、远端管理写及 §6.2 真机清单。§6.2、任务 11 步骤 1/4
+  与 M1 退出标准仍未完成。结束已关闭窗口、确认无 Lithe 进程，并清理自建
+  配置与临时仓库；仅保留 7 张截图与文档。

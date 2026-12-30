@@ -2481,9 +2481,42 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   消失，CLI HEAD 回 `9e22901`、无 `MERGE_HEAD`、未合并项 0、文件回 local
   内容。冲突文件仍由 git CLI 解决/暂存，不是内置冲突编辑器。
 - 上述证据与边界同步到 `docs/acceptance/parity/README.md`、
-  `docs/acceptance/m1/manual-status.md` 与 CHANGELOG。仍未完成：重置到该
-  提交三模式、Git Flow、强制推送 with-lease、远程分支/标签删除、远端管理写，
+  `docs/acceptance/m1/manual-status.md` 与 CHANGELOG。Git Flow 已由 §9.8
+  补齐；仍未完成：重置到该提交三模式、强制推送 with-lease、远程分支/标签删除、远端管理写，
   以及 §6.2 真机清单（滚动帧、冷启动、空闲 CPU、20 MB 二进制、断网、2k 文件/
   监听风暴、跨平台监听、启动亮暗）；§6.2、任务 11 步骤 1/4 与 M1 退出标准
   保持未完成。本轮未改生产代码；结束已关闭窗口并清理自建配置、仓库和临时
   数据，仅保留 7 张截图与文档。
+
+### 9.8 第五次 CUA 局部真机走查：Git Flow 全流程（2026-12-30 续）
+
+- 沿用上一轮基于 `70f7de8` 构建的 `Lithe.exe`（生产代码与 `51deb60` 相同），
+  新建独立配置目录与临时仓库 `lithe-cua-gitflow17-20261230`（仅 master 与
+  初始提交 `3a5753e`，无 remote）；用 CUA 打开真实窗口 1066×693，新增 7 张
+  `real-cua5-gitflow-*.png`，操作经窗口级无障碍（SelectionItem.Select/
+  Value.SetValue/后台 click），未用系统输入；结果用 git CLI 核对。
+- **初始化**：UI 默认识别 master、develop 分支名与 feature/、release/、hotfix/ 前缀；把版本
+  标签前缀设为 v 后点击“初始化 Git Flow”，UI 显示“Git Flow 已初始化”和
+  摘要。CLI：HEAD=develop，master=develop=`3a5753e`，写入
+  gitflow.branch.master/develop、三个前缀、gitflow.prefix.versiontag=v。
+- **Feature**：后缀 login 基于 develop 起 `feature/login`；git CLI 写
+  feature.txt 提交 `05049d7` 后点完成，toast“已完成 Feature 分支
+  feature/login”；CLI：develop `4137abf` 双父 `3a5753e 05049d7`，
+  feature/login 已删且提交是 develop 祖先。
+- **Release**：后缀 1.0 基于 master 起 `release/1.0`；git CLI 写
+  release.txt 提交 `0289b10` 后完成，toast“已完成 Release 分支 release/1.0”；
+  CLI：develop `56874ea`，master `e7ce7f5` 双父 `3a5753e 0289b10`，tag
+  `v1.0`→`e7ce7f5`，release/1.0 删除，master/develop 均含 `0289b10`。
+- **Hotfix**：后缀 1.0.1 基于 master `e7ce7f5` 起 `hotfix/1.0.1`；git CLI
+  写 hotfix.txt 提交 `007eab6` 后完成，toast“已完成 Hotfix 分支
+  hotfix/1.0.1”；CLI：develop `e8dd6c7`，master `aedd56e` 双父
+  `e7ce7f5 007eab6`，tag `v1.0.1`→`aedd56e`，hotfix/1.0.1 删除，
+  master/develop 均含 `007eab6`，status 为空；刷新后侧栏显示 v1.0/v1.0.1。
+  Release/Hotfix 的完成 toast 截图是刷新前即时画面（侧栏旧态），最终状态以
+  刷新后的 `real-cua5-gitflow-final.png` 与 git CLI 为准。
+- 提交文件由 git CLI 完成，Lithe 负责初始化、起分支、合并与打标签，非内置
+  编辑器。证据与边界同步到 `docs/acceptance/parity/README.md`、
+  `docs/acceptance/m1/manual-status.md` 与 CHANGELOG。仍缺：重置到该提交
+  三模式、强制推送 with-lease、远程分支/标签删除、远端管理写及 §6.2 真机
+  清单；§6.2、任务 11 步骤 1/4 与 M1 退出标准仍未完成。未改生产代码；结束
+  已关闭窗口并清理自建配置、仓库与临时数据，仅保留 7 张截图和文档。

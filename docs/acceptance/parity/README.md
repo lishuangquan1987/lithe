@@ -2,12 +2,13 @@
 
 本目录是任务 11 新增的最终视图示意图（2026-12-30）。10 张亮/暗 PNG 由
 `TestWriteParityScreenshots` 在 **`ui.NewTester`（1080×700）** 中根据固定
-临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附四批真机窗口
+临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附五批真机窗口
 图：5 张 `real-cua-*.png` 来自 `889fbd3` 构建（1334×867），12 张
 `real-cua2-*.png` 来自 `ce0496b` 构建（1066×693），13 张
 `real-cua3-*.png` 来自 `ad24f9b` 构建、本次 merge 冲突错误文案修复构建及
 审核修正后的最终构建（1066×693），7 张 `real-cua4-*.png` 来自 `70f7de8`
-构建（1066×693）。它们是 2026-12-30 在本机 Windows 上
+构建（1066×693），7 张 `real-cua5-gitflow-*.png` 沿用上一轮 `70f7de8`
+构建（生产代码与当前 `51deb60` 相同，1066×693）。它们是 2026-12-30 在本机 Windows 上
 通过 CUA 打开真实 `Lithe.exe`、操作自建临时验收仓库时截取的，均不是合成
 截图。它们只覆盖下文的局部走查，不替代 `docs/performance.md` §6.2 的完整
 真机性能/人工验收，也不覆盖 `docs/acceptance/m1/manual-status.md` 记录的
@@ -44,7 +45,7 @@ $env:LITHE_WRITE_PARITY_SCREENSHOTS='1'; go test -run '^TestWriteParityScreensho
 5 个视图 × 亮/暗 = 10 张图。夹具里的作者、时间、路径、提交信息与差异是
 测试数据，不代表真实用户仓库；Search 图是已加载范围结果，不是 AllHistory
 搜索截图。上表 10 张 tester 图没有单独覆盖 Pull、Merge、GitFlow、Remote、
-Settings、Stash、Tag 等对话框。后文四批真实 CUA 走查不是这些 tester 图
+Settings、Stash、Tag 等对话框。后文五批真实 CUA 走查不是这些 tester 图
 的覆盖范围，也没有真机滚动帧、冷启动、内存/CPU 或系统外观切换的完整
 证据。
 
@@ -238,11 +239,63 @@ change），两边在同一文件同一行改动，状态 `[ahead 1, behind 1]`�
    内容。冲突文件由 git CLI 解决/暂存、由 Lithe 按钮继续或中止，不是内置
    冲突编辑器。
 5. **边界**：本轮只覆盖普通 Push 的非快进拒绝/成功与 Pull 冲突继续/中止；
-   强制推送（with-lease）、远程分支/标签删除、远端管理写、Git Flow 仍未
-   真机验证。History 右键“重置到该提交…”三模式也未补上。§6.2 的滚动帧、
+   强制推送（with-lease）、远程分支/标签删除、远端管理写仍未真机验证；
+   Git Flow 已在下一节第五次走查中补齐。History 右键“重置到该提交…”三模式
+   也未补上。§6.2 的滚动帧、
    冷启动、空闲 CPU、20 MB 二进制、断网、2k 文件监听风暴、跨平台监听与
    启动亮暗切换仍缺真机证据；任务 11 步骤 1、4 与 §6.2 保持未完成。走查
    结束已关闭窗口并清理本轮自建配置、仓库与截图之外的临时数据。
+
+## 第五次真实 CUA 走查（2026-12-30：Git Flow 初始化、Feature、Release、Hotfix）
+
+沿用上一轮基于 `70f7de8` 构建的 `Lithe.exe`（生产代码与当前 `51deb60` 相同），
+新建本轮专用配置目录与临时仓库 `lithe-cua-gitflow17-20261230`（仅 `master`
+分支与初始提交 `3a5753e`，含 `app.txt`，无 remote，状态干净），通过 CUA
+打开真实窗口（1066×693）。7 张 `real-cua5-gitflow-*.png` 为真实窗口图；
+结果另用 git CLI 核对。界面操作使用工具栏/对话框的窗口级无障碍操作
+（`SelectionItem.Select`、`Value.SetValue`、后台 click），未用系统输入。
+
+1. **初始化**：工具栏“Git工作流”对话框默认识别 master=`master`、develop=
+   `develop`、feature=`feature/`、release=`release/`、hotfix=`hotfix/`；
+   把版本标签前缀从空设为 `v`（`setValue` 后树显示 `="v"`），点击“初始化
+   Git Flow”。UI 显示“Git Flow 已初始化”、配置摘要含标签前缀 v、侧栏出现
+   develop 且当前为 develop（`real-cua5-gitflow-init.png`、
+   `real-cua5-gitflow-initialized.png`）。CLI：HEAD=develop，master 与
+   develop 同为 `3a5753e`；本地 `gitflow.branch.master=master`、
+   `gitflow.branch.develop=develop`、三个前缀、`gitflow.prefix.versiontag=v`。
+2. **Feature**：选择默认的“Feature 功能”，后缀 `login`，预览“将创建分支
+   feature/login（基于 develop）”；点击“开始分支”出现“已创建 Feature 分支”，
+   侧栏 feature/login 为当前分支（`real-cua5-gitflow-feature-started.png`）。
+   CLI 验证 HEAD=`feature/login` 且与 develop 同为 `3a5753e`。用 git CLI
+   写 `feature.txt` 并提交 `05049d7` 后，刷新出现“要完成的 Feature 分支”
+   feature/login；点击“完成分支”，toast“已完成 Feature 分支 feature/login”，
+   刷新后无 Feature 候选（`real-cua5-gitflow-feature-done.png`）。CLI：
+   HEAD 回到 develop `4137abf`，双父 `3a5753e 05049d7`，`feature/login`
+   分支已删除，`05049d7` 是 develop 祖先。
+3. **Release**：选“Release 发布”，后缀 `1.0`，预览“将合并到 master 并创建
+   标签 v1.0，随后合并回 develop 并删除分支”；开始后 toast“已创建 Release
+   分支”，CLI 验证 HEAD=`release/1.0` 等于 master `3a5753e`。git CLI 写
+   `release.txt` 并提交 `0289b10`；完成 toast“已完成 Release 分支
+   release/1.0”（`real-cua5-gitflow-release-done.png` 是刷新前的即时 toast
+   画面，侧栏仍为旧态；最终以刷新后的 final 图和 CLI 为准）。CLI：HEAD 回
+   develop `56874ea`；master `e7ce7f5` 双父 `3a5753e 0289b10`；tag `v1.0`
+   指向 `e7ce7f5`；`release/1.0` 已删除；master/develop 都包含 `0289b10`。
+4. **Hotfix**：选“Hotfix 修复”，后缀 `1.0.1`，开始后 toast“已创建 Hotfix
+   分支”，CLI 验证 HEAD=`hotfix/1.0.1` 起点为 master `e7ce7f5`（即 v1.0
+   的提交）。git CLI 写 `hotfix.txt` 并提交 `007eab6`；完成 toast“已完成
+   Hotfix 分支 hotfix/1.0.1”（`real-cua5-gitflow-hotfix-done.png` 同为刷新前
+   即时 toast 画面）。CLI：HEAD 回到 develop `e8dd6c7`；master `aedd56e`
+   双父 `e7ce7f5 007eab6`；tag `v1.0.1` 指向 `aedd56e`；hotfix 分支删除；
+   master/develop 均包含 `007eab6`；`git status` 为空。刷新后的
+   `real-cua5-gitflow-final.png` 显示侧栏当前 develop、标签 v1.0 与 v1.0.1、
+   Hotfix 页无候选。流程提交（feature.txt/release.txt/hotfix.txt）由 git CLI
+   创建，Lithe 负责初始化、起分支、合并与打标签，不是内置编辑器。
+5. **边界**：Git Flow 的初始化与三种分支全流程已由真实 UI+CLI 覆盖；仍未
+   覆盖 History 右键“重置到该提交…”三模式、强制推送（with-lease）、远程
+   分支/标签删除、远端管理写，以及 §6.2 的滚动帧、冷启动、空闲 CPU、20 MB
+   二进制、断网、2k 文件监听风暴、跨平台监听与启动亮暗切换。§6.2、任务 11
+   步骤 1、4 与 M1 退出标准仍未完成。走查结束已关闭窗口、无残留 Lithe 进程，
+   并删除本轮自建配置与临时仓库，仅保留 7 张截图与文档。
 
 ## 最终独立审核记录（2026-12-30）
 
@@ -252,24 +305,25 @@ Search 作者列换行）均已修复并复核关闭；审核确认无阻断。�
 的未完成项：10k 仓库性能未达标（当时 `LoadMetaReal` 1.245–2.241 s；
 后续 §6.7 优化后仍 535–739 ms > 100 ms 预算，`LoadLog400Real` 300–685 ms
 > 150 ms 预算）、页签 `Stats().Made` 阈值未量化；独立审核时真机只完成了
-第一轮局部 CUA 走查，随后追加第二、三、四轮（见上文）同样只覆盖局部，
+第一轮局部 CUA 走查，随后追加第二、三、四、五轮（见上文）同样只覆盖局部，
 `docs/performance.md` §6.2 多项人工/性能验收
 仍缺。任务 11 计划中步骤 1、4 保持未勾。第三轮发现的 merge 错误文案另行
 修复并经独立审核两轮复核；其余审核后改动为真机证据文档。
 
 ## 仍缺的真机人工项
 
-见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-30 共完成四次真实
+见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-30 共完成五次真实
 窗口局部走查：第一轮（`889fbd3`；打开临时仓库 → 文件状态/选中 diff →
 暂存 → 提交 → History 详情 → Search → 创建并检出分支）；第二轮
 （`ce0496b`；hunk 丢弃、stash 创建/只读详情、annotated tag、rebase 冲突
 中止及解决暂存后的继续）；第三轮（`ad24f9b` 及修复后；重置所有 hard
 reset to HEAD、真实 merge 冲突中止/解决暂存后继续，并修复冲突错误文案）；
 第四轮（`70f7de8`；Push 非快进拒绝、Pull 冲突解决继续、成功 Push 与
-再次 Pull 冲突中止）。先前权限桥超时的记录保留。
+再次 Pull 冲突中止）；第五轮（沿用 `70f7de8` 构建；Git Flow 初始化及
+Feature/Release/Hotfix 全流程）。先前权限桥超时的记录保留。
 
 **仍未完成**：History 上下文菜单“重置到该提交…”的 Soft/Mixed/Hard 三模式、
-Git Flow、强制推送（with-lease）、远程分支/标签删除、远端管理写等未覆盖的
+强制推送（with-lease）、远程分支/标签删除、远端管理写等未覆盖的
 真机操作，以及真机滚动帧、冷启动到首帧、空闲 CPU、20 MB 二进制、断网/取消、
 2k 文件与监听风暴、跨平台监听、启动时系统亮暗切换。`docs/performance.md`
 §6.2 与 M1 退出标准因此仍未达成，任务 11 步骤 1、4 保持未勾。
