@@ -874,6 +874,13 @@ func TestHistoryDialogTagSubmitAndValidation(t *testing.T) {
 		}
 		return got
 	}
+	waitTagAddEnabled := func() {
+		t.Helper()
+		waitDialogUntil(t, tt, "tag add button enabled", func() bool {
+			info, ok := tt.AccessByRole(ui.RoleButton, "添加标签")
+			return ok && !info.Disabled
+		})
+	}
 
 	// The name field owns the initial focus; typing goes into it rather than
 	// the Cancel button. Annotated is the default, so an empty message is
@@ -895,6 +902,7 @@ func TestHistoryDialogTagSubmitAndValidation(t *testing.T) {
 	}
 	a.dialogs().tag.lightweight.Set(true)
 	tt.Frame()
+	waitTagAddEnabled()
 	clickRoleButton(t, tt, "添加标签")
 	waitTesterUntil(t, tt, "lightweight tag accepted", func() bool {
 		return !a.dialogs().tag.open.Peek() && a.lastNotice.Peek() == "已创建标签 v1.0.0"
@@ -912,6 +920,7 @@ func TestHistoryDialogTagSubmitAndValidation(t *testing.T) {
 	tt.Frame()
 	a.dialogs().tag.message.Set("release notes")
 	tt.Frame()
+	waitTagAddEnabled()
 	clickRoleButton(t, tt, "添加标签")
 	waitTesterUntil(t, tt, "annotated tag accepted", func() bool {
 		return !a.dialogs().tag.open.Peek() && a.lastNotice.Peek() == "已创建标签 v1.1.0"
@@ -931,6 +940,7 @@ func TestHistoryDialogTagSubmitAndValidation(t *testing.T) {
 	a.dialogs().tag.message.Set("bad")
 	tt.Frame()
 	fail.Store(true)
+	waitTagAddEnabled()
 	clickRoleButton(t, tt, "添加标签")
 	waitTesterUntil(t, tt, "tag failure inline error", func() bool { return a.dialogs().tag.err.Peek() != "" })
 	if a.lastNotice.Peek() != "已创建标签 v1.1.0" {

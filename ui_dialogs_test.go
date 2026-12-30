@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -31,16 +30,21 @@ func dialogFixture(t *testing.T, meta Meta) (*app, *fakeSchedulerClock, *ui.Test
 }
 
 // waitDialogUntil keeps pumping the tester while a real git process runs.
-// waitTesterUntil's budget is tuned for non-blocking fake loaders and is too
-// short for an actual git write on Windows.
+// Use a wall-clock budget and yield a little: a fixed frame count can expire
+// on a slow runner while the real clone/write just needs more time.
 func waitDialogUntil(t *testing.T, tt *ui.Tester, what string, cond func() bool) {
 	t.Helper()
-	for i := 0; i < 120000; i++ {
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
 		tt.Frame()
 		if cond() {
 			return
 		}
-		runtime.Gosched()
+		time.Sleep(2 * time.Millisecond)
+	}
+	tt.Frame()
+	if cond() {
+		return
 	}
 	t.Fatalf("timed out waiting for %s; texts=%q", what, tt.Texts())
 }
