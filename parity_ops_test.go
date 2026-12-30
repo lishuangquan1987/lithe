@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -328,8 +329,16 @@ func TestMergeConflictContinueAndAbort(t *testing.T) {
 	rr := opsRepoAt(t, root)
 	svc := newGitService(newGitRunner())
 	ctx := context.Background()
-	if err := svc.Merge(ctx, rr, "feature", MergeOptions{}); err == nil {
+	err := svc.Merge(ctx, rr, "feature", MergeOptions{})
+	if err == nil {
 		t.Fatal("conflicting merge succeeded")
+	}
+	var ge *GitError
+	if !errors.As(err, &ge) || ge.Kind != ErrConflict {
+		t.Fatalf("conflicting merge error kind = %#v, want ErrConflict", err)
+	}
+	if got := readableError(err); got != "操作产生了未合并的冲突" {
+		t.Fatalf("conflicting merge readable error = %q", got)
 	}
 	if ops, err := detectOps(rr.GitDir); err != nil || !ops.Merge {
 		t.Fatalf("merge state not detected: %+v err=%v", ops, err)

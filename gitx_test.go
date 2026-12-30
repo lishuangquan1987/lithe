@@ -234,6 +234,7 @@ func main() {
 		_ = json.NewEncoder(os.Stdout).Encode(m)
 	case mode == "fail":
 		fmt.Fprint(os.Stderr, os.Getenv("LITHE_GITX_STDERR"))
+		fmt.Fprint(os.Stdout, os.Getenv("LITHE_GITX_STDOUT"))
 		code := 1
 		if v := os.Getenv("LITHE_GITX_EXIT"); v != "" {
 			if n, err := strconv.Atoi(v); err == nil {
@@ -241,6 +242,21 @@ func main() {
 			}
 		}
 		os.Exit(code)
+	case mode == "conflict-big" && len(rest) > 2:
+		nErr, err := strconv.Atoi(rest[1])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		nOut, err := strconv.Atoi(rest[2])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		writeN(os.Stderr, nErr)
+		io.WriteString(os.Stdout, "CONFLICT (content): Merge conflict in tls-config.txt\n")
+		writeN(os.Stdout, nOut)
+		os.Exit(1)
 	case mode == "clone" && os.Getenv("LITHE_GITX_CLONE_STDERR") == "tail":
 		n, _ := strconv.Atoi(os.Getenv("LITHE_GITX_CLONE_STDERR_BYTES"))
 		writeN(os.Stderr, n)
@@ -547,8 +563,89 @@ func TestGitRunnerStderrTruncation(t *testing.T) {
 	if !strings.HasPrefix(ge.Stderr, "0123456789abcdef") {
 		t.Fatalf("stderr lost prefix: %q", ge.Stderr[:20])
 	}
-	if len(ge.Stderr) <= maxDiagnostic {
-		t.Fatalf("stderr length %d did not grow past limit with notice", len(ge.Stderr))
+	if len(ge.Stderr) != maxDiagnostic {
+		t.Fatalf("stderr length %d, want exactly %d including notice", len(ge.Stderr), maxDiagnostic)
+	}
+	if strings.Count(ge.Stderr, "输出已截断（上限 64 KiB）") != 1 {
+		t.Fatal("stderr must carry exactly one truncation notice")
+	}
+}
+
+func TestGitRunnerConflictStdoutDiagnostic(t *testing.T) {
+	h := gitxHelperExe(t)
+	g := newGitRunner()
+	g.exe = h
+	cases := []struct {
+		name, stderr, stdout string
+		want                 ErrorKind
+	}{
+		{"tls path", "", "Auto-merging tls-config.txt\nCONFLICT (content): Merge conflict in tls-config.txt\n", ErrConflict},
+		{"ssl path", "", "Auto-merging ssl-config.txt\nCONFLICT (content): Merge conflict in ssl-config.txt\n", ErrConflict},
+		{"index lock path", "", "Auto-merging index.lock\nCONFLICT (content): Merge conflict in index.lock\n", ErrConflict},
+		{"no conflict marker", "", "Auto-merging tls-config.txt\nfatal: unrelated failure\n", ErrGit},
+		{"stderr auth wins", "fatal: Authentication failed for 'https://example.invalid/repo'\n", "CONFLICT (content): Merge conflict in tls.txt\n", ErrAuth},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("LITHE_GITX_STDERR", tc.stderr)
+			t.Setenv("LITHE_GITX_STDOUT", tc.stdout)
+			err := g.localWrite(context.Background(), t.TempDir(), "merge", nil, "fail", "x")
+			ge := gitxAsGitError(t, err)
+			if ge.Kind != tc.want {
+				t.Fatalf("kind = %v, want %v; error=%+v", ge.Kind, tc.want, ge)
+			}
+		})
+	}
+
+	t.Run("stdout is redacted", func(t *testing.T) {
+		t.Setenv("LITHE_GITX_STDERR", "")
+		t.Setenv("LITHE_GITX_STDOUT", "CONFLICT (content): Merge conflict in tls.txt\nURL=https://alice:s3cret@example.invalid/repo?token=abc123\n")
+		err := g.localWrite(context.Background(), t.TempDir(), "merge", nil, "fail", "x")
+		ge := gitxAsGitError(t, err)
+		if ge.Kind != ErrConflict {
+			t.Fatalf("kind = %v, want ErrConflict", ge.Kind)
+		}
+		for _, leak := range []string{"s3cret", "abc123", "alice:"} {
+			if strings.Contains(ge.Stderr, leak) {
+				t.Fatalf("stdout diagnostic leaked %q: %q", leak, ge.Stderr)
+			}
+		}
+	})
+}
+
+func TestGitRunnerConflictDiagnosticSharedLimit(t *testing.T) {
+	h := gitxHelperExe(t)
+	g := newGitRunner()
+	g.exe = h
+	for _, tc := range []struct {
+		name           string
+		stderr, stdout int
+		truncated      bool
+	}{
+		{"stdout only", 0, 65600, true},
+		{"both streams", 65600, 65600, true},
+		{"stdout exactly max", 0, maxDiagnostic - len("CONFLICT (content): Merge conflict in tls-config.txt\n"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			err := g.localWrite(context.Background(), dir, "merge", nil,
+				"conflict-big", fmt.Sprint(tc.stderr), fmt.Sprint(tc.stdout))
+			ge := gitxAsGitError(t, err)
+			if ge.Kind != ErrConflict {
+				t.Fatalf("kind = %v, want ErrConflict", ge.Kind)
+			}
+			if len(ge.Stderr) != maxDiagnostic {
+				t.Fatalf("diagnostic length = %d, want %d including notice", len(ge.Stderr), maxDiagnostic)
+			}
+			noticeCount := strings.Count(ge.Stderr, "输出已截断（上限 64 KiB）")
+			if tc.truncated {
+				if noticeCount != 1 || !strings.HasSuffix(ge.Stderr, "输出已截断（上限 64 KiB）") {
+					t.Fatalf("diagnostic must end in exactly one truncation notice: %q", ge.Stderr[len(ge.Stderr)-80:])
+				}
+			} else if noticeCount != 0 {
+				t.Fatal("an exact-limit stdout must not get a truncation notice")
+			}
+		})
 	}
 }
 

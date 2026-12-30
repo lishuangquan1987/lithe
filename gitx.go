@@ -214,10 +214,6 @@ func (g *gitRunner) run(ctx context.Context, req gitRequest) (gitOutput, error) 
 		exitCode = exitErr.ExitCode()
 	}
 	stderrText := stderr.buf.String()
-	if stderr.truncated {
-		stderrText += "\n输出已截断（上限 64 KiB）"
-	}
-
 	if (errors.Is(runErr, exec.ErrNotFound) || errors.Is(runErr, os.ErrNotExist)) && ctxErr == nil {
 		ge := &GitError{
 			Kind:     ErrGitMissing,
@@ -236,8 +232,77 @@ func (g *gitRunner) run(ctx context.Context, req gitRequest) (gitOutput, error) 
 	}
 	if ge.Kind == ErrGit && ctxErr == nil && stderrText == "" && !isExitErr {
 		ge.Stderr = redactSecrets(runErr.Error())
+	} else if isConflictGitOp(req.Op) && stdout.buf.Len() > 0 {
+		// git merge reports conflict details on stdout, not stderr. Use it
+		// only as diagnostics after classifying the raw stderr, so names
+		// such as tls-config.txt or index.lock cannot trigger other rules.
+		out := stdout.buf.Bytes()
+		if ge.Kind == ErrGit && stdoutReportsConflict(out) {
+			ge.Kind = ErrConflict
+		}
+		ge.Stderr = redactSecrets(boundedDiagnostic(stderr.buf.Bytes(), out,
+			stderr.truncated || stdout.truncated))
+	} else if stderr.truncated {
+		ge.Stderr = redactSecrets(boundedDiagnostic(stderr.buf.Bytes(), nil, true))
 	}
 	return gitOutput{}, ge
+}
+
+func stdoutReportsConflict(stdout []byte) bool {
+	for len(stdout) > 0 {
+		line := stdout
+		if i := bytes.IndexByte(stdout, '\n'); i >= 0 {
+			line, stdout = stdout[:i], stdout[i+1:]
+		} else {
+			stdout = nil
+		}
+		lower := bytes.ToLower(bytes.TrimSpace(line))
+		if bytes.HasPrefix(lower, []byte("conflict (")) ||
+			bytes.Contains(lower, []byte("automatic merge failed; fix conflicts")) {
+			return true
+		}
+	}
+	return false
+}
+
+// boundedDiagnostic joins the streams Git used for a failed command and keeps
+// the result, including the truncation notice, within maxDiagnostic.
+func boundedDiagnostic(stderr, stdout []byte, truncated bool) string {
+	const notice = "\n输出已截断（上限 64 KiB）"
+	joined := len(stderr) + len(stdout)
+	if len(stderr) > 0 && len(stdout) > 0 {
+		joined++
+	}
+	if joined > maxDiagnostic {
+		truncated = true
+	}
+	budget := maxDiagnostic
+	if truncated {
+		budget -= len(notice)
+	}
+	var b bytes.Buffer
+	b.Grow(budget + len(notice))
+	writePart := func(p []byte) {
+		if len(p) == 0 {
+			return
+		}
+		if b.Len() > 0 {
+			if b.Len() >= budget {
+				return
+			}
+			b.WriteByte('\n')
+		}
+		if room := budget - b.Len(); len(p) > room {
+			p = p[:room]
+		}
+		b.Write(p)
+	}
+	writePart(stderr)
+	writePart(stdout)
+	if truncated {
+		b.WriteString(notice)
+	}
+	return b.String()
 }
 
 func (g *gitRunner) read(ctx context.Context, dir, op string, limit int, args ...string) ([]byte, error) {
