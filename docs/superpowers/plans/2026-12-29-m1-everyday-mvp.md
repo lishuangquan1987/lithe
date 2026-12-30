@@ -2434,3 +2434,23 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   `-count=3` PASS 78.468 s。重跑完整 `go test ./...` PASS 832.521 s、
   0 fail；新 CI run31（`4014139`，含 `0399bfa`）Windows/Ubuntu/macOS 三平台
   全部 success。首跑失败保留在此，不隐去或说成通过。
+
+### 9.6 `for-each-ref` 条件字段实验与真实 upstream 回归（2026-12-30 续）
+
+- 在 round15 10k 仓库上测字段成本：无关并发测试结束后 5 轮交替采样的
+  中位为 startup 163 ms、仅 refname 296 ms、仅加 committerdate 326 ms、
+  完整当前格式 668 ms、无 track 567 ms、`show-ref --head` 328 ms。
+  未据此宣称达标，§6.7 的 535–739 ms 仍未达标。
+- 两种保留所有字段的 `for-each-ref` 条件格式输出均与完整格式一致（无上游
+  10k 仓库与 ahead/gone 小仓库 0 差异），但都未采用：仅条件 track 的
+  ABBA 中位 480→464 ms（约 3%），detached `e043264` 与改动后交替跑
+  `BenchmarkLoadMetaReal` 为旧 749/811 ms、新 699/866 ms，均值无差；
+  用 `%(upstream)` 条件跳过 short/track 反而 413→541 ms。`refsFormat`
+  已回退原样，实验数字见 `docs/performance.md` §6.8。
+- 保留 `TestLoadMetaRefsKeepRealUpstreamTrack`（真实 main ahead1/behind1、
+  behind behind1、gone 远端已删但 Upstream 仍在且计数 0、plain 无上游且
+  计数 0）作为契约回归。回退后一次组合测试
+  中旧 `TestLoadMetaSortsRefsAndStashes` 的 branch 断言曾失败一次；已给
+  该断言增加 `head` 与 `rev-parse-short` 诊断，随后旧测试单跑 `-count=6`
+  PASS 39.206 s、新增测试通过、二测试共同 `-count=2` PASS 38.087 s，
+  未能复现，保留诊断以便下次。生产代码无改动；未勾 §6.2/任务 11。

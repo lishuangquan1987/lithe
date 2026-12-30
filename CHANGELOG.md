@@ -20,6 +20,13 @@
 
 ### Changed
 
+- M1 性能条件字段实验（2026-12-30 续，未采用）：在 round15 10k 仓库上
+  `for-each-ref` 的两种保留字段条件格式（仅条件 track；用 `%(upstream)`
+  条件跳过 short/track）虽与完整格式输出一致，但前者 ABBA 中位仅
+  480→464 ms 且交替 `BenchmarkLoadMetaReal` 无稳定收益，后者反而
+  413→541 ms；均回退。仅保留 `TestLoadMetaRefsKeepRealUpstreamTrack`
+  回归，锁住真实 ahead/behind/gone 字段契约。`loadMeta` 未达标、§6.2
+  未勾不变。详见 `docs/performance.md` §6.8。
 - M1 性能后续测量（2026-12-30，未改代码）：在重新生成的同规格 10k 仓库上
   `for-each-ref` 完整格式 3 轮均值 533 ms，去掉 `%(upstream:track)` 后
   均值 411 ms（约省 122 ms）；`status --no-ahead-behind` 4 轮均值

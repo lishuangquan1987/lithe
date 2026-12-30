@@ -412,3 +412,31 @@ loadMeta ≤100ms 的预算，并可能把 4 个 runner 槽占满，增加读写
 超出“行为等价”的优化边界。若要继续，需要另行设计/评审差距的按需计算或
 契约变更。`loadMeta` 的 535–739 ms 与**未达标**结论不变，不能勾选
 §6.2 或任务 11 步骤 1。
+
+### 6.8 `for-each-ref` 条件字段实验（2026-12-30 续，未采用）
+
+在重新生成的同规格 10k 仓库 `lithe-bench-10k-round15` 上，先前那轮无关
+测试进程结束后对 `git for-each-ref`（refs/heads、refs/remotes、refs/tags，
+301 行）做了 5 轮交替字段采样。原始样本仍有尖峰，这里只取中位数且不把
+本轮绝对值当作稳定 SLA：启动 `rev-parse --is-inside-work-tree` 163 ms、
+只取 refname 296 ms、refname+committerdate 326 ms、当前完整格式 668 ms、
+无 `upstream:track` 567 ms、`show-ref --head` 328 ms。§6.7 的 535–739 ms
+仍是当前 `loadMeta` 的既有空载记录。
+
+两个保留全部字段的 Git 条件格式都实测过，但**均未采用**：
+
+1. 只有 `upstream:short` 非空时才输出 `upstream:track`：在无上游的 10k
+   仓库，以及含 ahead/gone 的真实小仓库中，输出与原完整格式 0 差异。
+   ABBA 8 轮中位 480→464 ms（约 3%）；但在 `e043264` detached worktree 与
+   改后工作树交替跑 `BenchmarkLoadMetaReal` 两轮为旧 749/811 ms、新
+   699/866 ms，均值几乎相同（约 780 ms），没有稳定的端到端收益，已回退。
+2. 以 `%(upstream)` 为条件并连 `upstream:short`/track 一起跳过：输出仍与
+   完整格式一致，但 ABBA 6 轮中位反而 413→541 ms（条件求值成本更高），
+   已回退。
+
+保留的代码改动只有 `gitrefs_test.go` 的
+`TestLoadMetaRefsKeepRealUpstreamTrack`：在真实仓库验证 main 为
+ahead 1/behind 1、behind 分支为 behind 1、gone 远端已删但
+`Upstream` 仍为 `origin/gone` 且计数 0、无上游的 plain 分支为空且计数 0，
+锁住“性能改动不得静默丢字段”的契约。生产代码与 `refsFormat` 未改；
+`loadMeta` 未达标、§6.2 与任务 11 步骤 1 仍未完成。
