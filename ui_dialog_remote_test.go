@@ -9,6 +9,22 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// waitRemoteCall waits for an async write hook to reach its channel while
+// continuing to pump the UI, instead of assuming the goroutine already ran.
+func waitRemoteCall[T any](t *testing.T, tt *ui.Tester, what string, ch <-chan T) T {
+	t.Helper()
+	var got T
+	waitDialogUntil(t, tt, what, func() bool {
+		select {
+		case got = <-ch:
+			return true
+		default:
+			return false
+		}
+	})
+	return got
+}
+
 func remoteDialogTestMeta() Meta {
 	m := shellTestMeta()
 	m.Remotes = []string{"origin", "upstream"}
@@ -123,12 +139,7 @@ func TestPullDialogDefaultsAndRequest(t *testing.T) {
 	if err := tt.Click("拉取"); err != nil {
 		t.Fatalf("submit pull: %v", err)
 	}
-	var req PullRequest
-	select {
-	case req = <-calls:
-	default:
-		t.Fatal("pull write hook was not called")
-	}
+	req := waitRemoteCall(t, tt, "pull write hook", calls)
 	if req != (PullRequest{Remote: "origin", RemoteBranch: "main", LocalBranch: "main",
 		CommitMerge: true, IncludeMessages: true, NoFastForward: true}) {
 		t.Fatalf("pull request = %+v", req)
@@ -249,12 +260,7 @@ func TestPushDialogDefaultsRemoteBranchAndForce(t *testing.T) {
 	if err := tt.Click("推送"); err != nil {
 		t.Fatalf("submit push: %v", err)
 	}
-	var req PushRequest
-	select {
-	case req = <-calls:
-	default:
-		t.Fatal("push write hook was not called")
-	}
+	req := waitRemoteCall(t, tt, "push write hook", calls)
 	if req.Remote != "origin" || len(req.Branches) != 1 || req.Branches[0].Local != "main" ||
 		req.Branches[0].RemoteBranch != "main-target" || !req.Branches[0].Track ||
 		req.Branches[0].Force || req.AllTags {
@@ -285,11 +291,7 @@ func TestPushDialogDefaultsRemoteBranchAndForce(t *testing.T) {
 	if err := tt.Click("推送"); err != nil {
 		t.Fatalf("submit all-tags push: %v", err)
 	}
-	select {
-	case req = <-calls:
-	default:
-		t.Fatal("all-tags push hook missing")
-	}
+	req = waitRemoteCall(t, tt, "all-tags push hook", calls)
 	if !req.AllTags || len(req.Branches) != 0 {
 		t.Fatalf("all-tags push request = %+v", req)
 	}
@@ -323,11 +325,7 @@ func TestPushDialogDefaultsRemoteBranchAndForce(t *testing.T) {
 	if err := tt.Click("确认强制推送"); err != nil {
 		t.Fatalf("confirm force push: %v", err)
 	}
-	select {
-	case req = <-calls:
-	default:
-		t.Fatal("force push hook missing")
-	}
+	req = waitRemoteCall(t, tt, "force push hook", calls)
 	if len(req.Branches) != 1 || !req.Branches[0].Force {
 		t.Fatalf("force push request = %+v", req)
 	}
@@ -382,13 +380,9 @@ func TestFetchDialogDefaultsOptionsAndSubmit(t *testing.T) {
 	if err := tt.Click("确定"); err != nil {
 		t.Fatalf("submit fetch: %v", err)
 	}
-	select {
-	case o := <-calls:
-		if !o.AllRemotes || o.Prune || !o.Tags {
-			t.Fatalf("fetch options = %+v", o)
-		}
-	default:
-		t.Fatal("fetch write hook was not called")
+	o := waitRemoteCall(t, tt, "fetch write hook", calls)
+	if !o.AllRemotes || o.Prune || !o.Tags {
+		t.Fatalf("fetch options = %+v", o)
 	}
 	waitDialogUntil(t, tt, "fetch finished", func() bool {
 		return !f.open.Peek() && a.lastNotice.Peek() == "已获取远程更新"
@@ -446,13 +440,9 @@ func TestFetchDialogCancelCancelsInFlightWrite(t *testing.T) {
 	waitDialogUntil(t, tt, "fetch canceled", func() bool {
 		return a.busyCount.Peek() == 0 && !f.open.Peek()
 	})
-	select {
-	case err := <-stopped:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("in-flight fetch context error = %v", err)
-		}
-	default:
-		t.Fatal("fetch hook was not released by Cancel")
+	err := waitRemoteCall(t, tt, "fetch hook released by Cancel", stopped)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("in-flight fetch context error = %v", err)
 	}
 	if a.lastNotice.Peek() != "已取消" {
 		t.Fatalf("canceled fetch notice = %q", a.lastNotice.Peek())
