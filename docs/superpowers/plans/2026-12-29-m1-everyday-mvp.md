@@ -3145,10 +3145,10 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   超预算、loadMeta/loadLog400 时间预算未达等），任务 11 步骤 1/4 与 M1 退出
   标准仍未完成。完整证据见 `docs/performance.md` §6.20 与 manual-status。
 
-### 9.28 本轮本地 full 三次尝试：两次测试二进制 heap corruption APPCRASH，未得 clean full（2026-12-31 续）
+### 9.28 默认 CGO_ENABLED=1 下本轮三次 full 尝试：两次测试二进制 heap corruption APPCRASH，未得 clean full（2026-12-31 续）
 
 本轮 Go/测试代码与 `ee5e9d2` 相同（只改 docs+3 PNG），`go env CGO_ENABLED=1`。
-三次 full 均未得到 clean PASS（日志均在 `%TEMP%`）：
+这三次 full 均未得到 clean PASS（日志均在 `%TEMP%`）：
 
 1. `lithe-full-after-real-scroll-round33.json`（06:21:15→06:27:23）：**368.210s
    package fail，无单测 FAIL、无 DATA RACE/panic/R6016/Access denied**；169 个
@@ -3207,3 +3207,40 @@ run57 三平台 success 仅作背景，不解释或消除本地 crash，不写�
   LoadMeta 测试的稳定 bug，也不声称产品已修复；本轮无生产代码改动、未取得
   clean local full。dump/WER 保留（不提交二进制）；解析库/临时脚本和测试
   二进制已清理。§6.2 整张仍不勾，任务 11 步骤 1/4 与 M1 退出标准仍未完成。
+
+### 9.30 CGO_ENABLED=0 对照 full（第 4 次）：CreateProcess 中 Go runtime 0xc0000005（2026-12-31 续）
+
+在 run59（`64cd234` docs-only）三平台 success 后，为判断 heap corruption 是否
+与 CGO 构建有关，在同一工作树/环境用 **`CGO_ENABLED=0 go test -json -count=1
+-timeout 30m ./...`** 做了一次完整对照（只改 CGO 环境变量，不改代码）。日志
+`%TEMP%\lithe-full-cgo0-round34.json` 464,028 B，07:12:37→07:22:29 **591.876s
+exit1**：400 条 test pass 事件、**0 条 test fail 事件**、一条 package fail、
+无 DATA RACE。`TestGitFlowDialogInitAndFlows` 运行中 Go runtime 在 07:22:29
+打印：
+
+```
+Exception 0xc0000005 0x0 0xffffffffffffffff 0x7ffdf01efe46
+PC=0x7ffdf01efe46
+```
+
+随后打印 traceback：`runtime.cgocall` → `syscall.SyscallN` →
+`syscall.CreateProcess` → `syscall.StartProcess` → `os.StartProcess` →
+`os/exec.(*Cmd).Run` → `gitRunner.run`（gitx.go:201）→
+`gitRunner.read`（gitx.go:309）→ `loadMeta.func5`（gitrefs.go:283）→
+`runtime.goexit`，由 `loadMeta` 的 goroutine 6004 在 gitrefs.go:281 创建。
+即访问冲突发生在 loadMeta 的并行只读 git 查询起子进程的 CreateProcess 路径，
+不是此前的 heap corruption 异常；仅按 Go runtime 输出记录，不从异常参数推断
+更多。此次**没有**新的 Windows Event 1000/1001（查 07:10 之后）也没有新 dump
+（CrashDumps 仍只有 4292/20896）。`CGO_ENABLED=0 go test -run
+'^TestGitFlowDialogInitAndFlows$' -v -count=3 -timeout 4m .` 隔离 exit0 PASS
+33.645s（10.57/11.38/11.24；日志
+`%TEMP%\lithe-gitflowdialog-isolated-cgo0-round34.txt`）。
+
+**结论/边界**：Go 1.27.3 的 `runtime/syscall_windows.go` 中
+`syscall_syscalln` 无条件执行 `cgocall(asmstdcallAddr)`，这是 Windows `SyscallN`
+的固定跳板；`CGO_ENABLED=0` 仍存在，**不是启用 CGO 的证据**。把 CGO 设为 0 后
+第 4 次 full 仍未 clean，且异常变为不同代码/位置的 `0xc0000005`
+（CreateProcess 路径），不是复现前两次 `0xc0000374`，故不能确认同根因，也不能
+据此排除此前两次与 CGO 构建有关。原因仍未确认，不称环境噪声、不归因某个
+LoadMeta 测试的稳定 bug，不改生产代码；§6.2 整张仍不勾，任务 11 步骤 1/4 与
+M1 退出标准仍未完成。

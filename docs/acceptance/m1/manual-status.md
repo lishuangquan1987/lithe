@@ -861,7 +861,7 @@
   `%APPDATA%\lithe`（仅 MyGo `logs/crash.log` 0 B）；临时仓库/帧日志/分析
   JSON 已删除。未改生产代码。详见 `docs/performance.md` §6.20。
 - **完整回归尝试（无 clean local full）**：本轮 Go/测试代码同 `ee5e9d2`，仅
-  docs+3PNG；`CGO_ENABLED=1`。三次 full：①`lithe-full-after-real-scroll-round33.json`
+  docs+3PNG；`CGO_ENABLED=1`。默认CGO的三次full：①`lithe-full-after-real-scroll-round33.json`
   368.210s package fail（无单测FAIL、无race；169 PASS；last RUN
   TestLoadMetaRefsKeepRealUpstreamTrack）→ Event1000@06:27:18 lithe.test.exe
   APPCRASH **0xc0000374** STATUS_HEAP_CORRUPTION ntdll.dll+0x112265、WER1001；
@@ -881,3 +881,20 @@
   runtime/ntdll（sigtrampgo/asmcgocall/windows.asmstdcall、调度/GC），未见
   application/test 代码符号。原因仍未确认，不称噪声/不归因 LoadMeta bug，
   dump/WER 保留，临时解析库/脚本已清理。详见 plan §9.29。
+- **CGO=0 对照（第4次 full）**：`CGO_ENABLED=0 go test -json -count=1 -timeout
+  30m ./...`（07:12:37→07:22:29）591.876s exit1；400 条 test pass 事件、0 条
+  test fail、无 DATA RACE。`TestGitFlowDialogInitAndFlows` 运行中 Go runtime
+  打印 `Exception 0xc0000005 0x0 0xffffffffffffffff 0x7ffdf01efe46`/PC同地址；
+  traceback：runtime.cgocall→syscall.SyscallN→syscall.CreateProcess→
+  os/exec.(*Cmd).Run→gitRunner.run(gitx.go:201)→gitRunner.read(gitx.go:309)→
+  loadMeta.func5(gitrefs.go:283)（loadMeta 的 goroutine 6004 创建）。无新
+  WER Event1000/1001、无新 dump（仍4292/20896）。隔离
+  TestGitFlowDialogInitAndFlows -count=3（CGO=0）PASS33.645s
+  （10.57/11.38/11.24）。结论：runtime.cgocall 是 Go1.27.3 Windows SyscallN
+  （syscall_syscalln 无条件 cgocall(asmstdcallAddr)）的固定跳板，CGO=0 仍存在、
+  不是启用 CGO 的证据；CGO=0 仍未 clean 且异常变为不同代码/位置的 0xc0000005
+  （CreateProcess 路径），不是复现前两次 0xc0000374，不能确认同根因、也不能
+  排除此前两次与 CGO 构建有关；原因仍未确认；不称噪声/不归因 LoadMeta bug、
+  无 clean local full。日志在
+  `%TEMP%\lithe-full-cgo0-round34.json` 与
+  `lithe-gitflowdialog-isolated-cgo0-round34.txt`。详见 plan §9.30。

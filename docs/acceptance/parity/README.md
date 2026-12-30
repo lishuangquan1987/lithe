@@ -598,7 +598,7 @@ CUA `getApp` 附着 1334×867 真窗口；侧栏 UIA Invoke History 后，
    完成。走查后按路径停止自建 Lithe PID 6092、删除自建 `%APPDATA%\lithe`
    （仅 `logs/crash.log` 0 B），临时仓库/帧日志/分析 JSON 已删除。详见
    `docs/performance.md` §6.20 与 manual-status。
-   本轮本地 full 三次均未 clean：两次 `lithe.test.exe` Windows heap-corruption
+   本轮默认 CGO=1 的本地 full 三次均未 clean（另见第4次 CGO=0 对照）：两次 `lithe.test.exe` Windows heap-corruption
    APPCRASH（0xc0000374，ntdll.dll+0x112265；dumps 4292/20896 保留）+ 一次
    R6016 单测失败；隔离实际对象为 LoadMetaRefsKeepRealUpstreamTrack /
    LoadMetaCarriesInProgressOps / LoadMetaSortsRefsAndStashes，各 `-count=3`
@@ -609,6 +609,15 @@ CUA `getApp` 附着 1334×867 真窗口；侧栏 UIA Invoke History 后，
    Vozokopot/MozartBreath* 模块，仅环境线索）；dump1 崩溃线程栈只见 Go runtime/ntdll
    符号，无 application/test 代码符号；原因仍未确认，dump/WER 保留。
    详见 plan §9.29。
+   第 4 次 CGO=0 对照（`CGO_ENABLED=0 go test -json -count=1 -timeout 30m ./...`）
+   也未 clean：07:12:37→07:22:29 591.876s exit1，400 pass/0 test fail/无 race；
+   `TestGitFlowDialogInitAndFlows` 的 loadMeta worker 在 `syscall.CreateProcess`
+   路径发生 Go runtime `Exception 0xc0000005`（PC 0x7ffdf01efe46），无新
+   WER/dump；隔离 -count3 PASS 33.645s。runtime.cgocall 是 Go1.27.3 Windows
+   SyscallN 的固定跳板（CGO=0 仍存在，不是启用 CGO 的证据）；CGO=0 未 clean
+   且异常变为不同代码/位置的 0xc0000005（CreateProcess 路径），不是复现前两次
+   0xc0000374，不能确认同根因、也不能排除此前两次与 CGO 构建有关；原因仍未
+   确认、无 clean full。详见 plan §9.30。
 
 ## 最终独立审核记录（2026-12-30）
 
