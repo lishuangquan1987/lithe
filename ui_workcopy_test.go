@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -467,6 +468,7 @@ type wcFixture struct {
 	metaAsync    *ui.Async[Meta]
 	clock        *fakeSchedulerClock
 	writes       []wcWriteCall
+	reqsMu       sync.Mutex
 	diffReqs     []DiffRequest
 	patchReqs    []DiffRequest
 	loadFileDiff func(ctx context.Context, req DiffRequest) (FileDiff, error)
@@ -484,16 +486,22 @@ func newWCFixture(t *testing.T, meta Meta) *wcFixture {
 		return f.meta, nil
 	}
 	a.hooks.loadFileDiff = func(ctx context.Context, _ *gitRunner, _ RepoInfo, req DiffRequest, _, _ int, _ *diffCache) (FileDiff, error) {
+		f.reqsMu.Lock()
 		f.diffReqs = append(f.diffReqs, req)
-		if f.loadFileDiff != nil {
-			return f.loadFileDiff(ctx, req)
+		load := f.loadFileDiff
+		f.reqsMu.Unlock()
+		if load != nil {
+			return load(ctx, req)
 		}
 		return FileDiff{Key: diffKeyFor(req), Kind: DiffText, Old: "old\n", New: "new\n"}, nil
 	}
 	a.hooks.loadDiffPatch = func(ctx context.Context, _ *gitRunner, _ RepoInfo, req DiffRequest) (DiffPatch, error) {
+		f.reqsMu.Lock()
 		f.patchReqs = append(f.patchReqs, req)
-		if f.loadPatch != nil {
-			return f.loadPatch(ctx, req)
+		load := f.loadPatch
+		f.reqsMu.Unlock()
+		if load != nil {
+			return load(ctx, req)
 		}
 		return wcTestPatch(req), nil
 	}
@@ -517,6 +525,51 @@ func newWCFixture(t *testing.T, meta Meta) *wcFixture {
 		return tt.HasText("Lithe Test <lithe-test@example.invalid>")
 	})
 	return f
+}
+
+func (f *wcFixture) diffRequests() []DiffRequest {
+	f.reqsMu.Lock()
+	defer f.reqsMu.Unlock()
+	return append([]DiffRequest(nil), f.diffReqs...)
+}
+
+func (f *wcFixture) patchRequests() []DiffRequest {
+	f.reqsMu.Lock()
+	defer f.reqsMu.Unlock()
+	return append([]DiffRequest(nil), f.patchReqs...)
+}
+
+func (f *wcFixture) setPatchLoader(load func(context.Context, DiffRequest) (DiffPatch, error)) {
+	f.reqsMu.Lock()
+	f.loadPatch = load
+	f.reqsMu.Unlock()
+}
+
+func TestWCFixtureRecordsConcurrentDiffLoads(t *testing.T) {
+	f := newWCFixture(t, wcTestMeta())
+	const workers, loads = 8, 25
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			for j := 0; j < loads; j++ {
+				req := DiffRequest{Source: DiffUnstaged, Path: fmt.Sprintf("%d-%d", i, j)}
+				_, _ = f.a.hooks.loadFileDiff(context.Background(), nil, RepoInfo{}, req, 0, 0, nil)
+				_, _ = f.a.hooks.loadDiffPatch(context.Background(), nil, RepoInfo{}, req)
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	if got, want := len(f.diffRequests()), workers*loads; got != want {
+		t.Fatalf("recorded %d diff requests, want %d", got, want)
+	}
+	if got, want := len(f.patchRequests()), workers*loads; got != want {
+		t.Fatalf("recorded %d patch requests, want %d", got, want)
+	}
 }
 
 func (f *wcFixture) withWriteProbe(t *testing.T) *[]wcWriteCall {
@@ -569,8 +622,8 @@ func TestWorkingCopyView(t *testing.T) {
 			t.Errorf("workcopy does not show %q; texts=%q", want, f.tt.Texts())
 		}
 	}
-	if len(f.diffReqs) != 0 {
-		t.Fatalf("a diff was loaded with no selected file: %+v", f.diffReqs)
+	if reqs := f.diffRequests(); len(reqs) != 0 {
+		t.Fatalf("a diff was loaded with no selected file: %+v", reqs)
 	}
 	if f.a.workcopySplit.Peek() != 48 {
 		t.Fatalf("workcopySplit = %v, want 48 (percent units)", f.a.workcopySplit.Peek())
@@ -598,10 +651,11 @@ func TestWorkingCopyView(t *testing.T) {
 		t.Fatalf("selectedWCFile = %q", f.a.selectedWCFile.Peek())
 	}
 	waitTesterUntil(t, f.tt, "unstaged diff loaded", func() bool {
-		return len(f.diffReqs) == 1 && f.tt.HasText("Old text")
+		return len(f.diffRequests()) == 1 && f.tt.HasText("Old text")
 	})
-	if f.diffReqs[0].Source != DiffUnstaged || f.diffReqs[0].Path != "main.go" {
-		t.Fatalf("diff request = %+v", f.diffReqs[0])
+	reqs := f.diffRequests()
+	if len(reqs) != 1 || reqs[0].Source != DiffUnstaged || reqs[0].Path != "main.go" {
+		t.Fatalf("diff requests = %+v", reqs)
 	}
 	for _, want := range []string{"并排", "统一", "打开", "main.go", "修改", "差异块 (1)", "暂存此块", "丢弃此块"} {
 		if !f.tt.HasText(want) {

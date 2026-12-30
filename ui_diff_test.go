@@ -428,7 +428,8 @@ func TestHunkStaleFailureDoesNotRetryOldFingerprint(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitTesterUntil(t, f.tt, "hunk loaded", func() bool { return f.tt.HasText("差异块 (1)") })
-	oldFP := wcTestPatch(f.patchReqs[len(f.patchReqs)-1]).Hunks[0].Fingerprint
+	patchReqs := f.patchRequests()
+	oldFP := wcTestPatch(patchReqs[len(patchReqs)-1]).Hunks[0].Fingerprint
 	if err := f.tt.Click("暂存此块"); err != nil {
 		t.Fatalf("click stale hunk: %v", err)
 	}
@@ -439,16 +440,16 @@ func TestHunkStaleFailureDoesNotRetryOldFingerprint(t *testing.T) {
 	if applies.Load() != 1 {
 		t.Fatalf("stale apply ran %d times", applies.Load())
 	}
-	beforePatch := len(f.patchReqs)
-	f.loadPatch = func(_ context.Context, req DiffRequest) (DiffPatch, error) {
+	beforePatch := len(f.patchRequests())
+	f.setPatchLoader(func(_ context.Context, req DiffRequest) (DiffPatch, error) {
 		p := wcTestPatch(req)
 		p.Digest = "updated"
 		p.Hunks[0].Fingerprint = "new-fingerprint"
 		return p, nil
-	}
+	})
 	f.a.refreshRev.Set(f.a.refreshRev.Peek() + 1)
 	waitTesterUntil(t, f.tt, "patch reloaded after stale failure", func() bool {
-		return len(f.patchReqs) > beforePatch
+		return len(f.patchRequests()) > beforePatch
 	})
 	for i := 0; i < 6; i++ {
 		f.tt.Frame()
@@ -468,9 +469,9 @@ func TestHunkUnsupportedNoteHasNoButtons(t *testing.T) {
 	meta := wcTestMeta()
 	meta.Changes = []Change{{Group: GroupUnstaged, Status: '?', Path: "notes.txt", Key: "u\x00notes.txt"}}
 	f := newWCFixture(t, meta)
-	f.loadPatch = func(context.Context, DiffRequest) (DiffPatch, error) {
+	f.setPatchLoader(func(context.Context, DiffRequest) (DiffPatch, error) {
 		return DiffPatch{UnsupportedNote: "未跟踪文件只能整文件暂存"}, nil
-	}
+	})
 	if err := f.tt.Click("notes.txt"); err != nil {
 		t.Fatal(err)
 	}
@@ -488,12 +489,12 @@ func TestHunkUnsupportedNoteHasNoButtons(t *testing.T) {
 func TestHunkPatchErrorRetries(t *testing.T) {
 	f := newWCFixture(t, wcTestMeta())
 	fail := true
-	f.loadPatch = func(ctx context.Context, req DiffRequest) (DiffPatch, error) {
+	f.setPatchLoader(func(ctx context.Context, req DiffRequest) (DiffPatch, error) {
 		if fail {
 			return DiffPatch{}, errors.New("patch boom")
 		}
 		return wcTestPatch(req), nil
-	}
+	})
 	if err := f.tt.Click("main.go"); err != nil {
 		t.Fatal(err)
 	}
