@@ -810,3 +810,16 @@
   -count=1` PASS 4.868s 无 DATA RACE。独立只读审核确认无阻断；建议补强的
   左键/键盘选择断言、Hard UIA disabled 说明及代码版本措辞已处理并复核
   无新阻断。§6.2 整张仍未勾。
+- **CI（run54–56）**：run54（`832ec3e` 修复+测试）Ubuntu（含 race）/Windows/
+  macOS 三平台 success。run55（`924e9db` docs-only）Ubuntu/Windows success，
+  macOS failed：`ui_search_test.go:789`
+  `TestSearchCancelAllHistoryIsImmediateAndHidesStaleResult` 取消后
+  executed.Text 已清空但只多等 1 帧，macOS 慢调度下仍见“正在搜索全部历史…”；
+  同代码 run54 macOS 通过，属过紧等待。仅改 `ui_search_test.go`：用
+  `waitTesterUntil` 等空指引或 stale 结果（不推进假时钟；stale 仍 fatal、
+  text 清空断言保留）；`-count=50`、`GOMAXPROCS=1 -count=100`、全部
+  `TestSearch*` PASS 37.045s；独立审核无阻断。`050e1c5` 直推 github.com:443
+  多次超时，经 GitHub REST API 精确复现同 SHA 的 blob/tree/commit 并
+  non-force 更新远端 ref（远端/本地 tracking 均为 050e1c5）；run56
+  （`050e1c5`）Ubuntu（含 race）/Windows/macOS 三平台 success。§6.2 与
+  M1 退出标准仍未完成。

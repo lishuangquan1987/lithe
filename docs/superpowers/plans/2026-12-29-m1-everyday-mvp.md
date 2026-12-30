@@ -3087,3 +3087,24 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   vet/gofmt/diff-check 已过。独立只读审核确认无阻断；其审查建议中新增的
   左键/键盘选择断言、Hard UIA disabled 说明与“已提交 Go 代码同 ba805f9”
   措辞均已处理并复核无新阻断。
+
+### 9.26 本轮 CI 结果与 macOS Search 取消测试时序修复（2026-12-31 续）
+
+- run54（`832ec3e` History 修复+测试）：Ubuntu（含 race）/Windows/macOS
+  三平台 success。
+- run55（`924e9db` docs+8 PNG）：Ubuntu/Windows success，macOS failed：
+  `ui_search_test.go:789`
+  `TestSearchCancelAllHistoryIsImmediateAndHidesStaleResult` 断言取消后应回空
+  指引时仍显示“正在搜索全部历史…”。取消点击同步清空 `executed.Text`，但
+  `newSearchAllAsync` 的 disabled 空 key 仍需异步交付后多帧才离开骨架；测试
+  只多等 1 帧，macOS 慢调度下过紧（同 Go 代码 run54 macOS success）。仅改
+  `ui_search_test.go`：删除最后一帧断言，改为 `waitTesterUntil` 等“空指引
+  或 stale 结果”（不推进 fake clock，250 ms debounce 仍不可能解释）；stale
+  仍 fatal、text 必须清空；前面 canceled/select/200 帧逻辑保留。验证
+  `-count=50` PASS 1.428s、`GOMAXPROCS=1 -count=100` PASS 1.425s、全部
+  `TestSearch*` PASS 37.045s；独立只读审核确认充分无阻断、无需改产品代码。
+- `050e1c5`（test-only）直推 `github.com:443` 多次超时（含 HTTP/1.1），
+  后经可达的 GitHub REST API 创建同 blob/tree/commit（message 补尾换行后
+  SHA 精确等于本地 050e1c5）并 non-force PATCH 远端 ref；核对远端与本地
+  remote-tracking 均为 050e1c5、工作树干净。**run56（050e1c5）Ubuntu（含
+  race）/Windows/macOS 三平台全部 success。**

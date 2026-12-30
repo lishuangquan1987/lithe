@@ -552,7 +552,11 @@ git CLI 核对。新增 8 张 `real-cua10-reset-*.png`。
    扩展断言后全量首跑 685.531s exit1 仅 `TestDiffCacheUsedByLoader`
    （Access is denied，无 DATA RACE），隔离 `-count=3` PASS 11.123s；重试
    `go test ./...` PASS **729.680s**、0 fail、无 DATA RACE。独立审核无阻断；
-   建议已补强并复核无新阻断。
+   建议已补强并复核无新阻断。CI：run54（`832ec3e`）三平台 success；run55
+   （`924e9db` docs-only）macOS 出现 Search 取消测试一帧等待过紧的真实失败
+   （Ubuntu/Windows success），仅改 `ui_search_test.go` 用 waitTesterUntil
+   等空指引（不推进假钟）后的 `050e1c5` 经 run56 Ubuntu（含 race）/Windows/
+   macOS 三平台 success。
 
 ## 最终独立审核记录（2026-12-30）
 
