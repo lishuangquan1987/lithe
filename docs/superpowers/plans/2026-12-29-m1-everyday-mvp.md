@@ -2299,11 +2299,11 @@ M2/M3 条目均未混入实现任务；§2 的 D1–D11 已包含需要修改文
   `TestGitFlowInitStartFinishRealGit` 的 stderr 是 `runtime error R6016 -
   not enough space for thread data`，两项在 CGO_ENABLED=0 下单独复跑分别
   PASS 4.20s / 20.08s。保留此环境限制，不声称取得了单进程干净全绿。
-- `go test -race` 在 Windows 本机构建失败：
-  `runtime/cgo ... stddef.h: Invalid argument`（本机 gcc 工具链缺少该头文件），
-  属计划允许记录的 Windows 限制；`.github/workflows/ci.yml` 已配置
-  Ubuntu 安装 `libgtk-3-dev` 后运行 `go test -race ./...`，本地无法证明
-  CI 实际运行结果。
+- `go test -race` 在 Windows 本机使用 PATH 首位的 FreePascal 旧 gcc 时构建
+  失败（`runtime/cgo ... stddef.h: Invalid argument`）；后续在 §9.1 改用
+  Scoop 的现代 MinGW gcc 16.2 后通过了本地完整 race 套件。`.github/workflows/ci.yml`
+  在 Ubuntu 安装 `libgtk-3-dev` 后运行 `go test -race ./...`；当时还没核对
+  CI 的实际运行结果，后续发现并修复了跨平台失败，见 §9.1。
 - 2026-12-30 重新生成 10k 仓库的逐命令 profiling 已追加到
   `docs/performance.md` §6.6：同一机器上五个只读 git 子命令串行
   `loadMeta` 约 0.80–1.40s、`loadLog400` 约 0.24–0.38s，单进程启动是主因；
@@ -2320,3 +2320,41 @@ M2/M3 条目均未混入实现任务；§2 的 D1–D11 已包含需要修改文
   复核关闭了 History 泳道/Search 单行渲染、busy 测试有效性、性能文档数字
   与截图确定性等问题，未发现阻断项。真实未达标/未做项继续披露，不据此
   勾选 `docs/performance.md` §6.2、roadmap 或本计划的未满足验收项。
+
+### 9.1 跨平台 CI 修复与验证（2026-12-30 续）
+
+随后通过 GitHub Actions 公开 API 核对发现：从早期起所有提交的 CI 都是
+failure，并非“仅未跑 CI”。通过给 workflow 添加保存测试日志/失败行
+annotations 的诊断（`e631658`、`06d67e3`）后，定位并修复了以下真实可移植性
+问题：
+
+- 提交 `f39d746`：`remoteURLError` 在 Linux 不把 `C:\…` 盘符路径判为绝对
+  本地 URL（改用与宿主 OS 无关的 drive-path 识别）；`gitRunner.run` 未把
+  Unix 直接执行的 `ENOENT` 归为 `ErrGitMissing`（补 `errors.Is(os.ErrNotExist)`）；
+  旧 `Pull` 与普通 `PullWithOptions` 依赖用户全局 `pull.rebase` 决定策略
+  （显式加 `--no-rebase`，并验证空全局 config 下 Pull conflict/fast-forward 仍通过）。
+- 提交 `9fe8c52`：GitHub Windows runner 默认 `core.autocrlf=true` 未在本机
+  暴露；测试仓库 fixture 统一在本地设 `core.autocrlf=false`。macOS 的
+  `/var`→`/private/var` 与 Windows 短/长路径别名用 `os.SameFile`
+  比较，不改生产路径语义。CI 另加 race step 的日志/annotations。
+- 提交 `ba0c2b9`：本地现代 gcc 的 `go test -race ./...` 暴露 4 个测试级竞态：
+  `TestAppOpenBusyRejectsSecondAttempt` 的普通 bool 计数改为 atomic；
+  `TestRepoTabCloseStopsWatcherAndBusyOwnerIsProtected` 改用 `testPostQueue`
+  让 post 在测试 UI 线程执行（对齐生产 `Context.Post` 假设）；把 read-only
+  HEAD-message 全局 hook 改为 per-app `a.hooks.headMessage`，失败读取测试用
+  独立 fixture，消除 cleanup 与后台读的竞争。
+
+修复后的最终 CI run **#22**（`head_sha=06d67e3`，`conclusion=success`）三个
+matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
+`CGO_ENABLED=0 go test ./...`、`go test -race ./...`；Windows 通过普通
+测试、vet、CGO=0 全测；macOS 通过普通测试、vet、CGO=0 全测。公开 run：
+`https://github.com/lishuangquan1987/lithe/actions/runs/52645736807`。
+同日在本机用 Scoop MinGW gcc 16.2（`CC=...mingw-winlibs.../gcc.exe`）复跑
+`go test -json -race -count=1 -timeout 30m ./...` → **PASS，ok 816.470s**。
+随后本机普通 `go test ./... -count=1 -timeout 25m` 在 664.991s 的末尾有
+两项被 `runtime error R6016 - not enough space for thread data` 噪声污染
+（`TestPushUniqueRemoteWithoutOrigin`、`TestGitFlowDialogInitAndFlows`），
+两项单独复跑均 PASS（17.750s）；同一提交的三平台 CI run #22 全绿是本轮
+最干净的整包证据。旧 §9 中所述 `CGO_ENABLED=0` 分片/单项证据仍保留。
+以上是 2026-12-30 新取得的平台验证证据；性能仍未达标、§6.2 完整真机人工
+项目仍未全部完成，故不据此把整个 M1 目标标为已完成。
