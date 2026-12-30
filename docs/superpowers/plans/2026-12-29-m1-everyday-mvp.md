@@ -2787,3 +2787,33 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   隔离 `-count=3` 首次第三次仍复现 R6016，15 s 后重试 PASS 11.829 s；
   重试完整 `go test ./...` PASS 637.355 s、0 fail（本轮网络验收整体 PASS
   17.23 s：fetch 5.78 / pull 5.79 / push 5.66 s）。独立审核无阻断。
+
+### 9.17 150ms 忙碌区阈值、网络取消与操作中视图切换验收（2026-12-30 续）
+
+- **目标**：§6.2“点击写操作 1 帧内出现反馈……网络操作 ≥150 ms 必现顶栏
+  任务名与取消按钮；操作期间列表仍可滚动、切换视图，无阻塞式进度弹窗”。
+- **测试**：新增默认运行 `ui_busy_acceptance_test.go`
+  `TestShellBusyAreaThresholdCancelAndViewSwitch`（未改生产代码）：newShellFixture
+  + Tester1080×700 + fake clock，生产 `a.runWrite("fetch",...true)` 网络写
+  hook 等 ctx.Done 后再 gate，稳定看到取消中间态。
+- **结果**：1 帧后 busyCount1、获取 disabled；149ms 无 busyVisible/任务名/
+  取消，150ms 显示“获取中…”+可用取消。busy 中 Cmd+2→History（任务名/取消
+  仍在）、Cmd+1→Working Copy 且 busy 仍1。点取消→busyCanceling1/“正在取消…”
+  可见→放行 gate 后 busy0、无 error dialog、notice 已取消、busyVisible
+  false、文本消失；本地写“提交中…”150ms可见但无取消按钮，放行后清空。
+- **验证**：普通 PASS0.05s（包1.163s）；`-count=10` PASS0.527s；`-race`
+  PASS2.843s、0 DATA RACE；WSL2 Ubuntu CGO=0 PASS0.24s；vet exit0。边界：
+  非真实对话框点击、UI Tester 无窗口视图，§6.2 整张、任务 11 步骤 1/4 与
+  M1 退出标准仍未完成。
+- **完整回归**：Windows 连续 4 次全量都仅无关测试的 R6016/0xe06d7363
+  子进程噪声（新测试每次 PASS0.04–0.06s，无 DATA RACE），分别
+  695.924/662.853/672.886/690.505s exit1：仅分别命中 TestRebaseConflictAbortAndSkip
+  （隔离-count3 PASS19.903s）、TestLoadDiffPatchUnsupportedRequests（git
+  config 0xe06d7363，隔离3/3 PASS）+TestGitFlowInitStartFinishRealGit（该次
+  full 输出仅 feature branch not created、未直接显示 R6016；隔离多次其余
+  单次 PASS）、TestDiffBinaryAndMissing+TestStashKeepIndexReal（联合
+  隔离-count3 PASS43.537s）、TestPushUniqueRemoteWithoutOrigin（隔离-count3
+  PASS19.043s）。未取得 clean Windows full；WSL全test binary因缺go（4 helper
+  测试需 go build）无 clean 结果。此前同代码（未加本测试）全量 PASS637.355s；
+  新测试隔离/race/WSL定向/4轮全量均PASS，提交后三平台 CI 最终整轮验证。
+  独立审核无阻断。

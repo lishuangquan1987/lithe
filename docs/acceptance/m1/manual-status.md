@@ -463,3 +463,39 @@
   隔离 `-count=3` 首次第三次仍复现 R6016，15 s 后重试 PASS 11.829 s；
   重试完整 `go test ./...` PASS 637.355 s、0 fail（本轮网络验收整体
   PASS 17.23 s：fetch 5.78 / pull 5.79 / push 5.66 s）。独立审核无阻断。
+
+## 2026-12-30 续：150ms 忙碌区阈值、网络取消与操作中视图切换验收（自动测试，非 CUA）
+
+- 新增默认运行 `ui_busy_acceptance_test.go`
+  `TestShellBusyAreaThresholdCancelAndViewSwitch`（未改生产代码）：
+  `newShellFixture` + `ui.NewTester` 1080×700 + fake clock；生产
+  `a.runWrite("fetch","获取中…",true,...)` 发起网络写，hook 等 `ctx.Done` 后
+  再等 `allowCancelReturn` gate，确保稳定观察“正在取消…”。这是生产写入口
+  的视图验收，不由真实对话框点击触发。
+- 启动后 1 帧 `busyCount=1`、工具栏“获取”disabled；149 ms 前无
+  `busyVisible`/“获取中…”/“取消”；150 ms（推进 1 ms）后显示“获取中…”且
+  “取消”按钮存在可用。busy 中 Cmd+2→History（任务名/取消仍在）、Cmd+1→
+  Working Copy，busyCount 仍 1。
+- 点顶栏“取消”后 `busyCanceling=true`、label“正在取消…”可见；放行 gate 后
+  busy=0、无 error dialog、notice“已取消”、busyVisible=false、文本消失。
+  本地写 `runWrite("commit","提交中…",false,...)` 150 ms 后显示“提交中…”
+  但无“取消”按钮，放行后清空。
+- 验证：普通 PASS 0.05 s（包 1.163 s）；`-count=10` PASS 0.527 s；
+  `-race` PASS 2.843 s、0 DATA RACE；WSL2 Ubuntu-24.04 CGO=0 PASS 0.24 s；
+  `go tool mygo vet .` exit0。未真实对话框点击、是 UI Tester 无窗口视图
+  测试；§6.2 整张、任务 11 步骤 1/4 与 M1 退出标准仍未完成。
+- 完整 `go test ./...`（Windows）连续 4 次都仅无关测试的 R6016 /
+  0xe06d7363 子进程噪声（每次本轮新测试均 PASS 0.04–0.06 s，全无 DATA
+  RACE），695.924/662.853/672.886/690.505 s exit1：①仅
+  TestRebaseConflictAbortAndSkip，隔离 -count=3 PASS19.903s；②
+  TestLoadDiffPatchUnsupportedRequests（git config 0xe06d7363）与
+  TestGitFlowInitStartFinishRealGit（该次 full 输出仅 feature branch not
+  created、未直接显示 R6016；隔离同测试单次 R6016），前者隔离3/3
+  PASS、后者隔离多次其余单次PASS；③TestDiffBinaryAndMissing/
+  large_text_on_both_sides（0xe06d7363）与TestStashKeepIndexReal（R6016），
+  联合隔离 -count=3 PASS43.537s；④冷却120s后仅
+  TestPushUniqueRemoteWithoutOrigin，隔离 -count=3 PASS19.043s。未取得
+  clean Windows full；WSL 全 test binary 因缺 go（4 helper测试需 go build）
+  无 clean 结果。此前同代码（未加本测试）全量 PASS637.355s；新测试隔离/
+  race/WSL定向/4轮全量均 PASS，待提交后三平台 CI 最终整轮验证。独立
+  审核无阻断。

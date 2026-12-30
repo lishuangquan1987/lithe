@@ -147,8 +147,8 @@
 - [ ] 启动时应用浅色/深色主题、窗口缩放：无布局抖动，DiffView 正常重排。
 
 最新局部证据见 §6.11（真实监听）、§6.12（History 快速切换）、§6.13
-（2k 文件全选暂存期间的交互）与 §6.14（网络失败 Fetch/Pull/Push）；
-各项仍未勾选。
+（2k 文件全选暂存期间的交互）、§6.14（网络失败 Fetch/Pull/Push）与
+§6.15（150 ms 忙碌区/取消/视图切换）；各项仍未勾选。
 
 ### 6.3 性能问题处理流程
 
@@ -659,3 +659,42 @@ exit0。首次加入该测试后的完整 `go test ./...` 644.872s exit1 仅
   隔离 `-count=3` 首次第三次仍复现 R6016，15 s 后重试 PASS 11.829 s。
   重试完整 `go test ./...` PASS 637.355 s、0 fail（本轮网络验收整体
   PASS 17.23 s：fetch 5.78 / pull 5.79 / push 5.66 s）。独立审核无阻断。
+
+### 6.15 150ms 忙碌区阈值、网络取消与操作中视图切换验收（2026-12-30 续）
+
+- `ui_busy_acceptance_test.go` 新增默认运行
+  `TestShellBusyAreaThresholdCancelAndViewSwitch`（未改生产代码）：
+  `newShellFixture` + `ui.NewTester` 1080×700 + fake clock；通过生产
+  `a.runWrite("fetch", "获取中…", true, ...)` 发起网络写，hook 先 close
+  started、等 `ctx.Done()`、再等 `allowCancelReturn` gate（以确定性观察
+  “正在取消…”）。这是生产写操作入口的视图验收，不由真实对话框点击触发。
+- 启动后 1 帧：`busyCount=1`、工具栏“获取”disabled；149 ms 前
+  `busyVisible=false`、无“获取中…”文本、无“取消”按钮；推进 1 ms 到
+  150 ms 后 `busyVisible=true`、显示“获取中…”且“取消”按钮存在可用。
+  busy 中 `Cmd+2`→`sidebarPick=history` 后任务名与取消仍在，`Cmd+1`→
+  `working` 后 `busyCount` 仍 1。
+- 点顶栏“取消”：hook 收到 `ctx.Done()` 并停在 gate；`busyCanceling=true`、
+  label“正在取消…”且实际显示。放行 gate 后 `busyCount=0`、无 error
+  dialog、`lastNotice="已取消"`、busyVisible=false 且任务/取消文本消失。
+  随后本地写 `runWrite("commit", "提交中…", false, ...)`：150 ms 后可见
+  “提交中…”但无“取消”按钮；放行后 busy 清空且文本消失。
+- 验证：普通 PASS 0.05 s（包 1.163 s）；`-count=10` PASS 0.527 s；
+  `-race` PASS 2.843 s、0 DATA RACE；WSL2 Ubuntu-24.04 CGO=0 交叉 PASS
+  0.24 s；`go tool mygo vet .` exit0。边界：未真实对话框点击、仍是
+  `ui.Tester` 无窗口视图测试；§6.2 整张仍不勾选。
+- 完整 `go test ./...`（Windows）本轮连续 4 次都只出现无关测试的
+  R6016 / 0xe06d7363 子进程噪声（每次本轮新测试均 PASS 0.04–0.06 s，
+  全无 DATA RACE），耗时 695.924 / 662.853 / 672.886 / 690.505 s exit1：
+  ① 仅 `TestRebaseConflictAbortAndSkip`（R6016），隔离 `-count=3` PASS
+  19.903 s；② `TestLoadDiffPatchUnsupportedRequests`（git config
+  0xe06d7363）与 `TestGitFlowInitStartFinishRealGit`（该次 full 输出
+  仅 feature branch not created、未直接显示 R6016；隔离同测试单次出现
+  R6016），前者隔离 3/3 PASS、后者隔离多次其余单次 PASS；③
+  `TestDiffBinaryAndMissing/large_text_on_both_sides`（0xe06d7363）与
+  `TestStashKeepIndexReal`（R6016），联合隔离 `-count=3` PASS 43.537 s；
+  ④ 冷却 120 s 后仅 `TestPushUniqueRemoteWithoutOrigin`（R6016），隔离
+  `-count=3` PASS 19.043 s。未取得 clean Windows full；WSL 全 test
+  binary 也因缺 `go`（4 个 helper 测试要 `go build`）无 clean 结果。
+  此前同一代码（未加本测试）全量 PASS 637.355 s（§6.14）；新测试隔离、
+  race、WSL 定向及 4 轮全量均 PASS，待提交后三平台 CI 做最终整轮验证。
+  独立审核无阻断。
