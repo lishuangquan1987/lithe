@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1160,5 +1161,135 @@ func TestHistoryMenuActionRechecksLatestState(t *testing.T) {
 	it, ok := findHistoryMenuItem(blocked, histMenuMerge)
 	if !ok || !it.Disabled || it.Reason == "" {
 		t.Fatalf("merge item with active operation = %+v ok=%v", it, ok)
+	}
+}
+
+func TestHistoryRapidFiveSelectionShowsOnlyFinalDetail(t *testing.T) {
+	meta := shellTestMeta()
+	letters := []string{"a", "b", "c", "d", "e", "f"}
+	names := []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot"}
+	hashes := make([]string, len(letters))
+	files := make([]string, len(letters))
+	raw := make([]Commit, len(letters))
+	for i := range letters {
+		hashes[i] = strings.Repeat(letters[i], 40)
+		files[i] = hashes[i][:7] + ".txt"
+		raw[i] = Commit{Hash: hashes[i], ShortHash: hashes[i][:7], Subject: "commit " + names[i]}
+		if i+1 < len(hashes) {
+			raw[i].Parents = []string{hashes[i+1]}
+		}
+	}
+	rows, maxLanes := layoutGraph(raw)
+	a, _ := newViewTestApp(appTestConfig())
+	a.repoInfo.Set(meta.Repo)
+	a.repoPath.Set(meta.Repo.Root)
+	a.repoGen.Set(1)
+	a.hooks.loadMeta = func(context.Context, *gitRunner, RepoInfo) (Meta, error) { return meta, nil }
+	a.hooks.loadHistory = func(_ context.Context, _ *gitRunner, _ RepoInfo, q HistoryQuery, limit, gen int) (LogModel, error) {
+		return LogModel{RepoGen: gen, Query: q, Limit: limit, Commits: rows, MaxLanes: maxLanes}, nil
+	}
+
+	final := hashes[len(hashes)-1]
+	var gate atomic.Bool
+	release := make(chan struct{})
+	started := make(chan string, 8)
+	returned := make(chan string, 8)
+	detailFor := func(c Commit) CommitDetail {
+		return CommitDetail{Hash: c.Hash, Files: []FileChange{{Status: 'M', Path: c.Hash[:7] + ".txt"}}}
+	}
+	a.hooks.loadCommitDetail = func(_ context.Context, _ *gitRunner, _ RepoInfo, c Commit) (CommitDetail, error) {
+		if gate.Load() && c.Hash != final {
+			started <- c.Hash
+			<-release
+			returned <- c.Hash
+		}
+		return detailFor(c), nil
+	}
+
+	var diffMu sync.Mutex
+	var diffReqs []DiffRequest
+	a.hooks.loadFileDiff = func(_ context.Context, _ *gitRunner, _ RepoInfo, req DiffRequest, _, _ int, _ *diffCache) (FileDiff, error) {
+		diffMu.Lock()
+		diffReqs = append(diffReqs, req)
+		diffMu.Unlock()
+		return FileDiff{Key: diffKeyFor(req), Kind: DiffText, Old: "OLD " + req.Path, New: "NEW " + req.Path}, nil
+	}
+	a.scheduler.Switch(1)
+	a.scheduler.Complete(1)
+	tt := ui.NewTester(a.view, 1280, 760)
+	t.Cleanup(tt.Close)
+	waitTesterUntil(t, tt, "repository loaded", func() bool { return a.sidebarPick.Peek() != "" })
+	a.setSidebarPick(meta, sidebarRow{Key: "history", Kind: sideWorkspace})
+	waitTesterUntil(t, tt, "initial commit detail loaded", func() bool { return tt.HasText(files[0]) })
+	hasDiffFor := func(want string) bool {
+		diffMu.Lock()
+		defer diffMu.Unlock()
+		for _, req := range diffReqs {
+			if req.Hash == want && req.Path == want[:7]+".txt" {
+				return true
+			}
+		}
+		return false
+	}
+	waitTesterUntil(t, tt, "initial commit diff requested", func() bool { return hasDiffFor(hashes[0]) })
+
+	// Make the remaining four in-flight loads return successfully only after
+	// the final choice is on screen. They deliberately ignore ctx cancellation,
+	// as a slow hook could finish after the selection has moved on.
+	diffMu.Lock()
+	diffReqs = nil
+	diffMu.Unlock()
+	gate.Store(true)
+	for i := 1; i < len(hashes)-1; i++ {
+		a.selectedCommit.Set(hashes[i])
+		tt.Frame()
+		select {
+		case got := <-started:
+			if got != hashes[i] {
+				t.Fatalf("detail load started for %q, want %q", got, hashes[i])
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("detail load for switch %d did not start", i)
+		}
+	}
+	a.selectedCommit.Set(final)
+	tt.Frame()
+	waitTesterUntil(t, tt, "final commit detail loaded", func() bool {
+		return tt.HasText("提交： "+final+" ["+final[:7]+"]") && tt.HasText(files[len(files)-1])
+	})
+
+	close(release)
+	for i := 1; i < len(hashes)-1; i++ {
+		select {
+		case <-returned:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("old detail load %d did not return", i)
+		}
+	}
+	for i := 0; i < 20; i++ {
+		tt.Frame()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !tt.HasText("提交： "+final) || !tt.HasText(files[len(files)-1]) {
+		t.Fatalf("late detail replaced the final selection: %q", tt.Texts())
+	}
+	for i := 0; i < len(hashes)-1; i++ {
+		if tt.HasText(files[i]) || tt.HasText("提交： "+hashes[i]) {
+			t.Fatalf("stale commit %d detail is shown after final selection: %q", i, tt.Texts())
+		}
+	}
+	waitTesterUntil(t, tt, "final file diff requested", func() bool {
+		return hasDiffFor(final)
+	})
+	diffMu.Lock()
+	reqs := append([]DiffRequest(nil), diffReqs...)
+	diffMu.Unlock()
+	for _, req := range reqs {
+		if req.Hash != final || req.Path != files[len(files)-1] {
+			t.Fatalf("late diff request for an old selection: %+v", req)
+		}
+	}
+	if a.selectedDetFile.Peek() != files[len(files)-1] {
+		t.Fatalf("selected detail file = %q, want final %q", a.selectedDetFile.Peek(), files[len(files)-1])
 	}
 }
