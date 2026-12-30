@@ -150,7 +150,8 @@
 （2k 文件全选暂存期间的交互）、§6.14（网络失败 Fetch/Pull/Push）、
 §6.15（150 ms 忙碌区/取消/视图切换）、§6.16（10k History 滚动续载）、
 §6.17（启动主题/窗口缩放 DiffView 重排）、§6.18（页签切换/刷新 10k History
-节点分配）与 §6.19（冷启动到首帧进程计时）；各项仍未勾选。
+节点分配）、§6.19（冷启动到首帧进程计时）与 §6.20（10k History 真机滚动
+续载帧统计）；各项仍未勾选。
 
 ### 6.3 性能问题处理流程
 
@@ -873,3 +874,58 @@ exit0。首次加入该测试后的完整 `go test ./...` 644.872s exit1 仅
   full**，不写 PASS；同代码 `ba805f9` 已有 round30 clean full 656.979 s
   与 CI run52 三平台 success，本轮文档提交后再由新 CI 整轮验证。独立审核
   确认方法/数字/表格修正无阻断，并同意该无 clean-full 的本轮口径。
+
+### 6.20 §6.2 真机 10k History 滚动续载帧统计（2026-12-31 续，真实窗口 + MYGO_FRAME_STATS=1）
+
+§6.16 是 `ui.Tester` 的节点/帧测试；parity README 的“仍缺真机”仍列真机滚动帧。
+本轮在干净 HEAD `ee5e9d25a3d107930916e7250c771293469f7b7c` 上重建，用真实进程、
+真实 10k 仓库和 CUA 窗口级滚轮补这一项，未改生产代码。
+
+- **环境/构建**：Windows 11（NT 10.0.26200）、i7-1360P、Go 1.27.3、Git
+  2.52.0.windows.1、MyGo v1.0.0-beta.14。`go tool mygo build` exit 0；
+  `Lithe.exe` 19,348,480 B、mtime 2026-12-31 06:10:55，`go version -m` 为
+  `vcs.revision=ee5e9d2…`、`vcs.modified=false`。用
+  `go run ./tools/benchrepo -dir %TEMP%\lithe-scroll33\bench-10k -commits 10000
+  -branches 300 -files 2000 -binary-mb 20` 新建仓库（HEAD `c827e09`、
+  `rev-list --count HEAD=10000`、新仓库 2,001 条待处理文件变化、最新主题
+  `benchmark commit 9999`）。隔离 `LITHE_CONFIG_DIR=%TEMP%\lithe-scroll33\cfg`
+  （light、lastRepo 指该仓库）；用 PowerShell `Start-Process` 设置
+  `MYGO_FRAME_STATS=1` 并把 stderr 重定向到 `frame-stats1-stderr.log`。
+- **方法**：CUA `getApp` 附着到已经运行的真窗口 1334×867（PID 6092）；对侧栏
+  History 用 UIA Invoke 切换，等 `benchmark commit 9999` 行显示。自有窗口起初
+  被遮挡，`app.activate()` 后做窗口级滚轮
+  `scroll(x=800,y=400,deltaLinesX=0,deltaLinesY=-10)`。记录 History 稳定后
+  stderr 偏移 1,410 B；先 1 次滚动确认可见行从 9999…9991 到 9991…9979，
+  然后循环滚动并在每步读虚拟化可见行。以下可见范围是 **UIA 读树范围**
+  （含部分被裁切的行）；截图实际可读范围为 top 9999…9993、load1
+  9599…9592、load2 9199…9192。两次续载由读树范围跨过 `<9600`/`<9200`
+  结合 `ui_history.go` 初始 400 条、`NearEnd(50)`、限值 +400 的源码推断，
+  不是直接记录的 `logLimit`/加载次数：
+  1. 第一段 33 次（脚本墙钟 59 s，**含** CUA 每次等待与读树，不是帧耗时）：
+     可见行到 9602…9590，首次出现 `<9600` 的行，推断第一次 400 条续载
+     （400→800）已发生；
+  2. 第二段 34 次（63 s）：可见行到 9201…9189，首次出现 `<9200` 的行，
+     推断第二次续载（800→1200）；此时离 1200 条的理论底部约 8800 尚有
+     389 行，立即停止，未触发第 3 次。
+  合计 1+33+34 = **68 次真实滚轮**，跨过初始 400 条和两次续载后的行。
+  另等 2 s 收尾后再读日志确认无追加。
+- **帧统计**：滚动开始（stderr 偏移 1,410 B）至收尾，日志从 1,410 B 增至
+  3,328 B，新增 **4 条** >8 ms 帧：frame 172 **8.7 ms**（layout 0.7、
+  present 1.2、other 6.8）、frame 191 8.1 ms、frame 206 8.4 ms、frame 238
+  8.1 ms。捕获期间最大 **8.7 ms**，**>20 ms 与 >50 ms 均为 0**；4 帧
+  >8 ms。`MYGO_FRAME_STATS=1` 记录 ≥8 ms 的帧（MyGo 阈值 8 ms；未记录者
+  <8 ms）；2 s 收尾后无追加行。偏移 1,410 B 之前是初始化/History 稳定期
+  日志，含 frame3 21.0 ms、frame38 37.7 ms、frame42 8.2 ms，**不计入**滚动
+  窗口。
+- **结论/边界**：捕获窗口的帧日志中无 >50 ms 帧（帧总耗时代理，未独立测
+  主线程任务），且本轮真实窗口连续滚轮跨过两次 400 条续载的读树边界；但
+  观测最大 8.7 ms、4 帧 >8 ms，未达到 §1“滚动每帧 ≤8 ms”的更严目标。这是
+  Windows 单机、单场景、未滚完全部 10,000 条、未系统测内存/GC、未用屏幕
+  录像或独立主线程 profiler；不能外推到全量/其他平台/其他时段；
+  `MYGO_FRAME_STATS=1` 的分配/GC 统计本身有开销；脚本墙钟包含 CUA 等待/读树，
+  不能当 FPS/续载耗时 SLA。本项只补真机局部证据，**§6.2 整张仍不勾选**
+  （冷启动仍有 1 次超预算、`loadMeta`/`loadLog400` 时间预算未达等），任务 11
+  步骤 1/4 与 M1 退出标准仍未完成。新增
+  `real-cua11-scroll-{top,load1,load2}.png` 见 parity README。走查后按路径核对
+  并停止 PID 6092、删除自建 `%APPDATA%\lithe` 日志（`logs/crash.log` 0 B）；
+  临时仓库/帧日志/分析 JSON 也已删除。

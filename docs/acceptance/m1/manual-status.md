@@ -823,3 +823,54 @@
   non-force 更新远端 ref（远端/本地 tracking 均为 050e1c5）；run56
   （`050e1c5`）Ubuntu（含 race）/Windows/macOS 三平台 success。§6.2 与
   M1 退出标准仍未完成。
+
+## 2026-12-31 续：第十一次 CUA 局部真机走查——10k History 真机滚动续载帧统计
+
+- 在干净 HEAD `ee5e9d25a3d107930916e7250c771293469f7b7c` 上 `go tool mygo build`
+  exit0，`Lithe.exe` 19,348,480 B、mtime 2026-12-31 06:10:55、
+  `vcs.revision=ee5e9d2…`、`vcs.modified=false`。`tools/benchrepo` 新建
+  `%TEMP%\lithe-scroll33\bench-10k`（10000 commits/300 branches/2000 files/
+  20 MiB，HEAD `c827e09`，2001 条待处理变化，最新主题 benchmark commit 9999）。
+  用隔离 `LITHE_CONFIG_DIR=%TEMP%\lithe-scroll33\cfg` 与
+  `MYGO_FRAME_STATS=1` 由 PowerShell 启动真实 Lithe、stderr 重定向日志，再以
+  CUA `getApp` 附着 1334×867 真窗口；侧栏 UIA Invoke History 后，
+  `app.activate()`（自有窗口起初被遮）并用窗口级滚轮滚动。
+- 记 History 稳定后 stderr 偏移 1,410 B。先 1 次滚轮：可见 9999…9991→
+  9991…9979。随后两段每步读树（以下为 **UIA 读树范围**，含被裁切行；截图
+  实际可读：top 9999…9993、load1 9599…9592、load2 9199…9192）：第一段
+  33 次（脚本墙钟 59 s，含 CUA 等待/读树）到 9602…9590，初次出现 `<9600`
+  → 按 `ui_history.go` 初始 400 条、`NearEnd(50)`、限值 +400 源码推断第一次
+  400 条续载（400→800）；第二段 34 次（63 s）到 9201…9189，初次出现
+  `<9200` → 推断第二次续载（800→1200），此处距 1200 条理论底部约 8800
+  还有 389 行，立即停止，未触发第 3 次。合计 **68 次真实滚轮**。等 2 s
+  收尾后日志无追加。续载次数不是直接记录的 `logLimit`/加载次数。
+- 滚动期间 stderr 从 1,410 B 到 3,328 B，新增 4 条 ≥8 ms 帧：frame 172
+  **8.7 ms**（layout 0.7/present 1.2/other 6.8）、191 8.1 ms、206 8.4 ms、
+  238 8.1 ms。最大 **8.7 ms**，**>20 ms 与 >50 ms 均为 0**，>8 ms 共 4 帧。
+  `MYGO_FRAME_STATS=1` 记录 ≥8 ms 帧（阈值 8 ms；未记录者 <8 ms）。偏移
+  1,410 B 前是初始化/History 稳定期日志（frame3 21.0 ms、frame38 37.7 ms、
+  frame42 8.2 ms），不计入滚动窗口。捕获窗口的帧日志中无 >50 ms 帧（帧
+  总耗时代理，未独立测主线程任务），不能外推到全量/其他平台/其他时段；
+  本轮未达到 §1“滚动每帧 ≤8 ms”的更严目标，且是 Windows 单机单场景、
+  未滚完全部 10,000 行、未系统测
+  内存/GC/屏幕录像/独立主线程 profiler；帧统计有开销，脚本墙钟含 CUA 等待/
+  读树不是 FPS/续载耗时 SLA。**§6.2 整张仍不勾选**（冷启动有 1 次超预算、
+  loadMeta/loadLog400 时间预算未达等），任务 11 步骤 1/4 与 M1 退出标准仍未
+  完成。新增 3 张 `real-cua11-scroll-{top,load1,load2}.png`。
+- 清理：按路径核对后停止本轮自建 Lithe PID 6092；删除自建
+  `%APPDATA%\lithe`（仅 MyGo `logs/crash.log` 0 B）；临时仓库/帧日志/分析
+  JSON 已删除。未改生产代码。详见 `docs/performance.md` §6.20。
+- **完整回归尝试（无 clean local full）**：本轮 Go/测试代码同 `ee5e9d2`，仅
+  docs+3PNG；`CGO_ENABLED=1`。三次 full：①`lithe-full-after-real-scroll-round33.json`
+  368.210s package fail（无单测FAIL、无race；169 PASS；last RUN
+  TestLoadMetaRefsKeepRealUpstreamTrack）→ Event1000@06:27:18 lithe.test.exe
+  APPCRASH **0xc0000374** STATUS_HEAP_CORRUPTION ntdll.dll+0x112265、WER1001；
+  dump 4292 36,445,208B；隔离-count3 PASS27.959s。②`...retry-round33.json`
+  396.543s exit1：唯一test fail TestCheckoutRemoteUsesDWIM（R6016污染）；
+  最后RUN TestLoadMetaCarriesInProgressOps，06:36:52再次同APPCRASH+WER、
+  dump 20896 36,449,276B；隔离-count3 PASS7.767s。③`...retry2-round33.json`
+  692.063s exit1：未再APPCRASH，唯一test fail TestLoadMetaSortsRefsAndStashes
+  （gitrefs_test.go:223 rev-parse-short含R6016），无race；隔离-count3
+  PASS19.343s。**结论：无 clean local full；两次 heap-corruption APPCRASH
+  原因未确认（不称环境噪声/不归因LoadMeta bug），dump/WER保留；同代码CI run57
+  三平台success仅为背景，不消除本地异常。** 详见 plan §9.28。

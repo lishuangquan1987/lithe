@@ -2,7 +2,7 @@
 
 本目录是任务 11 新增的最终视图示意图（2026-12-30）。10 张亮/暗 PNG 由
 `TestWriteParityScreenshots` 在 **`ui.NewTester`（1080×700）** 中根据固定
-临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附十批真机窗口
+临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附十一批真机窗口
 图：5 张 `real-cua-*.png` 来自 `889fbd3` 构建（1334×867），12 张
 `real-cua2-*.png` 来自 `ce0496b` 构建（1066×693），13 张
 `real-cua3-*.png` 来自 `ad24f9b` 构建、本次 merge 冲突错误文案修复构建及
@@ -15,7 +15,9 @@
 （1334×867；远端管理与分支删除局部证据），4 张 `real-cua9-tag-*.png` 来自
 `adf5fb1` 干净构建（1334×867；标签删除局部证据），8 张
 `real-cua10-reset-*.png` 来自 `5435857` 加本轮未提交 History 右键修复的
-构建（1334×867，`vcs.modified=true`；提交文本右键与重置三模式局部证据）。
+构建（1334×867，`vcs.modified=true`；提交文本右键与重置三模式局部证据），
+3 张 `real-cua11-scroll-{top,load1,load2}.png` 来自 `ee5e9d2` 干净构建
+（1334×867；10k History 真机滚动续载帧统计局部证据）。
 它们是 2026-12-30 至 12-31 在本机 Windows 上
 通过 CUA 打开真实 `Lithe.exe`、操作自建临时验收仓库时截取的，均不是合成
 截图。它们只覆盖下文的局部走查，不替代 `docs/performance.md` §6.2 的完整
@@ -53,7 +55,7 @@ $env:LITHE_WRITE_PARITY_SCREENSHOTS='1'; go test -run '^TestWriteParityScreensho
 5 个视图 × 亮/暗 = 10 张图。夹具里的作者、时间、路径、提交信息与差异是
 测试数据，不代表真实用户仓库；Search 图是已加载范围结果，不是 AllHistory
 搜索截图。上表 10 张 tester 图没有单独覆盖 Pull、Merge、GitFlow、Remote、
-Settings、Stash、Tag 等对话框。后文十批真实 CUA 走查不是这些 tester 图
+Settings、Stash、Tag 等对话框。后文十一批真实 CUA 走查不是这些 tester 图
 的覆盖范围，也没有真机滚动帧、冷启动、内存/CPU 或系统外观切换的完整
 证据。
 
@@ -558,6 +560,51 @@ git CLI 核对。新增 8 张 `real-cua10-reset-*.png`。
    等空指引（不推进假钟）后的 `050e1c5` 经 run56 Ubuntu（含 race）/Windows/
    macOS 三平台 success。
 
+## 第十一次真实 CUA 局部真机走查（2026-12-31：10k History 真机滚动续载帧统计）
+
+在干净 HEAD `ee5e9d25a3d107930916e7250c771293469f7b7c` 上 `go tool mygo build`
+exit 0：`Lithe.exe` 19,348,480 B、mtime 2026-12-31 06:10:55、
+`vcs.revision=ee5e9d2…`、`vcs.modified=false`。`tools/benchrepo` 新建
+`%TEMP%\lithe-scroll33\bench-10k`（10000 commits/300 branches/2000 files/
+20 MiB，HEAD `c827e09`，2001 条待处理变化，最新主题 benchmark commit 9999）。
+用隔离 `LITHE_CONFIG_DIR=%TEMP%\lithe-scroll33\cfg` 与 `MYGO_FRAME_STATS=1`
+由 PowerShell 启动真实 Lithe 并把 stderr 重定向 `frame-stats1-stderr.log`，再以
+CUA `getApp` 附着 1334×867 真窗口；侧栏 UIA Invoke History 后，
+`app.activate()`（自有窗口起初被遮）用窗口级滚轮
+`scroll(x=800,y=400,deltaLinesY=-10)` 滚动。新增 3 张
+`real-cua11-scroll-{top,load1,load2}.png`；无系统输入。
+
+1. **滚动取证**：记 History 稳定后 stderr 偏移 1,410 B。先 1 次滚轮使可见行
+   9999…9991→9991…9979。以下为 **UIA 读树范围**（含被裁切行）；截图实际
+   可读：top 9999…9993、load1 9599…9592、load2 9199…9192。第一段 33 次
+   （脚本墙钟 59 s，含 CUA 等待/读树）滚到 UIA 9602…9590，首次出现 `<9600`
+   行 → 按 `ui_history.go` 的初始 400 条/`NearEnd(50)`/限值 +400 源码推断
+   第一次 400 条续载（400→800）；第二段 34 次（63 s）滚到 UIA 9201…9189，
+   首次 `<9200` → 推断第二次续载（800→1200），此处距 1200 条的理论底部约
+   8800 尚有 389 行，立即停止，未触发第 3 次。合计 **68 次真实滚轮**；等
+   2 s 收尾后日志无追加。续载次数不是直接记录的 `logLimit`/加载次数。
+2. **帧统计**：滚动期间 stderr 1,410→3,328 B，新增 **4 条 ≥8 ms 帧**：
+   frame 172 **8.7 ms**（layout 0.7/present 1.2/other 6.8）、191 8.1 ms、
+   206 8.4 ms、238 8.1 ms。最大 **8.7 ms**，**>20 ms 与 >50 ms 均 0**，
+   >8 ms 共 4 帧。`MYGO_FRAME_STATS=1` 记录 ≥8 ms 帧（阈值 8 ms；未记录者
+   <8 ms）。偏移 1,410 B 前是初始化/History 稳定期日志（frame3 21.0 ms、
+   frame38 37.7 ms、frame42 8.2 ms），不计入滚动窗口。
+3. **边界**：捕获窗口的帧日志中无 >50 ms 帧（帧总耗时代理，未独立测主线程
+   任务；不外推全量/其他平台/其他时段），但未达到 §1
+   “滚动每帧 ≤8 ms”更严目标；Windows 单机单场景、未滚完全部 10,000 行、
+   未系统测内存/GC/屏幕录像/独立主线程 profiler，帧统计有开销，脚本墙钟含 CUA
+   等待/读树不是 FPS/续载耗时 SLA。**§6.2 整张仍不勾选**（冷启动 1 次超预算、
+   loadMeta/loadLog400 时间预算未达等），任务 11 步骤 1/4 与 M1 退出标准仍未
+   完成。走查后按路径停止自建 Lithe PID 6092、删除自建 `%APPDATA%\lithe`
+   （仅 `logs/crash.log` 0 B），临时仓库/帧日志/分析 JSON 已删除。详见
+   `docs/performance.md` §6.20 与 manual-status。
+   本轮本地 full 三次均未 clean：两次 `lithe.test.exe` Windows heap-corruption
+   APPCRASH（0xc0000374，ntdll.dll+0x112265；dumps 4292/20896 保留）+ 一次
+   R6016 单测失败；隔离实际对象为 LoadMetaRefsKeepRealUpstreamTrack /
+   LoadMetaCarriesInProgressOps / LoadMetaSortsRefsAndStashes，各 `-count=3`
+   PASS（27.959/7.767/19.343s）；原因未确认，不称
+   噪声/恢复，同代码 CI run57 三平台 success 仅为背景。详见 plan §9.28。
+
 ## 最终独立审核记录（2026-12-30）
 
 任务 11 后由未参与实现的审核者按目标/文档/完整 diff 独立复核，发现的问题
@@ -576,7 +623,7 @@ Search 作者列换行）均已修复并复核关闭；审核确认无阻断。�
 
 ## 仍缺的真机人工项
 
-见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-31 共完成十次真实
+见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-31 共完成十一次真实
 窗口局部走查：第一轮（`889fbd3`；打开临时仓库 → 文件状态/选中 diff →
 暂存 → 提交 → History 详情 → Search → 创建并检出分支）；第二轮
 （`ce0496b`；hunk 丢弃、stash 创建/只读详情、annotated tag、rebase 冲突
@@ -590,11 +637,14 @@ Feature/Release/Hotfix 全流程）；第六轮（`70f7de8` 构建及 stale 文�
 第八轮（`7a89343` 构建；远端管理添加/移除 backup、未合并分支拒绝与强制
 删除、远端分支删除）；第九轮（`adf5fb1` 构建；本地标签删除、从全部远端
 删除附注标签）；第十轮（`5435857` 加 History 右键修复构建；提交文本右键、
-“重置到该提交”Soft/Mixed/Hard 三模式）。先前权限
+“重置到该提交”Soft/Mixed/Hard 三模式）；第十一轮（`ee5e9d2` 干净构建；
+10k History 两次 400 条续载的 68 次真机滚动与帧统计）。先前权限
 桥超时的记录保留。
 
-**仍未完成**：其它未覆盖的真机操作，以及真机滚动帧、冷启动到首帧、断网/取消、2k 文件暂存期间滚动
+**仍未完成**：其它未覆盖的真机操作，以及冷启动到首帧、断网/取消、2k 文件暂存期间滚动
 切换、监听风暴、跨平台监听、启动时系统亮暗切换。第七轮已测 30 s 空闲 CPU
 0% 并看到 20 MiB 二进制降级文案，但未测 1 帧内提示上限/内存时序，整项仍未
-完整验收。`docs/performance.md` §6.2 与 M1 退出标准因此仍未达成，任务 11
+完整验收。真机 10k History 滚动已有 §6.20（捕获窗口帧日志无 >50 ms；最大 8.7 ms、4 帧
+>8 ms），但未达到 §1 的 ≤8 ms 且未滚完全部 10000 行。`docs/performance.md`
+§6.2 与 M1 退出标准因此仍未达成，任务 11
 步骤 1、4 保持未勾。

@@ -3108,3 +3108,76 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   SHA 精确等于本地 050e1c5）并 non-force PATCH 远端 ref；核对远端与本地
   remote-tracking 均为 050e1c5、工作树干净。**run56（050e1c5）Ubuntu（含
   race）/Windows/macOS 三平台全部 success。**
+
+### 9.27 真机 10k History 滚动续载帧统计（2026-12-31 续）
+
+- 干净 HEAD `ee5e9d25a3d107930916e7250c771293469f7b7c` 重建（`go tool mygo
+  build` exit0，`Lithe.exe` 19,348,480 B、mtime 2026-12-31 06:10:55、
+  `vcs.revision=ee5e9d2…`、`vcs.modified=false`）；`tools/benchrepo` 新建
+  `%TEMP%\lithe-scroll33\bench-10k`（10000 commits/300 branches/2000 files/
+  20 MiB，HEAD c827e09，2001 待处理变化，最新主题 benchmark commit 9999），
+  隔离 `LITHE_CONFIG_DIR=%TEMP%\lithe-scroll33\cfg`；PowerShell 带
+  `MYGO_FRAME_STATS=1` 启动真实 Lithe，stderr 重定向，CUA `getApp` 附着
+  1334×867 真窗口，侧栏 UIA Invoke History 后 `app.activate()` 并用窗口级
+  `scroll(x=800,y=400,deltaLinesY=-10)`。未改生产代码。
+- History 稳定时 stderr 偏移 1,410 B；先 1 次滚轮确认 UIA 读树可见行
+  9999…9991→9991…9979（以下为 UIA 读树范围，含被裁切行；截图实际可读：
+  top 9999…9993、load1 9599…9592、load2 9199…9192）。第一段 33 次（脚本
+  墙钟 59 s，含 CUA 等待/读树）到 UIA 9602…9590，出现 `<9600` → 按
+  `ui_history.go` 初始 400 条/`NearEnd(50)`/限值+400 源码推断第一次续载
+  （400→800）；第二段 34 次（63 s）到 UIA 9201…9189，出现 `<9200` →
+  推断第二次续载（800→1200），距 1200 条理论底部约 8800 还有 389 行，立即
+  停止，未触发第 3 次。合计 **68 次真实滚轮**，等 2 s 收尾后日志无追加。
+  续载次数不是直接记录的 `logLimit`/加载次数。
+- 滚动期间 stderr 1,410→3,328 B，新增 4 条 ≥8 ms 帧：frame172 **8.7 ms**
+  （layout0.7/present1.2/other6.8）、191 8.1、206 8.4、238 8.1。最大
+  **8.7 ms**，>20 ms=0、**>50 ms=0**，>8 ms 共 4。`MYGO_FRAME_STATS=1`
+  记录 ≥8 ms 帧（阈值 8 ms；未记录者 <8 ms）。偏移 1,410 B 前初始化/
+  History 稳定期日志含 frame3 21.0 ms、frame38 37.7 ms、frame42 8.2 ms，
+  不计入滚动窗口。结论：捕获窗口帧日志无 >50 ms 帧（帧总耗时代理，未独立
+  测主线程任务；不外推全量/其他平台/其他时段），但未达 §1 的“滚动每帧
+  ≤8 ms”更严目标；Windows 单机单场景、未滚完全部 10,000 行、未系统测内存/
+  GC/屏幕录像/独立主线程 profiler；统计有开销、脚本墙钟含 CUA 等待/读树
+  不是 FPS/续载 SLA。
+- 新增 3 张 `real-cua11-scroll-{top,load1,load2}.png`。走查后按路径核对并停止
+  自建 PID 6092、删除自建 `%APPDATA%\lithe`（仅 `logs/crash.log` 0 B），
+  临时仓库/帧日志/分析 JSON 已删除。**§6.2 整张仍不勾选**（冷启动 1 次
+  超预算、loadMeta/loadLog400 时间预算未达等），任务 11 步骤 1/4 与 M1 退出
+  标准仍未完成。完整证据见 `docs/performance.md` §6.20 与 manual-status。
+
+### 9.28 本轮本地 full 三次尝试：两次测试二进制 heap corruption APPCRASH，未得 clean full（2026-12-31 续）
+
+本轮 Go/测试代码与 `ee5e9d2` 相同（只改 docs+3 PNG），`go env CGO_ENABLED=1`。
+三次 full 均未得到 clean PASS（日志均在 `%TEMP%`）：
+
+1. `lithe-full-after-real-scroll-round33.json`（06:21:15→06:27:23）：**368.210s
+   package fail，无单测 FAIL、无 DATA RACE/panic/R6016/Access denied**；169 个
+   test PASS，最后 RUN 是 `TestLoadMetaRefsKeepRealUpstreamTrack`（06:27:08，无
+   PASS/FAIL）。Windows Event 1000 @06:27:18：`lithe.test.exe` APPCRASH
+   `0xc0000374 STATUS_HEAP_CORRUPTION`，ntdll.dll 10.0.26100.8521 偏移
+   0x112265；WER 1001 @06:27:23。dump
+   `%LOCALAPPDATA%\CrashDumps\lithe.test.exe.4292.dmp` 36,445,208 B，SHA256
+   `42AC5C67D37E45EB384165D439C36A06549BFDDB49D0BF014C340B018ACA7CD2`。
+   该最后运行测试隔离 `-count=3` PASS 27.959s（7.48/9.72/10.47）。
+2. `lithe-full-after-real-scroll-retry-round33.json`（06:30:22→06:36:59）：
+   **396.543s exit1**，唯一 test fail 是 `TestCheckoutRemoteUsesDWIM`（git 输出
+   被 `runtime error R6016` 污染），无 race；最后 RUN `TestLoadMetaCarriesInProgressOps`
+   （06:36:50，无 PASS/FAIL）。再次 Event 1000 @06:36:52 + WER 1001
+   @06:36:58，同一异常 `0xc0000374`/ntdll 偏移 0x112265；dump
+   `lithe.test.exe.20896.dmp` 36,449,276 B，SHA256
+   `B7D4AFBB315592710723522B0F5C84AF9D7421CEFBB4108784766BEDC0967AC4`。
+   最后运行测试隔离 `-count=3` PASS 7.767s（1.98/2.53/2.79）。
+3. `lithe-full-after-real-scroll-retry2-round33.json`：**692.063s exit1**，
+   **未再 APPCRASH**（无新 `lithe.test.exe` 事件/dump）；唯一 test fail
+   `TestLoadMetaSortsRefsAndStashes`（gitrefs_test.go:223 `rev-parse-short`
+   输出被 `runtime error R6016` 污染），无 race。隔离 `-count=3` PASS
+   19.343s（5.85/6.70/6.46）。
+
+**结论**：本轮未取得 clean local full。两次 `lithe.test.exe` Windows
+heap-corruption APPCRASH（不同 LoadMeta 邻接运行点，无测试级断言失败）原因
+**未确认**；只能记录为未归因异常，不能称“已证实环境噪声”，也不能归因为某个
+LoadMeta 测试的稳定复现 bug；无 cdb/windbg/procdump 可进一步读 dump，两份 dump
+与 WER 存档保留（不提交二进制）。`CGO_ENABLED=1` 是环境事实。第 2 次另有
+R6016 单测失败、第 3 次亦有 R6016 唯一失败，均隔离 3/3 PASS。同代码此前 CI
+run57 三平台 success 仅作背景，不解释或消除本地 crash，不写本轮 full PASS/
+稳定恢复。**§6.2 整张仍不勾，任务 11 步骤 1/4 与 M1 退出标准仍未完成。**
