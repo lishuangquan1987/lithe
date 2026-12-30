@@ -643,3 +643,38 @@
   0 DATA RACE（无隔离重试）。独立只读审核 4 md + 4 PNG 无阻断，确认截图、
   源码文案、CLI 状态与九批计数一致。§6.2 仍未勾，任务 11 步骤 1/4 与 M1
   退出标准仍未完成。
+
+## 2026-12-31 续：页签切换/页签内刷新 10k History 节点预算验收（自动测试，非 CUA）
+
+- 补齐 §6.5 审核指出的“页签 Stats().Made 阈值未量化”子项。新增默认运行
+  `ui_tabs_rebuild_test.go::TestRepoTabSwitchDoesNotBuildAllTenThousandHistoryRows`
+  （未改生产代码）：`benchCommits(10000)` 产生两份带 alpha/beta Subject
+  的 10k 提交并各自 `layoutGraph`，`tabTestApp` 的 A/B 两仓库页签；
+  `loadHistory` 返回对应仓库前 `limit` 行（HasMore limit<10000）；两页签
+  各自先显示 400 行，然后 `a.logLimit.Set(10000)` 等下一轮 loadN 文本
+  真正显示（全部 10000 行、HasMore=false）并 settle 后才取数。
+- 每次 load 把首行 Subject 写成 `commit 9999 alpha loadN` / `beta loadN`，
+  测试等该文本真正显示后才取 `Stats().Made`。Tester1280×760：
+  initialMade=637；`tt.Click("beta")` 加载（先400行再Set10000并等新loadN）
+  后 deltaToB=627；`tt.Click("alpha")` 返回后 deltaBackA=426；A 页签内
+  `refreshRev++` 后 deltaRefresh=143。断言全部 `<1200`（10000 的 12%，
+  整表要 ≥10000 节点）。
+- 验证：最终版单跑 PASS0.07s（包1.170s）；`-count=10` PASS0.622s（首次
+  initial637、其余632；deltaToB627/deltaBackA426/deltaRefresh143 十次一致）；
+  `-race` PASS3.064s、0 DATA RACE（initial637，三个增量627/426/143一致）；
+  WSL2 Ubuntu CGO=0 PASS0.41s（initial637/deltaToB632/deltaBackA426/
+  deltaRefresh143）；vet exit0、gofmt/diff-check 干净。边界：合成10k数据/
+  假仓库路径、非真实git或墙钟帧；这是节点分配预算，不是耗时 SLA；两页签
+  确实装入全部10000行，但列表只建可见虚拟化节点；切换仍重建可见虚拟化行，
+  不是零分配；未滚动遍历全部行；§6.2整张、任务11步骤1/4与M1退出标准仍未完成。
+- **完整回归与审核**：强化前 400 行初版 `go test ./...` 664.237s exit1 仅
+  TestLoadMetaSortsRefsAndStashes（git rev-parse stash@{1} exit
+  0xffffffff）与 TestGitFlowServiceFailuresDoNotPretendSuccess（R6016，无
+  DATA RACE），隔离 -count=3 全 PASS52.765s。强化版首轮 636.932s exit1 仅
+  TestBranchCreateKeepsCurrentBranch 与 TestDialogsDeleteBranchConfirmAndForce
+  （R6016，无 RACE）；联合隔离首轮 27.311s（Dialogs 3/3 PASS、BranchCreate
+  第3次仍R6016），等15s后 BranchCreate -count=3 PASS12.133s。强化版重试
+  完整 PASS **656.979s**、0 fail、0 DATA RACE；本轮测试 full PASS0.14s。
+  独立审核通过无阻断。CI备注：run51（25738a2，上一轮标签删除文档）
+  Ubuntu（含race）/Windows success，macOS cancelled annotation 为 hosted
+  runner未获取（容量），非测试失败。

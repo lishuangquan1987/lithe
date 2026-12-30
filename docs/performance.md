@@ -148,8 +148,9 @@
 
 最新局部证据见 §6.11（真实监听）、§6.12（History 快速切换）、§6.13
 （2k 文件全选暂存期间的交互）、§6.14（网络失败 Fetch/Pull/Push）、
-§6.15（150 ms 忙碌区/取消/视图切换）、§6.16（10k History 滚动续载）与
-§6.17（启动主题/窗口缩放 DiffView 重排）；各项仍未勾选。
+§6.15（150 ms 忙碌区/取消/视图切换）、§6.16（10k History 滚动续载）、
+§6.17（启动主题/窗口缩放 DiffView 重排）与 §6.18（页签切换/刷新 10k History
+节点分配）；各项仍未勾选。
 
 ### 6.3 性能问题处理流程
 
@@ -340,6 +341,10 @@ loaded rows）初始 Made=432（阈值 <600），收窄查询到 1 条增量 1�
 页签的节点计数阈值在本轮未新增，只有原有页签状态/代际行为测试；
 因此 Step 1 的“页签不每次重建”没有 `Stats().Made` 量化断言，最终验收
 不能把该子项写成全量达成。搜索/hunk 的上述阈值回归均实测通过。
+
+后续 2026-12-31 的 §6.18 已补上页签的 `Stats().Made` 量化断言，并保留
+此段作为 2026-12-30 当时状态；10k 的 `loadMeta`/`loadLog400` 时间预算仍
+未达标，Step 1 仍未完成。
 
 ### 6.6 逐命令 profiling（2026-12-30 同日续测）
 
@@ -752,3 +757,56 @@ exit0。首次加入该测试后的完整 `go test ./...` 644.872s exit1 仅
   `TestCheckoutBlockedByDirtyWorktree`（R6016 拼进 commit hash，无 race），
   隔离 `-count=3` PASS 10.600 s；重试完整 PASS **651.541 s**、0 fail、
   0 DATA RACE（本轮 theme PASS 0.07 s、resize PASS 0.01 s）。独立审核无阻断。
+
+### 6.18 页签切换与页签内刷新 10k History 节点分配预算（2026-12-31 续）
+
+§6.5 记录“页签的节点计数阈值未新增，Step 1 的‘页签不每次重建’没有
+`Stats().Made` 量化断言”。本轮新增默认运行
+`ui_tabs_rebuild_test.go::TestRepoTabSwitchDoesNotBuildAllTenThousandHistoryRows`
+（未改生产代码），补上这一子项的量化回归。
+
+- **夹具与观察点**：`benchCommits(10000)` 分别给两份提交 Subject 加
+  `alpha`/`beta` 后独立 `layoutGraph`（各 10k 行）；`tabTestApp` 的 A/B 两仓库
+  页签；`loadHistory` 按 `Repo Root` 返回对应仓库前 `limit` 行
+  （`HasMore: limit<10000`，`MaxLanes` 来自布局），并给返回的首行 Subject
+  加 `loadN`（`commit 9999 alpha load1` 等）。两页签各自先在默认 400 行
+  显示后调用 `a.logLimit.Set(10000)` 等下一轮 `loadN` 文本真正显示
+  （`waitTesterUntil` 检查 `HasText`，此时返回全部 10000 行、
+  `HasMore=false`），settle 6 帧后才读取 `Stats().Made`。
+- **测量步骤与结果**：Tester 1280×760，tab A 装入全部 10k 行稳定后
+  `initialMade=637`。`tt.Click("beta")` 等到 B 元数据加载并
+  `openHistoryWorkspace`、先显示 400 行再 `logLimit.Set(10000)`、等 beta
+  最新全量 loadN 后稳定：`deltaToB=627`。点击 `alpha` 返回（保存的
+  logLimit=10000）并等到新的 alpha loadN 显示：`deltaBackA=426`。最后在
+  A 页签内 `refreshRev++` 再等到新的 alpha loadN：`deltaRefresh=143`。
+  测试断言 `initialMade` 和三个增量都 `<1200`（10000 的 12%；整表
+  10000 行重建至少 10000 节点）；当前最大增量 632（WSL，刷新 143）、
+  initial 最大 637。
+- **验证**：最终版单跑 PASS 0.07 s（包 1.170 s）；`-count=10` PASS 0.622 s，
+  十次 `initialMade=632–637`（首次 637，其余 632），`deltaToB=627`、
+  `deltaBackA=426`、`deltaRefresh=143` 均一致；`-race` PASS 3.064 s、
+  0 DATA RACE，`initialMade=637` 与三个增量 627/426/143 一致；WSL2
+  Ubuntu-24.04 CGO=0 PASS 0.41 s，`initialMade=637 deltaToB=632
+  deltaBackA=426 deltaRefresh=143`；`go tool mygo vet .` exit0、`gofmt -l`
+  空、`git diff --check` exit0。
+- **边界**：合成 10k 提交加 `tabTestApp` 假仓库路径，不是真实 git 仓库或
+  真实窗口墙钟帧；阈值是 `Stats().Made` 节点分配预算，不是耗时 SLA。两个
+  页签确实装入全部 10000 行（`logLimit=10000`、`HasMore=false` 且下一轮
+  loadN 已显示），但列表只创建可见虚拟化节点；切换仍重建可见行
+  （627/426），不是零分配；未滚动遍历全部行，未测连续多次切换后的内存或
+  GC。该断言补齐了此前审核指出的“页签阈值未量化”子项，不改变 §6.2 整张
+  仍未勾选、任务 11 步骤 1（10k `loadMeta`/`loadLog400` 时间预算未达标）
+  与 1/4 仍未完成的口径。
+- **完整回归与审核**：强化前 400 行初版 `go test ./...` 664.237 s exit1
+  仅 `TestLoadMetaSortsRefsAndStashes`（git rev-parse stash@{1} exit
+  `0xffffffff`）与 `TestGitFlowServiceFailuresDoNotPretendSuccess`（R6016
+  分支输出，无 DATA RACE），两项隔离 `-count=3` 全 PASS 52.765 s。强化版
+  首轮 636.932 s exit1 仅 `TestBranchCreateKeepsCurrentBranch` 与
+  `TestDialogsDeleteBranchConfirmAndForce` 被 R6016 污染（无 DATA RACE）；
+  联合隔离首轮 27.311 s 中 Dialogs 3/3 PASS、BranchCreate 第 3 次仍 R6016，
+  等 15 s 后 `TestBranchCreateKeepsCurrentBranch -count=3` PASS 12.133 s。
+  强化版重试完整 PASS **656.979 s**、0 fail、0 DATA RACE；本轮测试在 full
+  中 PASS 0.14 s。独立审核通过、无阻断（Set(10000)+下一轮 loadN/logKey
+  足以证明装入 10000 行；可选额外 hook limit 断言未加）。CI 备注：run51
+  （`25738a2`，上一轮标签删除文档）Ubuntu（含 race）/Windows success，
+  macOS cancelled 的 annotation 为 hosted runner 未获取（容量），非测试失败。

@@ -2937,3 +2937,38 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
 - **完整回归与审核**：`go test ./...` 首跑 PASS **702.342s**、0 fail、
   0 DATA RACE（无隔离重试）；独立只读审核 4 md + 4 PNG 无阻断。§6.2 未勾，
   任务 11 步骤 1/4 与 M1 退出标准仍未完成。
+
+### 9.22 页签切换与页签内刷新 10k History 节点预算验收（2026-12-31 续）
+
+- **目标**：补 §6.5 审核指出的页签 `Stats().Made` 阈值缺口，让任务 11
+  步骤 1 的“搜索/hunk/页签不引入每次刷新重建全部”三项都有量化回归。
+  未改生产代码，新增默认 `ui_tabs_rebuild_test.go`。
+- **测试**：`TestRepoTabSwitchDoesNotBuildAllTenThousandHistoryRows`：
+  benchCommits(10000) 的 alpha/beta 两份 Subject，各 layoutGraph 10k 行；
+  tabTestApp 的两仓库页签 A/B，loadHistory 按仓库返回前 limit 行
+  （HasMore limit<10000）；两页签先显示 400 行，然后 `a.logLimit.Set(10000)`
+  等下一轮 loadN 文本显示（全部 10000 行、HasMore=false）并 settle 后取数。
+  每次载入把首行标成 `commit 9999 alpha loadN` / `beta loadN`，等该文本
+  显示后才读 Stats().Made，避免只看后台调用。
+- **结果**：Tester1280×760，initialMade=637；切换到 beta（先400行再Set10000
+  并等新loadN）后 deltaToB=627；返回 alpha 后 deltaBackA=426；alpha 页签内
+  refreshRev++ 后 deltaRefresh=143。断言 initial 与三个增量都 <1200
+  （10000 的 12%；整表 ≥10000 节点）。
+- **验证**：单跑 PASS0.07s（包1.170s）；-count10 PASS0.622s、十次
+  initial632–637（首次637）、deltaToB627/deltaBackA426/deltaRefresh143
+  一致；-race PASS3.064s 0 DATA RACE（initial637，三增量627/426/143）；
+  WSL2 Ubuntu CGO=0 PASS0.41s（initial637/deltaToB632/deltaBackA426/
+  deltaRefresh143）；vet/gofmt/diff-check 干净。边界：合成10k数据/假仓库
+  路径，非真实 git 或墙钟帧；是节点数预算而非耗时 SLA；两页签实际装入
+  全部10000行，但列表只建可见虚拟化节点；切换仍重建可见虚拟化行；未滚动
+  遍历全部行；§6.2整张、任务11步骤1/4与M1退出标准仍未完成。
+- **完整回归与审核**：强化前400行初版 full 664.237s exit1 仅
+  TestLoadMetaSortsRefsAndStashes（rev-parse stash@{1} exit 0xffffffff）与
+  TestGitFlowServiceFailuresDoNotPretendSuccess（R6016），隔离 -count3 全
+  PASS52.765s。强化版首轮 636.932s exit1 仅 TestBranchCreateKeepsCurrentBranch
+  与 TestDialogsDeleteBranchConfirmAndForce 被 R6016 污染（无 RACE）；联合
+  隔离首轮 27.311s（Dialogs3/3 PASS、BranchCreate第3次仍R6016），等15s后
+  BranchCreate -count3 PASS12.133s。强化版重试完整 PASS **656.979s**、
+  0 fail、0 DATA RACE；本轮测试 full PASS0.14s。独立审核通过无阻断。CI备注：
+  run51（25738a2，上一轮标签删除文档）Ubuntu含race/Windows success，
+  macOS cancelled annotation 为 hosted runner 未获取（容量）非测试失败。
