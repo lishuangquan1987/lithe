@@ -141,13 +141,19 @@ func TestRemoteManagerDialogListsRedactedAndAddsRemoves(t *testing.T) {
 	if manager.name.Peek() != "" || manager.url.Peek() != "" {
 		t.Fatalf("add form not cleared: %q %q", manager.name.Peek(), manager.url.Peek())
 	}
-	waitDialogUntil(t, tt, "added remote listed", func() bool { return tt.HasText("backup") })
+	buttonVisible := func(name string) bool {
+		info, ok := tt.AccessByRole(ui.RoleButton, name)
+		return ok && info.Bounds.W > 0 && info.Bounds.H > 0
+	}
+	// The success toast also says "backup"; wait for the reloaded row's button
+	// rather than for that text, which can be present before urls.Get() resolves.
+	waitDialogUntil(t, tt, "added remote listed", func() bool { return buttonVisible("删除远端 backup") })
 	clickRoleButton(t, tt, "删除远端 backup")
 	waitDialogUntil(t, tt, "remote removed", func() bool { return len(removed) == 1 })
 	if removed[0] != "backup" {
 		t.Fatalf("removeRemote request = %q", removed[0])
 	}
-	waitDialogUntil(t, tt, "backup removed from list", func() bool { return !tt.HasText("删除远端 backup") })
+	waitDialogUntil(t, tt, "backup removed from list", func() bool { return !buttonVisible("删除远端 backup") })
 	clickRoleButton(t, tt, "删除远端 origin")
 	waitDialogUntil(t, tt, "origin removed", func() bool { return len(removed) == 2 })
 	if removed[1] != "origin" {
