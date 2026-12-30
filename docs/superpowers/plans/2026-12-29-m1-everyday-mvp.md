@@ -2656,3 +2656,28 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
 - 未在 macOS/Linux 运行同脚本；未测 refresh 后真实 Git/UI 整条耗时。
   §6.2 整张仍未勾选，任务 11 步骤 1/4 与 M1 退出标准仍未完成；
   详见 `docs/performance.md` §6.11 与 manual-status。
+
+### 9.13 CI run39 `diffFixture.patchAnswer` 测试数据竞争修复（2026-12-30 续）
+
+- **CI 失败**：run39（`f2bc631`，上一轮只含文档/PNG）Windows success，macOS
+  排队后 cancelled，Ubuntu `go test -race ./...` failure。annotations 给出
+  `WARNING: DATA RACE` 与 Write at `ui_diff_test.go:520` by
+  `TestHunkPanelKeepsScrollOnUnchangedRefresh`；本地完整栈的 Read 在
+  `newDiffFixture.func3()` line52 → `(*app).newDiffPatchAsync`。同一有缺陷的
+  `ui_diff_test.go` 在 run38 三平台 success、run40 Ubuntu（含 race）+
+  Windows success（macOS 再次 runner 容量 cancelled），属偶发调度窗而非必现。
+- **复现**：MinGW gcc16.2 下普通 `-race -count=30` 不复现；
+  `go test -race -cpu=1 -run '^TestHunkPanelKeepsScrollOnUnchangedRefresh$' -count=200 .`
+  复现完整栈：`newDiffFixture` mount 后测试主 goroutine 写 `f.patchAnswer`，
+  异步 `loadDiffPatch` 钩子 line52 无锁读该字段（`newDiffPatchAsync`）。
+- **修复**：`diffFixture` 加 `patchMu sync.Mutex`；钩子 `patchCalls.Add(1)`
+  后锁内捕获 `answer := f.patchAnswer`、解锁后调用；新增 `setPatchAnswer`
+  并在 `TestHunkPanelKeepsScrollOnUnchangedRefresh` line520 使用。`f.answer`
+  仅 mount 前赋值且无后续写，不扩锁；只改测试文件，未改生产代码。
+- **验证**：修复后同 `-race -cpu=1 -count=200` PASS 12.540s、0 DATA RACE；
+  ui_diff 12 测试 `-race` PASS 2.020s、`-race -cpu=1 -count=20` PASS
+  19.291s、0 race。修复后第一次完整 `go test ./...` 700.150s exit1 仅
+  `TestLoadMetaRefsKeepRealUpstreamTrack` 的 `git.exe: Access is denied`
+  （无 DATA RACE/R6016），隔离 `-count=3` PASS 32.228s；重试完整
+  `go test ./...` PASS 686.985s、0 fail（新 watcher 测试自动 skip）。
+  独立审核无阻断；§6.2、任务 11 步骤 1/4 与 M1 退出标准仍未完成。
