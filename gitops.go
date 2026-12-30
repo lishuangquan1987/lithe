@@ -110,6 +110,18 @@ func worktreePath(root, gitPath string) (string, error) {
 	return full, nil
 }
 
+// pathspecStdin encodes paths for git's --pathspec-from-file=- and
+// --pathspec-file-nul options. Passing thousands of paths on argv exceeds
+// Windows' CreateProcess command-line limit.
+func pathspecStdin(paths []string) []byte {
+	var b strings.Builder
+	for _, p := range paths {
+		b.WriteString(p)
+		b.WriteByte(0)
+	}
+	return []byte(b.String())
+}
+
 func (s *gitService) Stage(ctx context.Context, rr RepoInfo, paths []string) error {
 	if len(paths) == 0 {
 		return emptyPathError("stage")
@@ -119,8 +131,8 @@ func (s *gitService) Stage(ctx context.Context, rr RepoInfo, paths []string) err
 		if err != nil {
 			return err
 		}
-		args := append([]string{"add", "-A", "--"}, cleaned...)
-		return s.g.localWrite(ctx, rr.Root, "stage", nil, args...)
+		return s.g.localWrite(ctx, rr.Root, "stage", pathspecStdin(cleaned),
+			"add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul")
 	})
 }
 
@@ -135,11 +147,11 @@ func (s *gitService) Unstage(ctx context.Context, rr RepoInfo, paths []string, h
 		}
 		var args []string
 		if hasHead {
-			args = append([]string{"restore", "--staged", "--"}, cleaned...)
+			args = []string{"restore", "--staged", "--pathspec-from-file=-", "--pathspec-file-nul"}
 		} else {
-			args = append([]string{"rm", "--cached", "-q", "--"}, cleaned...)
+			args = []string{"rm", "--cached", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"}
 		}
-		return s.g.localWrite(ctx, rr.Root, "unstage", nil, args...)
+		return s.g.localWrite(ctx, rr.Root, "unstage", pathspecStdin(cleaned), args...)
 	})
 }
 
@@ -152,8 +164,8 @@ func (s *gitService) Discard(ctx context.Context, rr RepoInfo, paths []string) e
 		if err != nil {
 			return err
 		}
-		args := append([]string{"restore", "--worktree", "--"}, cleaned...)
-		return s.g.localWrite(ctx, rr.Root, "discard", nil, args...)
+		return s.g.localWrite(ctx, rr.Root, "discard", pathspecStdin(cleaned),
+			"restore", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul")
 	})
 }
 
