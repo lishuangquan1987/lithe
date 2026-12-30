@@ -2,14 +2,16 @@
 
 本目录是任务 11 新增的最终视图示意图（2026-12-30）。10 张亮/暗 PNG 由
 `TestWriteParityScreenshots` 在 **`ui.NewTester`（1080×700）** 中根据固定
-临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附六批真机窗口
+临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附七批真机窗口
 图：5 张 `real-cua-*.png` 来自 `889fbd3` 构建（1334×867），12 张
 `real-cua2-*.png` 来自 `ce0496b` 构建（1066×693），13 张
 `real-cua3-*.png` 来自 `ad24f9b` 构建、本次 merge 冲突错误文案修复构建及
 审核修正后的最终构建（1066×693），7 张 `real-cua4-*.png` 来自 `70f7de8`
 构建（1066×693），7 张 `real-cua5-gitflow-*.png` 沿用上一轮 `70f7de8`
 构建（1066×693），6 张 `real-cua6-*.png` 来自 `70f7de8` 构建及本轮 stale
-文案修复后的重建（1066×693）。它们是 2026-12-30 在本机 Windows 上
+文案修复后的重建（1066×693），1 张 `real-cua7-binary-20mb.png` 来自
+2026-12-30 13:32:44 构建（1334×867；10k 仓库 20 MiB 二进制降级与 30 s
+空闲 CPU 局部证据）。它们是 2026-12-30 在本机 Windows 上
 通过 CUA 打开真实 `Lithe.exe`、操作自建临时验收仓库时截取的，均不是合成
 截图。它们只覆盖下文的局部走查，不替代 `docs/performance.md` §6.2 的完整
 真机性能/人工验收，也不覆盖 `docs/acceptance/m1/manual-status.md` 记录的
@@ -46,7 +48,7 @@ $env:LITHE_WRITE_PARITY_SCREENSHOTS='1'; go test -run '^TestWriteParityScreensho
 5 个视图 × 亮/暗 = 10 张图。夹具里的作者、时间、路径、提交信息与差异是
 测试数据，不代表真实用户仓库；Search 图是已加载范围结果，不是 AllHistory
 搜索截图。上表 10 张 tester 图没有单独覆盖 Pull、Merge、GitFlow、Remote、
-Settings、Stash、Tag 等对话框。后文六批真实 CUA 走查不是这些 tester 图
+Settings、Stash、Tag 等对话框。后文七批真实 CUA 走查不是这些 tester 图
 的覆盖范围，也没有真机滚动帧、冷启动、内存/CPU 或系统外观切换的完整
 证据。
 
@@ -347,6 +349,41 @@ git CLI 核对；界面操作为窗口级无障碍 Invoke/Toggle/后台 click，
    步骤 1、4 与 M1 退出标准仍未完成。走查结束已关闭窗口、无残留 Lithe 进程，
    并删除临时配置与仓库，仅保留 6 张截图与文档。
 
+## 第七次真实 CUA 局部走查（2026-12-30：10k 仓库 20 MiB 二进制降级与 30 s 空闲 CPU）
+
+在已有 `build/windows-amd64/Lithe.exe`（mtime 2026-12-30 13:32:44，
+19,346,944 B；`go version -m` 为 `vcs.revision=8326c4d`、
+`vcs.modified=true`）上，用启动前不存在的
+隔离 `%APPDATA%\lithe` 配置 `lastRepo` 自动恢复临时 10k 仓库
+`lithe-bench-10k-round19-perf`（`tools/benchrepo`：10,000 提交、300 本地
+分支、2,000 文件改动、20 MiB 未跟踪 `big.bin`），配置指向自建临时目录。
+新增 1 张真实窗口截图 `real-cua7-binary-20mb.png`（1334×867）；窗口级 CUA
+操作，无系统输入。构建早于 96b9d65 的提交，当时工作树已包含随后提交的
+`ui_text.go` stale 文案修复（二进制含“租约已过期”），不是干净的 8326c4d
+构建；`96b9d65..HEAD` 无生产差异，ui_text 改动不影响 Working Copy
+二进制/空闲路径。
+
+1. **列表**：真实窗口 Working Copy 显示“未暂存文件 (2001 文件)”，可见
+   `? big.bin` 与 `changed/file 0000 中文.txt…`；侧栏显示 bench 分支与 2001
+   徽标。
+2. **20 MiB 二进制**：第一次窗口级 click 后树显示选中
+   `changed/file 0000 中文.txt`（右 pane 是“未跟踪文件只能整文件暂存”），
+   未出现二进制提示；重新读树后对 `big.bin` 执行控件声明的 UIA
+   `SelectionItem.Select`，该行变成选中且右 pane 显示
+   “二进制文件不可预览 · 20.0 MB”（截图为证）。该动作报告
+   `foregroundChanged: true`，之后未再发送 UI 交互。CUA 往返时间不是帧耗时，
+   不能据此宣称“1 帧内”或“无内存飙升”；仅记录 WorkingSet 约
+   147.7 MB→152.3 MB、PrivateMemorySize 约 165.9 MB。
+3. **30 s 空闲 CPU**：选中 `big.bin` 后不再交互，17:48:38–17:49:08 间隔
+   30.07 s，`Get-Process` CPU 总时 28.40625→28.40625 s（delta 0，单核
+   0%），`Responding=True`，WorkingSet 152,272,896→152,260,608 B。该 30 s
+   窗口 CPU 采样 0% 是局部证据；未单独验证“无持续重绘”，整项与 §6.2
+   整张清单仍不勾选。
+4. **边界**：未测滚动帧、冷启动首帧、2k 文件全选暂存期间滚动切换、断网/取消、
+   监听风暴、跨平台监听、启动亮暗切换等。§6.2、任务 11 步骤 1/4 与 M1
+   退出标准仍未完成。已停止自建 Lithe（无残留进程），删除临时配置与仓库，
+   仅保留 1 张截图与文档。
+
 ## 最终独立审核记录（2026-12-30）
 
 任务 11 后由未参与实现的审核者按目标/文档/完整 diff 独立复核，发现的问题
@@ -355,16 +392,17 @@ Search 作者列换行）均已修复并复核关闭；审核确认无阻断。�
 的未完成项：10k 仓库性能未达标（当时 `LoadMetaReal` 1.245–2.241 s；
 后续 §6.7 优化后仍 535–739 ms > 100 ms 预算，`LoadLog400Real` 300–685 ms
 > 150 ms 预算）、页签 `Stats().Made` 阈值未量化；独立审核时真机只完成了
-第一轮局部 CUA 走查，随后追加第二、三、四、五、六轮（见上文）同样只覆盖局部，
+第一轮局部 CUA 走查，随后追加第二至七轮（见上文）同样只覆盖局部，
 `docs/performance.md` §6.2 多项人工/性能验收
 仍缺。任务 11 计划中步骤 1、4 保持未勾。第三轮发现的 merge 错误文案另行
-修复并经独立审核两轮复核；后续第二至六轮真机证据文档均经独立审核。第六轮
+修复并经独立审核两轮复核；后续第二至七轮真机证据文档均经独立审核。第六轮
 发现并修复了 stale 租约提示文案（`ui_text.go`、`ui_text_test.go`、
-`gitx_test.go`、data-model），经独立审核确认无阻断。
+`gitx_test.go`、data-model），经独立审核确认无阻断。第七轮只补 10k 仓库的
+20 MiB 二进制降级、空闲 CPU 局部证据与 loadLog 探测文档，未改生产代码。
 
 ## 仍缺的真机人工项
 
-见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-30 共完成六次真实
+见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-30 共完成七次真实
 窗口局部走查：第一轮（`889fbd3`；打开临时仓库 → 文件状态/选中 diff →
 暂存 → 提交 → History 详情 → Search → 创建并检出分支）；第二轮
 （`ce0496b`；hunk 丢弃、stash 创建/只读详情、annotated tag、rebase 冲突
@@ -373,11 +411,14 @@ reset to HEAD、真实 merge 冲突中止/解决暂存后继续，并修复冲�
 第四轮（`70f7de8`；Push 非快进拒绝、Pull 冲突解决继续、成功 Push 与
 再次 Pull 冲突中止）；第五轮（沿用 `70f7de8` 构建；Git Flow 初始化及
 Feature/Release/Hotfix 全流程）；第六轮（`70f7de8` 构建及 stale 文案修复后
-重建；Force with-lease 成功、远端再推进后的 stale 拒绝与文案修复）。先前权限
+重建；Force with-lease 成功、远端再推进后的 stale 拒绝与文案修复）；第七轮
+（13:32 构建；10k 仓库 20 MiB 二进制降级与 30 s 空闲 CPU 局部证据）。先前权限
 桥超时的记录保留。
 
 **仍未完成**：History 上下文菜单“重置到该提交…”的 Soft/Mixed/Hard 三模式、
 远程分支/标签删除、远端管理写等未覆盖的
-真机操作，以及真机滚动帧、冷启动到首帧、空闲 CPU、20 MB 二进制、断网/取消、
-2k 文件与监听风暴、跨平台监听、启动时系统亮暗切换。`docs/performance.md`
-§6.2 与 M1 退出标准因此仍未达成，任务 11 步骤 1、4 保持未勾。
+真机操作，以及真机滚动帧、冷启动到首帧、断网/取消、2k 文件暂存期间滚动
+切换、监听风暴、跨平台监听、启动时系统亮暗切换。第七轮已测 30 s 空闲 CPU
+0% 并看到 20 MiB 二进制降级文案，但未测 1 帧内提示上限/内存时序，整项仍未
+完整验收。`docs/performance.md` §6.2 与 M1 退出标准因此仍未达成，任务 11
+步骤 1、4 保持未勾。

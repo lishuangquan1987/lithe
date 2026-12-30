@@ -296,3 +296,32 @@
   监听风暴、跨平台监听、启动亮暗）。Force with-lease 已覆盖；§6.2、任务 11
   步骤 1/4 与 M1 退出标准仍未完成。已关闭窗口、无 Lithe 进程，删除临时配置与
   仓库，仅保留 6 张截图与文档。
+
+## 2026-12-30 续：第七次 CUA 局部真机走查（10k 仓库 20 MiB 二进制与 30s 空闲 CPU）
+
+- 在已存在 `build/windows-amd64/Lithe.exe`（mtime 2026-12-30 13:32:44，
+  19,346,944 B；`go version -m` 为 `vcs.revision=8326c4d`、
+  `vcs.modified=true`）上，用启动
+  前不存在的隔离 `%APPDATA%\lithe` 配置 `lastRepo` 自动恢复临时 10k 仓库
+  `lithe-bench-10k-round19-perf`（`tools/benchrepo`：10,000 提交、300 本地
+  分支、2,000 文件改动、20 MiB 未跟踪 `big.bin`）。新增 1 张真实窗口图
+  `real-cua7-binary-20mb.png`（1334×867）；窗口级 CUA，无系统输入。构建早于
+  96b9d65 提交，当时工作树已包含随后提交的 `ui_text.go` stale 文案修复
+  （二进制含“租约已过期”），不是干净的 8326c4d 构建；`96b9d65..HEAD` 无
+  生产差异，该 ui_text 改动不影响 Working Copy 二进制/空闲路径。
+- Working Copy 显示 `未暂存文件 (2001 文件)`。第一次对 `big.bin` 的
+  window-level click 后树显示选中 `changed/file 0000 中文.txt`（右 pane
+  “未跟踪文件只能整文件暂存”），未出现二进制提示；重读后用 UIA
+  `SelectionItem.Select` 选择 `big.bin`，该行 selected=true，右 pane 显示
+  “二进制文件不可预览 · 20.0 MB”（`real-cua7-binary-20mb.png`）。该动作
+  报告 foregroundChanged=true，之后未再发送 UI 交互；不能据此宣称 1 帧内
+  出提示或内存无尖峰：只记录 WorkingSet 约 147.7→152.3 MB、
+  PrivateMemorySize 约 165.9 MB。
+- 选中后不交互，17:48:38–17:49:08 间隔 30.07 s，`Get-Process` CPU 总时
+  28.40625→28.40625 s（delta 0、单核 0%）、`Responding=True`、WorkingSet
+  152,272,896→152,260,608 B。该 30 s 窗口 CPU 采样为 0% 的局部证据；未单独
+  验证“无持续重绘”，整项未勾选。
+- **仍缺**：真机滚动帧、冷启动到首帧、2k 文件全选暂存期间滚动切换、断网/取消、
+  监听风暴、跨平台监听、启动亮暗切换及 History reset-to-commit 三模式、远程
+  分支/标签删除、远端管理写。§6.2、任务 11 步骤 1/4 与 M1 退出标准仍未完成。
+  已停止自建 Lithe（无残留进程），清理临时 config 与仓库，仅留 1 张截图与文档。

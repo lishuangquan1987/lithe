@@ -2596,5 +2596,42 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   出现 `runtime error R6016 - not enough space for thread data` 与 git
   `exit status 0xe06d7363`（与两套全量同时运行强相关，未单独做因果实验），污染 2 条无关测试；终止并发后两条隔离 `-race`
   均 PASS 16.808 s，全量 race 未作为完整通过。CI run37（`2deeba8`）
-  Ubuntu（含 race）与 Windows success，macOS 排队中。本次仅改两个测试文件；
-  §6.2、任务 11 步骤 1/4 与 M1 退出标准仍未完成。
+  Ubuntu（含 race）与 Windows success，但 macOS job 自 09:29:18 排队到
+  09:44:20 被 GitHub cancelled（annotations：hosted runner 多次尝试未获、
+  capacity constraints），run 整体 failure 非测试失败。随后 run38
+  （`e79408e`，含同一代码的文档提交）三平台 completed success（Ubuntu
+  含 race）。本次仅改两个测试文件；§6.2、任务 11 步骤 1/4 与 M1 退出标准
+  仍未完成。
+
+### 9.11 `loadLog` 成本探测与第七次 CUA 局部证据（2026-12-30 续）
+
+- 在重新生成的同规格 10k 仓库 `lithe-bench-10k-round19-perf` 上复测当前
+  基线：`BenchmarkLoadMetaReal` 942,060,567 ns/op（2,219,402 B/op、
+  8,672 allocs/op），`BenchmarkLoadLog400Real` 561,494,100 ns/op
+  （936,365 B/op、5,978 allocs/op）；仍超 100/150 ms 预算，未改生产代码。
+- 原始 git 子命令用 PowerShell `Stopwatch` 测量（含调用开销、仅作方向）：
+  `status` 155–220 ms、完整 `for-each-ref` 231–302 ms、`show-ref --head`
+  220–476 ms；`git log --date-order -n 400` 291–325 ms，不带 date-order
+  248–269 ms，不带装饰 318–392 ms（与带装饰波动重叠，无稳定收益），
+  `--date-order -n 1` 180–200 ms 而普通 `-n 1` 126–135 ms，说明额外约
+  50 ms 来自 date-order；`rev-list --date-order -n 400` 仅 hash 166–191 ms。
+  契约明确要求日期用 `--date-order`、祖先用 `--topo-order`，不能换默认序；
+  本轮未采用优化，详见 `docs/performance.md` §6.9。
+- 第七次真机局部：在 13:32:44 的 `Lithe.exe`（`go version -m`：
+  `vcs.revision=8326c4d`、`vcs.modified=true`；构建早于 96b9d65 提交，
+  工作树已含随后提交的 ui_text.go stale 文案修复，二进制含“租约已过期”；
+  `96b9d65..HEAD` 无生产差异，非干净 8326c4d 构建）上用隔离
+  配置恢复 `lithe-bench-10k-round19-perf`，新增
+  `docs/acceptance/parity/real-cua7-binary-20mb.png`（1334×867）。Working
+  Copy 显示 2001 文件与 `big.bin`；首次窗口级 click 后选中 `file 0000`，
+  随后 UIA `SelectionItem.Select` 选中 `big.bin`，右 pane 显示“二进制文件
+  不可预览 · 20.0 MB”（该动作报告 foregroundChanged=true，之后未再发 UI
+  交互）。CUA 往返时间不作帧 SLA；只记录 WorkingSet 约 147.7→152.3 MB、
+  PrivateMemorySize 约 165.9 MB。
+- 空闲 30 s（17:48:38–17:49:08，30.07 s）：`Get-Process` CPU 总时
+  28.40625→28.40625 s（delta 0，单核 0%），`Responding=true`，WorkingSet
+  152,272,896→152,260,608 B。该窗口 CPU 采样 0% 是局部证据；未单独验证
+  “无持续重绘”，整项仍未勾选；未测滚动帧、冷启动、2k 文件全选暂存期间
+  切换、断网/取消、监听风暴、跨平台监听、启动亮暗。§6.2 整张仍未勾选，
+  任务 11 步骤 1/4 与 M1 退出标准仍未完成。已删除临时配置与仓库、
+  无残留 Lithe 进程；详见 `docs/performance.md` §6.10 与 parity README 第七次。

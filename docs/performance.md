@@ -440,3 +440,67 @@ ahead 1/behind 1、behind 分支为 behind 1、gone 远端已删但
 `Upstream` 仍为 `origin/gone` 且计数 0、无上游的 plain 分支为空且计数 0，
 锁住“性能改动不得静默丢字段”的契约。生产代码与 `refsFormat` 未改；
 `loadMeta` 未达标、§6.2 与任务 11 步骤 1 仍未完成。
+
+### 6.9 `loadLog400` 排序/装饰成本探测（2026-12-30 续，未改代码）
+
+在重新生成的新同规格 10k 仓库 `lithe-bench-10k-round19-perf`（10,000 提交、
+300 本地分支、2,000 文件改动、20 MiB 未跟踪 `big.bin`，热缓存，同一
+Windows/i7-1360P/Go 1.27.3/Git 2.52.0 环境）上先复测当前基线：
+
+```text
+BenchmarkLoadMetaReal-16     3  942060567 ns/op  2219402 B/op  8672 allocs/op
+BenchmarkLoadLog400Real-16   3  561494100 ns/op   936365 B/op  5978 allocs/op
+PASS  ok github.com/lishuangquan1987/lithe 9.286s
+```
+
+随后用 PowerShell `Stopwatch` 直接测同一仓库的 raw git 子命令（含 PowerShell
+调用开销，轮次间抖动大，只作方向判断，不能当 SLA）：
+
+- `status --porcelain=v2 --branch -z --untracked-files=all` 155–220 ms；
+  完整 `for-each-ref` 231–302 ms；`for-each-ref` 去 track 355–425 ms
+  （本轮不比完整格式快，噪声大）；`show-ref --head` 220–476 ms。
+  `loadMeta` 仍由进程启动与 refs 成本主导，未找到可验证的低风险优化。
+- `git log --date-order -n 400`（完整格式）291–325 ms；同命令不带
+  `--date-order` 为 248–269 ms；不带 `--decorate=full` 为 318–392 ms
+  （与带装饰的 344–480 ms 波动重叠，无稳定省时）。`--date-order -n 1`
+  180–200 ms，而普通 `-n 1` 126–135 ms：额外的约 50 ms 主要来自
+  `--date-order` 本身，不是 12 字段或装饰。`git rev-list --date-order
+  -n 400` 只取 hash 166–191 ms，但还需额外取提交元数据，未证明端到端收益。
+- 本 fixture 前 400 个 hash 在 date/plain/topo 输出相同，但 `docs/interactions.md`
+  与 `docs/data-model.md` 的契约明确要求日期排序用 `--date-order`、祖先排序用
+  `--topo-order`。不能为省约 40–50 ms 改成默认序；去除装饰也无稳定收益。
+
+本轮未采用任何 `loadLog` 优化，未改生产代码；`loadMeta` 942 ms（预算 100 ms）
+与 `loadLog400` 561 ms（预算 150 ms）仍未达标，不能勾选 §6.2 或任务 11 步骤 1。
+
+### 6.10 §6.2 局部真机证据：20 MiB 二进制降级与 30s 空闲 CPU（2026-12-30 续）
+
+在已存在的 `build/windows-amd64/Lithe.exe`（mtime 2026-12-30 13:32:44，
+19,346,944 B）上，用启动前不存在的隔离
+`%APPDATA%\lithe`（仅 `lastRepo`/`recentRepos` 指向基准仓库）恢复打开
+`lithe-bench-10k-round19-perf`。新增真实窗口截图
+`docs/acceptance/parity/real-cua7-binary-20mb.png`（1334×867）；窗口级 CUA
+操作，无系统输入。该次只覆盖以下局部，不把 CUA 往返时间当作帧耗时。
+其 `go version -m` 为 `vcs.revision=8326c4d`、`vcs.modified=true`：构建早于
+96b9d65 的提交，当时工作树已包含随后提交的 `ui_text.go` stale 文案修复
+（二进制含“租约已过期”新文案），所以不是干净的 8326c4d 构建；
+`96b9d65..HEAD` 无生产文件差异，该 ui_text 改动不影响 Working Copy
+二进制/空闲路径。
+
+- Working Copy 真机显示 `未暂存文件 (2001 文件)`，可见 `? big.bin` 与
+  `changed/file 0000 中文.txt…`，侧栏显示 bench 分支与 2001 徽标。
+- 选中 `big.bin` 后右 pane 显示 `二进制文件不可预览 · 20.0 MB`
+  （`ui_diff.go` 的 `DiffBinary` 分支，截图为证）。第一次窗口级 click 后
+  树显示选中了 `changed/file 0000 中文.txt`（右 pane 为“未跟踪文件只能
+  整文件暂存”），没有二进制提示；重新读树后用 UIA `SelectionItem.Select`
+  成功选中 `big.bin`（该动作报告 `foregroundChanged: true`，之后未再发送
+  UI 交互）。只记录了进程 WorkingSet 约 147.7 MB→152.3 MB、私有内存约
+  165.9 MB；没有帧耗时或内存时间序列，不能宣称“1 帧内”或“无内存飙升”。
+- 选中后不再交互，17:48:38–17:49:08 间隔 30.07 s，`Get-Process` CPU
+  总时 28.40625→28.40625 s（delta 0，单核百分比 0%），`Responding=True`，
+  WorkingSet 152,272,896→152,260,608 B。该 30 s 窗口的 CPU 采样为 0% 是
+  局部证据；未单独验证“无持续重绘”，整项与 §6.2 的整张清单仍不勾选。
+- 仍未覆盖：真机滚动帧、冷启动首帧、2k 文件全选暂存期间滚动切换、断网/取消、
+  监听风暴、跨平台监听、启动亮暗切换等。已停止自建 Lithe（无残留进程），
+  删除临时配置与仓库；仅保留 1 张截图与文档。§6.2、任务 11 步骤 1/4 与
+  M1 退出标准仍未完成。
