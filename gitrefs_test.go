@@ -216,10 +216,11 @@ func TestLoadMetaSortsRefsAndStashes(t *testing.T) {
 		t.Fatalf("repo=%+v want %+v", got.Repo, rr)
 	}
 	head := testGit(t, root, "rev-parse", "HEAD")
+	headShort := testGit(t, root, "rev-parse", "--short", "HEAD")
 	if !got.Branch.HasHead || got.Branch.Detached || got.Branch.Name != "main" ||
-		got.Branch.OID != head || got.Branch.ShortOID == "" || got.Branch.ShortOID != testGit(t, root, "rev-parse", "--short", "HEAD") ||
+		got.Branch.OID != head || got.Branch.ShortOID == "" || got.Branch.ShortOID != headShort ||
 		got.Branch.Upstream != "origin/main" || got.Branch.Ahead != 0 || got.Branch.Behind != 0 {
-		t.Fatalf("branch=%+v", got.Branch)
+		t.Fatalf("branch=%+v head=%q rev-parse-short=%q", got.Branch, head, headShort)
 	}
 	if len(got.Changes) != 0 || got.Ops != (OpsState{}) {
 		t.Fatalf("changes=%#v ops=%+v", got.Changes, got.Ops)
@@ -272,6 +273,64 @@ func TestLoadMetaSortsRefsAndStashes(t *testing.T) {
 		if st.Time.Location() != time.Local {
 			t.Fatalf("stash[%d] location=%v want local", i, st.Time.Location())
 		}
+	}
+}
+
+func TestLoadMetaRefsKeepRealUpstreamTrack(t *testing.T) {
+	g := newGitRunner()
+	root := newTestRepo(t)
+	remote := filepath.Join(t.TempDir(), "origin.git")
+	testGit(t, filepath.Dir(remote), "init", "-q", "--bare", remote)
+	testGit(t, remote, "symbolic-ref", "HEAD", "refs/heads/main")
+	testGit(t, root, "remote", "add", "origin", remote)
+	testGit(t, root, "push", "-q", "-u", "origin", "main")
+	testGit(t, root, "branch", "behind")
+	testGit(t, root, "branch", "--set-upstream-to=origin/main", "behind")
+	testGit(t, root, "branch", "gone")
+	testGit(t, root, "branch", "plain")
+	testGit(t, root, "push", "-q", "origin", "main:refs/heads/gone")
+	testGit(t, root, "fetch", "-q", "origin")
+	testGit(t, root, "branch", "--set-upstream-to=origin/gone", "gone")
+	testGit(t, root, "push", "-q", "origin", "--delete", "gone")
+	testGit(t, root, "commit", "-q", "--allow-empty", "-m", "local ahead")
+
+	other := filepath.Join(t.TempDir(), "other")
+	testGit(t, filepath.Dir(other), "clone", "-q", remote, other)
+	testGit(t, other, "config", "user.name", "Other")
+	testGit(t, other, "config", "user.email", "other@example.invalid")
+	testGit(t, other, "commit", "-q", "--allow-empty", "-m", "remote ahead")
+	testGit(t, other, "push", "-q", "origin", "main")
+	testGit(t, root, "fetch", "-q", "--prune", "origin")
+
+	rr, err := openRepo(context.Background(), g, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadMeta(context.Background(), newGitRunner(), rr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]Ref{}
+	for _, ref := range got.Refs {
+		if ref.Kind == RefLocalBranch {
+			byName[ref.Name] = ref
+		}
+	}
+	main, ok := byName["main"]
+	if !ok || main.Upstream != "origin/main" || main.Ahead != 1 || main.Behind != 1 {
+		t.Fatalf("main ref = %+v, want origin/main ahead 1 behind 1", main)
+	}
+	behind, ok := byName["behind"]
+	if !ok || behind.Upstream != "origin/main" || behind.Ahead != 0 || behind.Behind != 1 {
+		t.Fatalf("behind ref = %+v, want origin/main behind 1", behind)
+	}
+	gone, ok := byName["gone"]
+	if !ok || gone.Upstream != "origin/gone" || gone.Ahead != 0 || gone.Behind != 0 {
+		t.Fatalf("gone ref = %+v, want origin/gone with zero counts", gone)
+	}
+	plain, ok := byName["plain"]
+	if !ok || plain.Upstream != "" || plain.Ahead != 0 || plain.Behind != 0 {
+		t.Fatalf("plain ref = %+v, want no upstream and zero counts", plain)
 	}
 }
 
