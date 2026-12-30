@@ -2,7 +2,7 @@
 
 本目录是任务 11 新增的最终视图示意图（2026-12-30）。10 张亮/暗 PNG 由
 `TestWriteParityScreenshots` 在 **`ui.NewTester`（1080×700）** 中根据固定
-临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附七批真机窗口
+临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附八批真机窗口
 图：5 张 `real-cua-*.png` 来自 `889fbd3` 构建（1334×867），12 张
 `real-cua2-*.png` 来自 `ce0496b` 构建（1066×693），13 张
 `real-cua3-*.png` 来自 `ad24f9b` 构建、本次 merge 冲突错误文案修复构建及
@@ -11,7 +11,8 @@
 构建（1066×693），6 张 `real-cua6-*.png` 来自 `70f7de8` 构建及本轮 stale
 文案修复后的重建（1066×693），1 张 `real-cua7-binary-20mb.png` 来自
 2026-12-30 13:32:44 构建（1334×867；10k 仓库 20 MiB 二进制降级与 30 s
-空闲 CPU 局部证据）。它们是 2026-12-30 在本机 Windows 上
+空闲 CPU 局部证据），5 张 `real-cua8-*.png` 来自 `7a89343` 干净构建
+（1334×867；远端管理与分支删除局部证据）。它们是 2026-12-30 至 12-31 在本机 Windows 上
 通过 CUA 打开真实 `Lithe.exe`、操作自建临时验收仓库时截取的，均不是合成
 截图。它们只覆盖下文的局部走查，不替代 `docs/performance.md` §6.2 的完整
 真机性能/人工验收，也不覆盖 `docs/acceptance/m1/manual-status.md` 记录的
@@ -48,7 +49,7 @@ $env:LITHE_WRITE_PARITY_SCREENSHOTS='1'; go test -run '^TestWriteParityScreensho
 5 个视图 × 亮/暗 = 10 张图。夹具里的作者、时间、路径、提交信息与差异是
 测试数据，不代表真实用户仓库；Search 图是已加载范围结果，不是 AllHistory
 搜索截图。上表 10 张 tester 图没有单独覆盖 Pull、Merge、GitFlow、Remote、
-Settings、Stash、Tag 等对话框。后文七批真实 CUA 走查不是这些 tester 图
+Settings、Stash、Tag 等对话框。后文八批真实 CUA 走查不是这些 tester 图
 的覆盖范围，也没有真机滚动帧、冷启动、内存/CPU 或系统外观切换的完整
 证据。
 
@@ -384,6 +385,72 @@ git CLI 核对；界面操作为窗口级无障碍 Invoke/Toggle/后台 click，
    退出标准仍未完成。已停止自建 Lithe（无残留进程），删除临时配置与仓库，
    仅保留 1 张截图与文档。
 
+## 第八次真实 CUA 局部走查（2026-12-31：远端管理写、未合并分支拒绝与强制删除、远端分支删除）
+
+在干净 HEAD `7a893433f4137e234281a0f4489b0562cc7ea69a` 重新
+`go tool mygo build`（25.6 s；`Lithe.exe` 19,347,456 B，mtime
+2026-12-31 00:04:32；`go version -m` 为 `vcs.revision=7a89343…`、
+`vcs.modified=false`）后，通过 CUA 打开本机 Windows 真机窗口（1334×867）。
+使用启动前不存在的隔离 `%APPDATA%\lithe` 配置和自建临时仓库
+`lithe-cua-remote28-20261231`；本轮新增 5 张真实窗口图 `real-cua8-*.png`。
+界面操作只是窗口级无障碍 Invoke/SetValue/SelectionItem/Toggle，未用系统
+输入；结果另用 git CLI 核对。
+
+仓库初始状态：`main` 在 `8fd64f4`（另有 `b.txt`），`feature/unmerged-cua`
+在 `f29dcc1`（只在该分支的 `a.txt` 改动），`v-cua-28` 标签；本地只配置
+`origin`（自建裸库）。`origin/main` 与 `origin/remote-del-cua` 都指向
+`8fd64f4`；另有一个无引用的裸库 `backup.git`。History“所有分支”可见
+`feature/unmerged-cua`、`main`、`origin/remote-del-cua` 与标签。
+
+1. **远端管理写**：点工具栏“远端”，对话框先列出 `origin` 与
+   `C:\…\origin.git`，有“删除远端 origin”按钮。填远端名称 `backup`、URL
+   `C:\…\backup.git` 后“添加远端”从禁用变为可点；Invoke 后列表同时出现
+   `backup`（及其 URL）与 `origin`、toast“已添加远端 backup”，字段清空且
+   添加按钮禁用（空字段的即时校验提示“请输入远端名称”仍显示，不是添加
+   失败；初始空表单即显示同一提示；禁用由 UIA 状态确认，截图里主按钮
+   仍为蓝色，不能凭颜色判断）。点“删除远端 backup”后 toast“已移除远端 backup”，列表只剩
+   `origin`，`git remote -v` 也只余 `origin` 的 fetch/push。截图为
+   `real-cua8-remote-added.png`、`real-cua8-remote-removed.png`；添加后的
+   toast 在无障碍树观察到，但截图时已消失，`remote-added.png` 只显示成功
+   后的 backup/origin 列表与清空表单，`remote-removed.png` 才包含 toast。
+2. **未合并分支拒绝→强制删除**：点“分支”→“删除分支”，勾选
+   `feature/unmerged-cua` 后点“删除分支”，出现红字“分支 feature/unmerged-cua
+   尚未合并到当前分支，勾选‘忽略合并状态强行删除’后再试”
+   （`real-cua8-branch-unmerged-rejected.png`）；CLI `show-ref --verify
+   refs/heads/feature/unmerged-cua` 仍为 `f29dcc1`（exit 0）。勾选“忽略合并
+   状态强行删除”后再次点“删除分支”，toast“已删除分支 feature/unmerged-cua”
+   并关闭对话框（`real-cua8-branch-force-deleted.png`）；CLI `git branch -vv`
+   只剩 `main`，对 feature 的 `show-ref --verify` 失败 exit 128，`main`
+   工作树干净。`main` 的删除复选框保持禁用。
+3. **远端分支删除**：重新打开“分支”→“删除分支”，此时列表是禁用的当前
+   `main`、`origin/main` 与 `origin/remote-del-cua`。勾选后者后“删除分支”
+   启用，Invoke 后 toast“已删除远端分支 origin/remote-del-cua”
+   （`real-cua8-remote-branch-deleted.png`）；CLI 确认本地
+   `refs/remotes/origin/remote-del-cua` 已消失（只余 origin/HEAD、origin/main、
+   main 与 v-cua-28 标签），`origin.git` 裸库 `show-ref` 只剩
+   `refs/heads/main`。这是真实 `git push --delete` 路径。
+4. **边界**：本轮远端仅为 `%TEMP%` 下的本地裸库路径，不含真实网络、凭据或
+   远端服务；没有覆盖 History 上下文“重置到该提交…”Soft/Mixed/Hard
+   三模式；工具栏“标签”对话框虽有“删除标签”页签，本轮未操作；也没有补上 §6.2 的真机滚动
+   帧、冷启动到首帧、完整断网/取消、2k 文件期间真实滚动、监听风暴或启动
+   系统亮暗切换。任务 11 步骤 1/4 与 M1 退出标准仍未完成。走查结束通过
+   窗口关闭动作关闭自建 Lithe，确认无 Lithe 进程，删除本轮自建配置目录与
+   临时仓库/裸库，仅保留 5 张截图与文档。
+5. **完整回归与审核**：`go test ./...`（`-json -count=1 -timeout 30m`）
+   前三次 exit1 均为 Windows 子进程噪声、无 DATA RACE：①692.491s 仅
+   `TestLoadDiffPatchRejectsSpecialEntries`（git `hash-object -w` exit
+   `0xffffffff`）与 `TestUnstageWithHead`（staged 输出被 R6016 污染），
+   两项联合隔离 `-count=3` 全 PASS 20.321s；②626.982s 仅
+   `TestStashRealOperationsAndDetail`（R6016 污染 worktree 检查），隔离
+   `-count=3` 全 PASS 21.136s；③645.226s
+   `TestDiffBinaryAndMissing/missing_and_expected_deletion`（git `rev-parse`
+   exit `3765269347` = `0xe06d7363`）、`TestPullFastForward` 与
+   `TestRemoteAddRemoveRealGit`（后两项 R6016 污染），三项联合隔离
+   `-count=3` 全 PASS 64.391s。第四次完整 PASS **625.281s**、0 fail、
+   0 DATA RACE。独立审核逐图复核无阻断；其建议的“初始空表单即显示提示、
+   disabled 以 UIA 为准而非截图颜色”已补入第 1 点；初稿误写“标签删除无
+   UI 入口”已在自查时纠正为“有页签未操作”并复核。§6.2 未勾。
+
 ## 最终独立审核记录（2026-12-30）
 
 任务 11 后由未参与实现的审核者按目标/文档/完整 diff 独立复核，发现的问题
@@ -402,7 +469,7 @@ Search 作者列换行）均已修复并复核关闭；审核确认无阻断。�
 
 ## 仍缺的真机人工项
 
-见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-30 共完成七次真实
+见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-31 共完成八次真实
 窗口局部走查：第一轮（`889fbd3`；打开临时仓库 → 文件状态/选中 diff →
 暂存 → 提交 → History 详情 → Search → 创建并检出分支）；第二轮
 （`ce0496b`；hunk 丢弃、stash 创建/只读详情、annotated tag、rebase 冲突
@@ -412,11 +479,13 @@ reset to HEAD、真实 merge 冲突中止/解决暂存后继续，并修复冲�
 再次 Pull 冲突中止）；第五轮（沿用 `70f7de8` 构建；Git Flow 初始化及
 Feature/Release/Hotfix 全流程）；第六轮（`70f7de8` 构建及 stale 文案修复后
 重建；Force with-lease 成功、远端再推进后的 stale 拒绝与文案修复）；第七轮
-（13:32 构建；10k 仓库 20 MiB 二进制降级与 30 s 空闲 CPU 局部证据）。先前权限
+（13:32 构建；10k 仓库 20 MiB 二进制降级与 30 s 空闲 CPU 局部证据）；
+第八轮（`7a89343` 构建；远端管理添加/移除 backup、未合并分支拒绝与强制
+删除、远端分支删除）。先前权限
 桥超时的记录保留。
 
 **仍未完成**：History 上下文菜单“重置到该提交…”的 Soft/Mixed/Hard 三模式、
-远程分支/标签删除、远端管理写等未覆盖的
+标签删除（“标签”对话框有“删除标签”页签，仍未真机验证）等未覆盖的
 真机操作，以及真机滚动帧、冷启动到首帧、断网/取消、2k 文件暂存期间滚动
 切换、监听风暴、跨平台监听、启动时系统亮暗切换。第七轮已测 30 s 空闲 CPU
 0% 并看到 20 MiB 二进制降级文案，但未测 1 帧内提示上限/内存时序，整项仍未

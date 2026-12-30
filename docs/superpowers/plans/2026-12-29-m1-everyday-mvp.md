@@ -2864,3 +2864,44 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   （R6016拼进commit hash，无race），隔离 -count3 PASS10.600s；重试完整
   PASS651.541s、0 fail、0 DATA RACE（本轮 theme PASS0.07s、resize PASS0.01s）。
   独立审核无阻断。
+
+### 9.20 第八次 CUA 局部真机走查：远端管理写与分支删除（2026-12-31 续）
+
+- **目标**：继续补任务 11 步骤 4 的“真机与截图”，覆盖此前仍缺的远端管理写
+  （添加/移除远端）、未合并本地分支拒绝与强制删除、远端分支删除。
+- **构建与隔离**：在干净 HEAD `7a89343` 上 `go tool mygo build`（25.6s；
+  `Lithe.exe` 19,347,456 B，`vcs.revision=7a89343…`、`vcs.modified=false`），
+  CUA 打开真实 Windows 窗口 1334×867；启动前 `%APPDATA%\lithe` 不存在，
+  使用自建临时仓库 `lithe-cua-remote28-20261231`（main `8fd64f4`、未合并
+  feature/unmerged-cua `f29dcc1`、标签 v-cua-28、origin 裸库、未配置的
+  backup 裸库）。新增 5 张 `real-cua8-*.png`。全程窗口级无障碍动作
+  Invoke/SetValue/SelectionItem/Toggle，无系统输入；git CLI 核对。
+- **结果**：远端对话框把 origin 列出并有“删除远端 origin”；填 backup 和
+  `C:\…\backup.git` 后“添加远端”启用，Invoke 后列表出现 backup+origin、
+  toast“已添加远端 backup”，空表单禁用及即时校验“请输入远端名称”仍在。
+  移除 backup 后 toast“已移除远端 backup”，列表与 `git remote -v` 只剩
+  origin。删除分支页签中选 feature/unmerged-cua 直接删，出现
+  “分支 … 尚未合并到当前分支，勾选‘忽略合并状态强行删除’后再试”，CLI
+  ref 仍是 `f29dcc1`；勾选强制后 toast“已删除分支 feature/unmerged-cua”、
+  对话框关闭，CLI 只剩 main 且 show-ref --verify exit128。再次打开该页签
+  选 origin/remote-del-cua 删除，toast“已删除远端分支
+  origin/remote-del-cua”，CLI 本地与裸库的 remote-del-cua ref 都消失、
+  裸库只剩 main，确认走真实 `git push --delete`。
+- **验证与边界**：只使用本地裸库路径，无真实网络/凭据/远端服务；“标签”
+  对话框有“删除标签”页签但本轮未操作；History reset-to-commit 三模式及
+  §6.2 真机性能清单仍缺。
+  截图见 `docs/acceptance/parity/real-cua8-*.png`、过程见
+  `docs/acceptance/m1/manual-status.md` 与 parity README 第八次。结束已
+  关闭窗口、确认无 Lithe 进程，删除本轮自建配置与临时仓库/裸库。未改生产
+  代码；§6.2、任务 11 步骤 1/4 与 M1 退出标准仍未完成。
+- **完整回归与审核**：`go test ./...` 前三次 exit1 均为 Windows 子进程
+  噪声（无 DATA RACE）：692.491s 仅 TestLoadDiffPatchRejectsSpecialEntries
+  （git hash-object exit 0xffffffff）与 TestUnstageWithHead（R6016），联合
+  隔离 -count=3 PASS 20.321s；626.982s 仅 TestStashRealOperationsAndDetail
+  （R6016），隔离 -count=3 PASS 21.136s；645.226s
+  TestDiffBinaryAndMissing/missing_and_expected_deletion（git rev-parse exit
+  3765269347=0xe06d7363）、TestPullFastForward 与
+  TestRemoteAddRemoveRealGit（后两项 R6016），三项联合隔离 -count=3 PASS
+  64.391s。第四次完整 PASS **625.281s**、0 fail、0 DATA RACE。独立审核
+  逐图复核无阻断，建议的两处视觉说明已补入；初稿误写“标签删除无 UI 入口”
+  在提交前自查纠正为有页签未操作并复核。§6.2 仍未勾。

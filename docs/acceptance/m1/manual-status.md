@@ -549,3 +549,58 @@
   TestCheckoutBlockedByDirtyWorktree（R6016 拼进 commit hash，无 race），
   隔离 -count=3 PASS10.600s；重试完整 PASS **651.541s**、0 fail、0 DATA
   RACE（本轮 theme PASS0.07s、resize PASS0.01s）。独立审核无阻断。
+
+## 2026-12-31 续：第八次 CUA 局部真机走查（远端管理写、未合并分支拒绝与强制删除、远端分支删除）
+
+- 在干净 HEAD `7a89343` 重新 `go tool mygo build`（25.6s；`Lithe.exe`
+  19,347,456 B，mtime 2026-12-31 00:04:32；`go version -m` 为
+  `vcs.revision=7a893433…`、`vcs.modified=false`），通过 CUA 打开真实
+  Windows 窗口（1334×867）。使用启动前不存在的隔离 `%APPDATA%\lithe`
+  配置与自建仓库 `lithe-cua-remote28-20261231`；新增 5 张真实窗口截图
+  `real-cua8-*.png`。界面操作均为窗口级无障碍 Invoke/SetValue/
+  SelectionItem/Toggle，无系统输入；结果用 git CLI 交叉核对。
+- 初始：`main` `8fd64f4`（含 `b.txt`），`feature/unmerged-cua` `f29dcc1`
+  （只有该分支的 `a.txt` 改动），标签 `v-cua-28`；只配置 `origin` 指向自建
+  裸库，`origin/main` 与 `origin/remote-del-cua` 指向 `8fd64f4`；另一个
+  `backup.git` 裸库尚未配置为任何远端。
+- **远端管理写**：工具栏“远端”对话框中列出 origin 与其真实 URL。输入
+  名称 `backup` 和绝对路径 URL `C:\…\backup.git` 后“添加远端”由禁用变
+  可点，Invoke 后列表同时显示 backup/local URL 与 origin，toast“已添加
+  远端 backup”，表单清空且按钮再次禁用（空字段即时提示“请输入远端名称”
+  仍显示，不是失败；初始空表单即显示该提示，disabled 由 UIA 状态确认，
+  截图里主按钮仍为蓝色，不能凭颜色判断）。点“删除远端 backup”后 toast“已移除远端 backup”，
+  列表只剩 origin，CLI `git remote -v` 只剩 origin fetch/push。截图
+  `real-cua8-remote-added.png`、`real-cua8-remote-removed.png`；
+  remote-added 截图时添加 toast 已消失，只看到成功后的列表与清空表单
+  （toast 由当时树确认），remote-removed 截图包含 toast。
+- **未合并分支拒绝与强制删除**：工具栏“分支”→“删除分支”，勾选
+  `feature/unmerged-cua` 点“删除分支”被真实 git 拒绝，红字“分支
+  feature/unmerged-cua 尚未合并到当前分支，勾选‘忽略合并状态强行删除’后
+  再试”（`real-cua8-branch-unmerged-rejected.png`）；CLI show-ref 仍为
+  `f29dcc1`。勾选“忽略合并状态强行删除”再点删除，toast“已删除分支
+  feature/unmerged-cua”且对话框关闭（`real-cua8-branch-force-deleted.png`）；
+  CLI branch 列表只剩 main，show-ref --verify 对 feature 失败 exit128，
+  工作树干净；当前 main 的复选框一直禁用。
+- **远端分支删除**：再次“分支”→“删除分支”，选 `origin/remote-del-cua`
+  后删除，toast“已删除远端分支 origin/remote-del-cua”
+  （`real-cua8-remote-branch-deleted.png`）；CLI 本地
+  `refs/remotes/origin/remote-del-cua` 与裸库 `refs/heads/remote-del-cua`
+  都已消失，裸库只剩 main。走的是真实 `git push --delete` 路径。
+- **边界**：仅本地裸库路径，不含真实网络/凭据/远端服务；“标签”对话框有
+  “删除标签”页签，但本轮未操作该流程；History“重置到该提交…”三模式、§6.2 的真机滚动
+  帧、冷启动首帧、断网/取消、2k 文件滚动、监听风暴与启动亮暗等仍未完成。
+  §6.2、任务 11 步骤 1/4 与 M1 退出标准仍未完成。结束已用窗口关闭动作
+  关闭自建 Lithe、确认无 Lithe 进程，并删除自建配置与临时仓库/裸库，只留
+  5 张截图与文档。
+- **完整回归与审核**：`go test ./...` 前三次 exit1 均为 Windows 子进程
+  噪声、无 DATA RACE：①692.491s 仅 TestLoadDiffPatchRejectsSpecialEntries
+  （git hash-object exit 0xffffffff）与 TestUnstageWithHead（staged 被
+  R6016 污染），联合隔离 -count=3 PASS 20.321s；②626.982s 仅
+  TestStashRealOperationsAndDetail（R6016 污染 worktree 检查），隔离
+  -count=3 PASS 21.136s；③645.226s TestDiffBinaryAndMissing/
+  missing_and_expected_deletion（git rev-parse exit 3765269347=
+  0xe06d7363）、TestPullFastForward 与 TestRemoteAddRemoveRealGit（后两项
+  R6016 污染），三项联合隔离 -count=3 PASS 64.391s。第四次完整 PASS
+  **625.281s**、0 fail、0 DATA RACE。独立审核逐图复核无阻断；建议的
+  “初始空表单即显示提示、disabled 以 UIA 为准”已补入，初稿“标签删除无
+  UI 入口”已自查纠正并复核。§6.2 仍未勾。
