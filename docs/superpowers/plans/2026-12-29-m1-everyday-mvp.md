@@ -2431,5 +2431,6 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   git 输出出现 Windows `runtime error R6016 - not enough space for thread
   data`，`TestStashSidebarApplyConflictKeepsStashAndDropWorks` 的
   `git stash list` 子进程异常退出（日志未带 R6016 文本）；这两项隔离
-  `-count=3` PASS 78.468 s。正重跑完整套件并等待新 CI，不把这次全量失败
-  隐去或说成通过。
+  `-count=3` PASS 78.468 s。重跑完整 `go test ./...` PASS 832.521 s、
+  0 fail；新 CI run31（`4014139`，含 `0399bfa`）Windows/Ubuntu/macOS 三平台
+  全部 success。首跑失败保留在此，不隐去或说成通过。
