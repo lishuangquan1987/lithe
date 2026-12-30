@@ -549,3 +549,19 @@ Windows 本机（同一 i7-1360P 环境）结果：
 - 边界：本机无 macOS 环境，macOS 未运行同一真实监听测试（跨平台证据只
   覆盖 Windows+Linux）；这里验证的是“真实文件事件 → scheduler 的 refresh
   触发”，未测 refresh 完成后的真实 Git/UI 整条耗时。§6.2 整张仍不勾选。
+
+### 6.12 History 快速切换 5 个提交的过期结果验收（2026-12-30 续）
+
+`ui_history_test.go` 新增确定性测试 `TestHistoryRapidFiveSelectionShowsOnlyFinalDetail`
+（未改生产代码）：6 条合成提交先加载首条，随后对 b→c→d→e→f 做 **5 次**
+`selectedCommit.Set` + `Frame`。前 4 个 `loadCommitDetail` 钩子真实挂起且
+忽略 ctx 取消，确保旧请求确实在飞；选到 f 并显示其详情/`ffffff.txt` 后才
+放行这 4 个成功结果。再跑 20 帧后断言屏上仍只显示 f 的详情与文件
+（旧标题/旧文件均未出现）、`selectedDetFile = ffffff.txt`，之后的
+`loadFileDiff` 请求全部 `Hash=f` 且 `Path=ffffff.txt`。结果：普通
+`go test -run '^TestHistoryRapidFiveSelectionShowsOnlyFinalDetail$' -count=10 .`
+PASS 3.479s；相关 history 测试 `-race` PASS 3.464s；`go tool mygo vet .`
+exit0。首次加入该测试后的完整 `go test ./...` 644.872s exit1 仅
+`TestRebaseCherryPickRevertReset` 被 Windows R6016 污染（无 race），隔离
+`-count=3` PASS 25.270s；重试完整 `go test ./...` PASS 616.249s、0 fail。
+该条只验证 UI 的过期结果保护，§6.2 整张 checklist 仍未勾选。

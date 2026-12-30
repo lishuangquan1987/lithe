@@ -2659,7 +2659,8 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   git 2.43.0）运行（未安装 WSL Go/gcc/GTK）：Burst 52.325 ms 写 1000
   文件、2000 callback、1 refresh、delay 3.000372 s；Continuous 30.0015 s、
   96 callback、2 refresh [15.001 s, 30.023 s]；exit0。Linux callback 少于
-  Windows（96 vs 122）但 refresh 语义一致。
+  Windows（96 vs 122）但 refresh 语义一致。CI run43（`6f36296`）三平台
+  success。
 - **仍缺 macOS**（本机无 macOS 环境；跨平台证据覆盖 Windows+Linux）；未测 refresh 后真实
   Git/UI 整条耗时。§6.2 整张仍未勾选，任务 11 步骤 1/4 与 M1 退出
   标准仍未完成；详见 `docs/performance.md` §6.11 与 manual-status。
@@ -2690,3 +2691,19 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   独立审核无阻断；CI run41（`50f259f`，含修复与文档）三平台 completed
   success（Ubuntu 含 race，macOS 本轮未取消）。§6.2、任务 11 步骤 1/4 与
   M1 退出标准仍未完成。
+
+### 9.14 History 快速切换 5 次的过期结果验收（2026-12-30 续）
+
+- `ui_history_test.go` 新增确定性
+  `TestHistoryRapidFiveSelectionShowsOnlyFinalDetail`（未改生产代码）：
+  6 条合成提交先加载首条，再对 b→c→d→e→f 做 5 次 `selectedCommit.Set` +
+  `Frame`。前 4 个 loadCommitDetail 钩子真实挂起且忽略 ctx 取消（旧请求仍在
+  飞）；选到 f 并显示详情/`ffffff.txt` 后才放行 4 个旧成功结果。20 帧后
+  仍只显示 f 的详情与文件，无旧标题/旧文件；`selectedDetFile=ffffff.txt`；
+  之后 loadFileDiff 请求全部 `Hash=f`、`Path=ffffff.txt`。
+- 验证：普通 `-count=10` PASS 3.479s；相关 history `-race` PASS 3.464s；
+  `go tool mygo vet .` exit0。首次加入该测试后的完整 `go test ./...`
+  644.872s exit1 仅 `TestRebaseCherryPickRevertReset` 被 Windows R6016
+  污染（无 race），隔离 `-count=3` PASS 25.270s；重试完整 `go test ./...`
+  PASS 616.249s、0 fail。该项验证 UI 过期结果保护；§6.2 整张、任务 11 步骤
+  1/4 与 M1 退出标准仍未完成。

@@ -365,3 +365,19 @@
   滚动帧、冷启动首帧、2k 文件暂存期间切换、断网/取消、启动亮暗，以及
   History reset-to-commit 三模式、远程分支/标签删除、远端管理写。§6.2、
   任务 11 步骤 1/4 与 M1 退出标准仍未完成。
+
+## 2026-12-30 续：History 快速切换 5 次过期结果验收（自动测试，非 CUA）
+
+- `ui_history_test.go` 新增 `TestHistoryRapidFiveSelectionShowsOnlyFinalDetail`
+  （未改生产代码）：6 条合成提交先加载首条，再对 b→c→d→e→f 连续
+  `selectedCommit.Set` + `Frame` **5 次**。前 4 个 loadCommitDetail 钩子真实
+  挂起并忽略 ctx 取消，确保旧请求仍在飞；选到 f 并显示详情/`ffffff.txt`
+  后才放行旧成功结果。20 帧后仍只显示 f 的详情与文件（旧标题/旧文件未
+  出现），selectedDetFile=`ffffff.txt`，之后 loadFileDiff 请求全为
+  Hash=f、Path=ffffff.txt。
+- 验证：普通 `go test -run '^TestHistoryRapidFiveSelectionShowsOnlyFinalDetail$' -count=10 .`
+  PASS 3.479s；相关 history 测试 `-race` PASS 3.464s；`go tool mygo vet .`
+  exit0。该条只验证 UI 过期结果保护，§6.2、任务 11 步骤 1/4 与 M1 退出
+  标准仍未完整达成。首次加入该测试后的完整 `go test ./...` 644.872s exit1
+  仅 `TestRebaseCherryPickRevertReset` 被 Windows R6016 污染（无 race），
+  隔离 `-count=3` PASS 25.270s；重试完整 `go test ./...` PASS 616.249s、0 fail。
