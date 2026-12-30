@@ -38,7 +38,21 @@ jobs:
             printf '::error title=go test failure::%s\n' "$line"
           done
       - run: go tool mygo vet .
-      - run: CGO_ENABLED=0 go test ./...
+      - name: CGO_ENABLED=0 go test ./...
+        id: go_test_cgo0
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -o pipefail
+          go test ./... 2>&1 | tee go-test-cgo0.log
+      - name: Surface CGO-disabled test failures as annotations
+        if: failure() && steps.go_test_cgo0.outcome == 'failure'
+        shell: bash
+        run: |
+          grep -B 8 -A 1 -E -- '--- FAIL:|^FAIL[[:space:]]|^panic:|runtime error R6016|fatal error:' go-test-cgo0.log | head -n 60 | while IFS= read -r line; do
+            printf '::error title=CGO_ENABLED=0 go test failure::%s\n' "$line"
+          done
       - name: go test -race ./...
         if: matrix.linux == true
         id: go_test_race
