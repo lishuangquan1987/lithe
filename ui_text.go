@@ -82,7 +82,11 @@ func explainGitError(action string, err error, repoPath string) dialogSpec {
 		spec.Next = "检查网络与远程地址"
 	case ErrNonFastForward:
 		spec.Summary = "推送被拒绝：远程有本地没有的提交"
-		spec.Next = "先拉取（Pull）再推送；需要覆盖时 M2 提供强制推送（with-lease）"
+		spec.Next = "先拉取（Pull）并检查远端更新后再推送；确认覆盖时可在推送对话框使用 --force-with-lease（需二次确认）"
+		if hasGE && strings.Contains(strings.ToLower(ge.Stderr), "stale info") {
+			spec.Summary = "强制推送被拒绝：远端已更新，--force-with-lease 租约已过期"
+			spec.Next = "先获取（Fetch）或拉取（Pull）远端最新状态，确认要覆盖的提交后再重新强制推送"
+		}
 	case ErrDirtyOverwrite:
 		spec.Summary = "本地改动会被覆盖"
 		spec.Next = "先提交或贮藏改动"

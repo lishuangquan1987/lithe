@@ -464,7 +464,7 @@ type GitError struct {
 | `ErrLocked` | stderr 含 `index.lock` / `Unable to create '...lock'` / `Another git process` | 错误 Modal，解释“另一个 git 进程正在操作此仓库”，附 `LockPath`；**不自动删锁** |
 | `ErrAuth` | stderr 含 `Authentication failed` / `could not read Username` / `terminal prompts disabled` / `Permission denied (publickey)` / `Host key verification failed` / `access denied` | 错误 Modal，下一步“检查凭据助手或 SSH 密钥配置” |
 | `ErrNetwork` | stderr 含 `Could not resolve host` / `Connection timed out` / `Connection refused` / `unable to access` / `Could not read from remote repository` / `SSL` / `TLS` / `The remote end hung up` | 错误 Modal，下一步“检查网络与远程地址” |
-| `ErrNonFastForward` | stderr 含 `non-fast-forward` / `fetch first` / `Updates were rejected` / `failed to push some refs` | 错误 Modal，下一步“先拉取（Pull）再推送；需要覆盖时 M2 提供强制推送（with-lease）” |
+| `ErrNonFastForward` | stderr 含 `non-fast-forward` / `fetch first` / `Updates were rejected` / `failed to push some refs` | 错误 Modal：普通 next“先拉取（Pull）并检查远端更新后再推送；确认覆盖时可在推送对话框使用 `--force-with-lease`（需二次确认）”；在 `ErrNonFastForward` 分支内，`GitError.Stderr` 小写化后含 `stale info`（`--force-with-lease` 租约已过期）时，Summary“强制推送被拒绝：远端已更新，`--force-with-lease` 租约已过期”，next“先获取（Fetch）或拉取（Pull）远端最新状态，确认要覆盖的提交后再重新强制推送”（`stale info` 文本不单独决定 ErrorKind） |
 | `ErrDirtyOverwrite` | stderr 含 `Your local changes to the following files would be overwritten` / `Please commit your changes or stash them` | 错误 Modal，下一步“先提交或贮藏改动” |
 | `ErrBranchUnmerged` | `git branch -d` 非零退出且 stderr 含 `is not fully merged`（不区分大小写） | 不弹普通错误；弹出强制删除确认框（交互 §8.4），确认后执行 `git branch -D`，取消不做任何修改 |
 | `ErrNothingToDo` | stderr 含 `nothing to commit` / `no changes added to commit` | 不弹 Modal，Message 提示“没有可提交的改动” |

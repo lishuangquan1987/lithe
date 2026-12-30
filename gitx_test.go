@@ -28,6 +28,7 @@ func TestClassifyGitError(t *testing.T) {
 		{"auth", "fetch", "fatal: could not read Username for 'https://example.com': terminal prompts disabled", nil, ErrAuth},
 		{"network", "fetch", "fatal: unable to access 'https://example.com/a.git': Could not resolve host", nil, ErrNetwork},
 		{"non-ff", "push", "! [rejected] main -> main (non-fast-forward)\nerror: failed to push some refs", nil, ErrNonFastForward},
+		{"stale-lease", "push", "! [rejected] main -> main (stale info)\nerror: failed to push some refs to 'origin'", nil, ErrNonFastForward},
 		{"dirty", "switch", "error: Your local changes to the following files would be overwritten by checkout", nil, ErrDirtyOverwrite},
 		{"nothing", "commit", "nothing to commit, working tree clean", nil, ErrNothingToDo},
 		{"conflict", "merge", "CONFLICT (content): Merge conflict in a.txt", nil, ErrConflict},
