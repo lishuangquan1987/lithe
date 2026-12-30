@@ -2758,3 +2758,32 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   整张、任务 11 步骤 1/4 与 M1 退出标准仍未完成。CI 备注：run44
   （`c84c851`，History rapid）Ubuntu（含 race）/Windows success，macOS
   job cancelled 的 annotations 为 Runner 未获取（容量），非测试失败。
+
+### 9.16 网络失败 Fetch/Pull/Push 快速返回与 UI 恢复验收（2026-12-30 续）
+
+- **目标**：§6.2“网络断开时 Fetch/Pull/Push：≤ 超时时间内返回，错误详情
+  清晰，UI 可继续操作”。
+- **测试**：新增默认运行 `ui_network_failure_test.go`
+  `TestRemoteNetworkFailureKeepsUiResponsive`（未改生产代码）。真实
+  `newTestRepo`，origin URL `http://127.0.0.1:<closed-port>/unreachable.git`
+  （刚关闭的临时 listener），真实 remote ref/upstream 配置 + `loadMeta` +
+  `dialogFixture`；仅 hook 包装回传 ctx deadline 后转发原 hook，实际走真实
+  gitService。三子测试从真实对话框提交 Fetch/Pull/Push。
+- **结果**：Windows 真实连接拒绝返回 fetch 2.27–2.51 s、pull 2.63–2.80 s、
+  push 2.41–2.51 s；断言 <30 s 且各 hook deadline 距提交约 120 s
+  （105–121 s）。错误标题 `获取失败`/`拉取失败`/`推送失败`，Summary
+  “网络连接失败，请检查网络与远程地址。”，Next “检查网络与远程地址”，
+  Raw 含 URL 与 `fatal: unable to access ... Failed to connect ...` 并实际
+  显示。Esc 关闭错误 Modal → 底层对话框行内 Summary → 取消 → busy 清空、
+  工具栏“获取”恢复、Cmd+2/1 切换 History/Working Copy 成功。
+- **验证**：单跑 PASS 16.24 s；`-count=3` PASS 58.759 s；`-race` PASS
+  19.522 s、0 DATA RACE；WSL2 Ubuntu-24.04 CGO=0 交叉 PASS 0.74 s
+  （38.3/42.6/27.4 ms）；`go tool mygo vet .` exit0。
+- **边界**：loopback 关闭端口 = 真实 git 连接拒绝，不是物理断网或丢包
+  黑洞等满 120 s；只验证快速失败、deadline 设置与 UI 恢复，§6.2 整张、
+  任务 11 步骤 1/4 与 M1 退出标准仍未完成。
+- **完整回归与审核**：首轮 `go test ./...` 629.478 s exit1 仅
+  `TestBranchCreateKeepsCurrentBranch` 被 Windows R6016 污染（无 race）；
+  隔离 `-count=3` 首次第三次仍复现 R6016，15 s 后重试 PASS 11.829 s；
+  重试完整 `go test ./...` PASS 637.355 s、0 fail（本轮网络验收整体 PASS
+  17.23 s：fetch 5.78 / pull 5.79 / push 5.66 s）。独立审核无阻断。

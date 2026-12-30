@@ -146,8 +146,9 @@
 - [ ] 点击写操作 1 帧内出现反馈（按钮置灰/行内 spinner）；网络操作 ≥ 150 ms 必现顶栏任务名与取消按钮；操作期间列表仍可滚动、切换视图，无阻塞式进度弹窗。
 - [ ] 启动时应用浅色/深色主题、窗口缩放：无布局抖动，DiffView 正常重排。
 
-最新局部证据见 §6.11（真实监听）、§6.12（History 快速切换）与 §6.13
-（2k 文件全选暂存期间的交互）；各项仍未勾选。
+最新局部证据见 §6.11（真实监听）、§6.12（History 快速切换）、§6.13
+（2k 文件全选暂存期间的交互）与 §6.14（网络失败 Fetch/Pull/Push）；
+各项仍未勾选。
 
 ### 6.3 性能问题处理流程
 
@@ -623,3 +624,38 @@ exit0。首次加入该测试后的完整 `go test ./...` 644.872s exit1 仅
   R6016 污染（无 race），隔离 `-count=3` PASS 15.533 s；重试完整
   `go test ./...` PASS 641.699 s、0 fail（新 Windows-only 大路径回归
   PASS 44.31 s；env-gated 验收自动 skip）。独立审核无阻断。
+
+### 6.14 网络失败时 Fetch/Pull/Push 快速返回与 UI 恢复验收（2026-12-30 续）
+
+- `ui_network_failure_test.go` 新增默认运行的
+  `TestRemoteNetworkFailureKeepsUiResponsive`（未改生产代码）：真实
+  `newTestRepo`，`origin` 指向刚关闭的 `127.0.0.1` 临时端口
+  `http://127.0.0.1:<port>/unreachable.git`，设置真实
+  `refs/remotes/origin/main` 与 `branch.main.remote/merge`，真实
+  `loadMeta` + `dialogFixture`。三个子测试分别打开真实工具栏的
+  “获取”“拉取”“推送”对话框并提交；只包装默认 hook 以从 channel 回传
+  `ctx.Deadline()` 后调用原 hook，实际仍走真实 `gitService`/git。
+- Windows 实测（真实 git 连接被拒绝）：错误在提交后 fetch **2.27–2.51 s**、
+  pull **2.63–2.80 s**、push **2.41–2.51 s** 内返回（单跑
+  2.2656/2.6313/2.4088 s；`-count=3` 2.39–2.51/2.73–2.80/2.46–2.51 s；
+  `-race` 2.42/2.64/2.50 s），断言 `<30 s`（远低于 120 s）且各 hook 的
+  截止时间距提交约 120 s（105–121 s 范围）。错误弹窗标题分别为
+  `获取失败`/`拉取失败`/`推送失败`，Summary 为
+  “网络连接失败，请检查网络与远程地址。”，Next 为“检查网络与远程地址”，
+  Raw 包含该 URL 与 `fatal: unable to access ... Failed to connect ...` 且
+  实际显示（`tt.HasText(spec.Raw)`）。
+- 失败后：Esc 关闭错误 Modal，底层网络对话框仍在并显示行内 Summary；
+  点“取消”关闭它；断言 `busyCount=0`、busyVisible/busyNetwork=false、空
+  label、`cancelNetwork=nil`，工具栏“获取”恢复可用，`Ctrl/Cmd+2`→History、
+  `Ctrl/Cmd+1`→Working Copy 仍可切换。验证：单跑 PASS 16.24 s；
+  `-count=3` PASS 58.759 s；`-race` PASS 19.522 s、0 DATA RACE。WSL2
+  Ubuntu-24.04 CGO=0 交叉测试 PASS 0.74 s（fetch 38.3 ms、pull 42.6 ms、
+  push 27.4 ms）；`go tool mygo vet .` exit0。
+- 边界：这是 loopback 关闭端口触发真实 git 连接拒绝，不是物理拔网线、
+  也没有让丢包黑洞等满 120 s 截止时间；验证快速失败路径、已设置 120 s
+  deadline 与 UI 恢复，不宣称完整真机断网验收。§6.2 整张仍不勾选。
+- 完整 `go test ./...`：首轮 629.478 s exit1 仅
+  `TestBranchCreateKeepsCurrentBranch` 被 Windows R6016 污染（无 race）；
+  隔离 `-count=3` 首次第三次仍复现 R6016，15 s 后重试 PASS 11.829 s。
+  重试完整 `go test ./...` PASS 637.355 s、0 fail（本轮网络验收整体
+  PASS 17.23 s：fetch 5.78 / pull 5.79 / push 5.66 s）。独立审核无阻断。
