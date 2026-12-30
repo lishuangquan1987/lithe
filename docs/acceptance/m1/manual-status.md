@@ -678,3 +678,63 @@
   独立审核通过无阻断。CI备注：run51（25738a2，上一轮标签删除文档）
   Ubuntu（含race）/Windows success，macOS cancelled annotation 为 hosted
   runner未获取（容量），非测试失败。
+
+## 2026-12-31 续：真实进程冷启动到首帧计时（自动测量，非 CUA 输入）
+
+- 在干净 HEAD `ba805f9` 上 `go tool mygo build` 25.5s；`Lithe.exe`
+  19,347,456 B，mtime 02:38:00，`vcs.revision=ba805f9…`、`vcs.modified=false`。
+  环境 Windows 11 NT 10.0.26200 / i7-1360P / Go 1.27.3 / Git 2.52.0 /
+  MyGo v1.0.0-beta.14。空仓库为新 `git init -b main` 无提交；10k 仓库由
+  tools/benchrepo 生成（10000 提交、300 分支、2000 文件、20MiB，2.5s，
+  HEAD c827e09）。两场景使用独立 `LITHE_CONFIG_DIR`，未读正常用户配置。
+- 临时 Go GUI 探针（仓库外，不入库）直接 `exec.Command` 启动产物并设
+  `MYGO_FRAME_STATS=all`；cmd.Start 前取起点，捕获 stderr 第一条
+  `mygo: frame … took`（首帧呈现）并同时每 5ms FindWindowW(“Lithe”) 记录
+  窗口创建；每次取到后结束该子进程。共 21 次（空13、10k8）全部有首帧
+  日志、无 error，不是 Tester 合成帧。
+- 结果（ms）：空13 进程→窗口 85.3–282.0 中位100.6，进程→首帧
+  122.3–**323.5** 中位137.1，窗口→首帧33.2–55.7中位37.3；10k8 窗口
+  83.0–94.9中位92.9，进程→首帧120.0–132.4中位128.5，窗口→首帧
+  32.5–38.9中位36.6；MyGo frame1 自耗21次4.2–9.3均值5.7。10k 8/8 <300；
+  空仓库12/13<300，唯一首个样本323.54ms超300（+23.5ms），其后12次
+  122.3–234.8ms未复现；原因未确认且未剔除。空 vs 10k中位接近，不作优化结论。
+- 边界：未清OS文件缓存（热文件缓存进程启动，不是完全冷盘）；
+  MYGO_FRAME_STATS=all 帧内统计有开销；FindWindowW只记标题窗口存在，不等于
+  可见像素/手感；窗口→首帧对应设计稿的窗口出现到首帧，进程→首帧对应
+  300ms预算口径。因未清缓存且空仓库有1次超预算，§6.2冷启动项不勾，
+  任务11步骤1/4与M1退出标准仍未完成。未改生产代码；测量用临时探针/
+  基准仓库与隔离配置随后清理。
+
+## 2026-12-31 续：再次尝试真机 History“重置到该提交…”（未完成，无新截图）
+
+- 在干净 HEAD `ba805f9` 重新 `go tool mygo build`（25.5s）并新建临时仓库
+  `lithe-cua-reset31-20261231`：提交 A `869f7cc`（app.txt=A）、B `8af12bc`
+  （app.txt=B + b.txt）、C `672f59f`（app.txt=C + c.txt），当前 main=C。
+  通过 CUA 打开真实窗口 1334×867；用 SelectionItem.Select 选中 `reset B`
+  行（无障碍树 focused selected=true，详情与提交一致）。
+- 此前尝试过的 Shift+F10 等不再重复；本轮新试两种 window 级右键路径：
+  ① `mouseMove`（window-message）到该行中心 (527,301) 后
+  `toggleMouse('right','down')` 按住 400ms 并在 up 前/后读树；
+  ② CUA 坐标 `click(point,{mouseButton:'right',holdMs:2000})`，在其未返回
+  时读树。两次树中都只有系统菜单 `MenuItem "系统"`，无 History 右键项
+  （重置/复制/检出等），`context item count=0`。未用系统输入（审批不可用）。
+- 因此仍无法到达“重置到该提交…”对话框，Soft/Mixed/Hard 三模式真机仍未
+  验证；本轮无新截图，未改生产代码。随后窗口的 TitleBar “关闭” Invoke
+  与 UIA `Window.Close` 均 dispatched=true 但 getWindows 仍列出，按此前
+  做法仅停止本轮自建 Lithe PID 24656，删除临时仓库与配置；§6.2、任务11
+  步骤1/4与M1退出标准仍未完成。
+- **完整回归与审核**：本轮仅改文档（Go 代码同 `ba805f9`）。`go test ./...`
+  连续5次 exit1、失败症状/集合不完全相同（②与④同为
+  TestGitFlowInitStartFinishRealGit，但失败点不同），均无 DATA RACE：①658.709s
+  TestHunkDeletedFile（git ls-files Access is denied）、
+  TestMergeConflictContinueAndAbort（git rev-parse HEAD Access is denied）、
+  TestLoadMetaDetached（branch 检查失败，日志无关键词），三项联合隔离
+  -count=3 9/9 PASS42.555s；②673.436s 仅 TestGitFlowInitStartFinishRealGit
+  （merge-base exit1、stderr error launching git:），隔离 -count=3
+  PASS66.171s；③684.802s 仅 TestCherryPickConflictAbort（cherry-pick
+  conflict state not detected），隔离 -count=3 PASS16.804s；④658.567s 仅
+  TestGitFlowInitStartFinishRealGit（merge commit 列表含 R6016，同项已隔离
+  3/3 PASS）；⑤676.886s 仅 TestRemoteAddRemoveRealGit（remote list 输出含
+  R6016），隔离 -count=3 PASS10.935s。**本轮未取得 clean Windows full**，
+  不写 PASS；同代码 ba805f9 已有 round30 clean full656.979s 与 CI run52
+  三平台 success，提交文档后由新 CI 整轮验证。独立审核确认无阻断并同意该口径。

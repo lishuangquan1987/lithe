@@ -149,8 +149,8 @@
 最新局部证据见 §6.11（真实监听）、§6.12（History 快速切换）、§6.13
 （2k 文件全选暂存期间的交互）、§6.14（网络失败 Fetch/Pull/Push）、
 §6.15（150 ms 忙碌区/取消/视图切换）、§6.16（10k History 滚动续载）、
-§6.17（启动主题/窗口缩放 DiffView 重排）与 §6.18（页签切换/刷新 10k History
-节点分配）；各项仍未勾选。
+§6.17（启动主题/窗口缩放 DiffView 重排）、§6.18（页签切换/刷新 10k History
+节点分配）与 §6.19（冷启动到首帧进程计时）；各项仍未勾选。
 
 ### 6.3 性能问题处理流程
 
@@ -810,3 +810,66 @@ exit0。首次加入该测试后的完整 `go test ./...` 644.872s exit1 仅
   足以证明装入 10000 行；可选额外 hook limit 断言未加）。CI 备注：run51
   （`25738a2`，上一轮标签删除文档）Ubuntu（含 race）/Windows success，
   macOS cancelled 的 annotation 为 hosted runner 未获取（容量），非测试失败。
+
+### 6.19 冷启动到首帧进程计时实测（2026-12-31 续，真实进程 + MYGO_FRAME_STATS=all）
+
+§1 的冷启动到首帧预算为 ≤300 ms（SSD、常规开发机）；§6.2 第一项此前没有
+真机数字。本轮在干净 HEAD `ba805f9` 上做真实进程启动测量，未改生产代码。
+
+- **环境/构建**：Windows 11（NT 10.0.26200）、i7-1360P、Go 1.27.3、
+  Git 2.52.0.windows.1、MyGo v1.0.0-beta.14。`go tool mygo build` 25.5 s；
+  `Lithe.exe` 19,347,456 B，mtime 2026-12-31 02:38:00，`go version -m` 为
+  `vcs.revision=ba805f9…`、`vcs.modified=false`。
+- **场景与隔离**：①空仓库：新 `git init -b main`，无提交、无文件；
+  ②`go run ./tools/benchrepo -dir … -commits 10000 -branches 300 -files 2000
+  -binary-mb 20`（2.5 s，HEAD `c827e09`，`rev-list --count HEAD=10000`）。
+  两者各用独立的 `LITHE_CONFIG_DIR`（`theme=light`、`lastRepo` 指向自身），
+  不读正常用户配置；每次子进程结束后配置仍无 `openRepos` 写入。
+- **计时方法**：临时 Go GUI 探针（仅本轮编译在仓库外，未入库/非生产代码）
+  用 `exec.Command` 直接启动上述构建产物并设 `MYGO_FRAME_STATS=all`；
+  `cmd.Start()` 调用前取起点，逐行读取子进程 stderr 的 MyGo 内置帧日志，
+  以第一行含 `mygo: frame` 与 ` took ` 的行到达为“首帧已呈现”时刻；同时每
+  5 ms 调 `user32!FindWindowW(nil, "Lithe")` 记录进程→窗口创建时刻。
+  采到首帧日志后立即结束该子进程并 `Wait`，每次一个新进程、间隔 500 ms。
+  共 21 次（空 13、10k 8），全部有首帧日志且无 error。这不是 Tester 合成帧，
+  不经过 CUA 输入往返，也不把 CUA 往返延迟算入。
+- **结果（ms）**：
+
+  | 场景 | n | 进程→窗口创建 | 进程→首帧日志 | 窗口→首帧 | 首帧自耗 |
+  |---|---:|---|---|---|---|
+  | 空仓库 | 13 | 85.3–282.0，中位 100.6 | 122.3–**323.5**，中位 137.1 | 33.2–55.7，中位 37.3 | 4.2–7.9 |
+  | 10k 仓库 | 8 | 83.0–94.9，中位 92.9 | 120.0–132.4，中位 128.5 | 32.5–38.9，中位 36.6 | 4.3–9.3 |
+
+  首帧自耗（MyGo 日志 `frame 1 took … ms`，含统计时序自身）按场景为空仓库
+  4.2–7.9 ms、10k 4.3–9.3 ms；21 次合并范围 4.2–9.3 ms、均值 5.7 ms。
+  10k 仓库 8/8 低于 300 ms；空仓库 13 次中 12 次低于 300 ms，**首个空仓库
+  样本 323.54 ms 超过 300 ms 预算 23.5 ms**，之后 12 次未复现（122.3–234.8
+  ms）。首个空仓库样本发生于该轮首次启动探针时，原因未确认，未剔除该超预算
+  事实。空仓库中位 137.1 ms 与 10k 的 128.5 ms 接近，差异不作优化结论。
+- **边界**：未清 OS 文件缓存（无管理员清缓存；同机刚构建并运行过该 exe），
+  这是热文件缓存下的真实进程启动，不是完全冷盘；`MYGO_FRAME_STATS=all` 的
+  帧内计时本身有开销，不能当无统计开销的生产帧 SLA；`FindWindowW` 以
+  标题 `"Lithe"` 是否存在记录“窗口创建”（按标题匹配未绑定子 PID，本轮启动前
+  无 Lithe 进程、每轮 Kill+Wait 后无残留，5 ms 轮询有量化误差），不是可见像素出现或人工手感；
+  设计稿写的“窗口出现到首帧”对应本表的窗口→首帧，表中另列预算口径的
+  “进程→首帧”。因未清缓存且至少 1 次空仓库实测超过 300 ms，**不勾选
+  §6.2 冷启动项**，不能宣称预算已稳定达成；任务 11 步骤 1/4 仍保持未完成。
+- **完整回归与审核**：本轮仅改文档（Go 代码与 `ba805f9` 相同）。
+  `go test ./...` 连续 5 次均 exit1、失败症状/集合不完全相同（②与④同为
+  `TestGitFlowInitStartFinishRealGit`，但失败点不同），日志均无 DATA RACE：
+  ①658.709 s：`TestHunkDeletedFile`（githunk_test.go:351 git `ls-files`
+  Access is denied）、`TestMergeConflictContinueAndAbort`
+  （parity_ops_test.go:328 git `rev-parse HEAD` Access is denied）、
+  `TestLoadMetaDetached`（branch 检查失败，日志无关键词）；三项联合隔离
+  `-count=3` 9/9 PASS 42.555 s。②673.436 s：仅
+  `TestGitFlowInitStartFinishRealGit`（ui_gitflow_test.go:148 merge-base
+  exit1，stderr `error launching git:`）；隔离 `-count=3` PASS 66.171 s。
+  ③684.802 s：仅 `TestCherryPickConflictAbort`（parity_ops_test.go:438
+  cherry-pick conflict state not detected）；隔离 `-count=3` PASS 16.804 s。
+  ④658.567 s：仅 `TestGitFlowInitStartFinishRealGit`（ui_gitflow_test.go:87
+  merge commit 列表含 R6016）；同项已隔离 3/3 PASS。⑤676.886 s：仅
+  `TestRemoteAddRemoveRealGit`（ui_remote_test.go:49 remote list 输出含
+  R6016）；隔离 `-count=3` PASS 10.935 s。因此**本轮未取得 clean Windows
+  full**，不写 PASS；同代码 `ba805f9` 已有 round30 clean full 656.979 s
+  与 CI run52 三平台 success，本轮文档提交后再由新 CI 整轮验证。独立审核
+  确认方法/数字/表格修正无阻断，并同意该无 clean-full 的本轮口径。
