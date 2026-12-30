@@ -2560,3 +2560,41 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   定向全量开启于 ui_text 修复后，`go test ./...` PASS 708.430 s、0 fail；
   `go tool mygo vet .` exit0、gofmt/diff check 干净。完整跑之后新增的 gitx
   stale 分类行仅测试断言，已由上述定向同跑覆盖。
+
+### 9.10 CI run35 测试 fixture 数据竞争修复（2026-12-30 续）
+
+- **CI 失败**：run35（`8326c4d`）Windows、macOS success，Ubuntu `test
+  (ubuntu-latest, true)` 的 `go test -race ./...` failure。annotation 只保留
+  截断片段（匿名 job logs API 403、workflow 无 artifact）：`WARNING: DATA
+  RACE`，Read 在 `newWCFixture.func3()` / `ui_workcopy_test.go:494`
+  （`f.patchReqs = append(f.patchReqs, req)`），经
+  `(*app).newDiffPatchAsync.func2()` 调用。run36（`6bc43b3`）三平台 success。
+- **根因与复现**：Scoop MinGW gcc 16.2 下本地
+  `go test -race -run '^TestWorkcopySectionButtonsFollowSelectionGroup$' -count=30 .`
+  稳定复现（12.598 s FAIL），完整栈为两个 `newFileDiffAsync` goroutine 在
+  `newWCFixture.func2()` 的 `f.diffReqs = append(...)`（当时 line487）并发
+  读/写；`patchReqs`（line494）是同类缺陷。测试快速点选 new.go→main.go、
+  点击后立即 refresh 时，旧/新异步 diff/patch 加载可以重叠；`wcFixture`
+  测试钩子在异步 goroutine 无锁 append 断言用 slice，测试 goroutine 又无锁
+  读 len/元素。仅测试 fixture 竞态，非产品代码竞争。
+- **修复（`2deeba8`）**：`wcFixture` 增加 `reqsMu sync.Mutex`；`loadFileDiff` /
+  `loadDiffPatch` 钩子在锁内 append 并在同一临界区捕获 loader 后解锁调用；
+  新增 `diffRequests()`/`patchRequests()` 在锁内返回切片副本，替换
+  `ui_workcopy_test.go` 与 `ui_diff_test.go` 的全部读点；新增
+  `setPatchLoader` 把 `ui_diff_test.go` 三处 `loadPatch` 赋值留锁内。新增
+  `TestWCFixtureRecordsConcurrentDiffLoads`（8 goroutine × 25 次并发调用两个
+  钩子，断言各记录 200 条）。
+- **验证**：加固前新增回归 `-race` 立即 DATA RACE（`ui_workcopy_test.go:488`），修复后
+  `-race -count=3` PASS 2.944 s；原复现用例 `-race -count=50` PASS
+  6.204 s；24 个 fixture 测试 `-race` PASS 12.964 s。独立审核指出的 loader
+  读/写窄窗口加固后：24 个 fixture 测试 `-race -count=1` PASS 30.382 s、
+  stale 用例 `-race -count=20` PASS 8.170 s；`go tool mygo vet .` exit0，
+  gofmt/diff check 干净；两轮独立审核无阻断。最终单独 `go test ./...` PASS
+  1502.525 s、0 fail。
+- **环境噪声与边界**：一次与全量 `go test -race .` 并发的标准全量（加固前
+  版本）PASS 1452.347 s；并发全量 race 日志 0 DATA RACE，但并发期间 Windows
+  出现 `runtime error R6016 - not enough space for thread data` 与 git
+  `exit status 0xe06d7363`（与两套全量同时运行强相关，未单独做因果实验），污染 2 条无关测试；终止并发后两条隔离 `-race`
+  均 PASS 16.808 s，全量 race 未作为完整通过。CI run37（`2deeba8`）
+  Ubuntu（含 race）与 Windows success，macOS 排队中。本次仅改两个测试文件；
+  §6.2、任务 11 步骤 1/4 与 M1 退出标准仍未完成。
