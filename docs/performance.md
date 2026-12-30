@@ -504,3 +504,39 @@ PASS  ok github.com/lishuangquan1987/lithe 9.286s
   监听风暴、跨平台监听、启动亮暗切换等。已停止自建 Lithe（无残留进程），
   删除临时配置与仓库；仅保留 1 张截图与文档。§6.2、任务 11 步骤 1/4 与
   M1 退出标准仍未完成。
+
+### 6.11 真实 fsnotify + 真实时钟监听验收（2026-12-30 续，Windows）
+
+新增 `watchreal_test.go`（仅 `LITHE_REAL_WATCH_TEST=1` 时运行；默认
+`go test ./...` 自动 skip，不拖慢套件；未改生产代码）。测试使用
+`newTestRepo`/`opsRepoAt` 的真实临时仓库、生产 `startRepoWatcher`（真实
+fsnotify）与 `newRefreshScheduler(realSchedulerClock{}, 3s, 15s, ...)`；
+共享状态用互斥量串行化以模拟主线程，onRefresh 后 20 ms 调用 `Complete`
+模拟一次刷新完成（不运行真实 git/UI），并断言新增 refresh 全为
+`reasonWatch`。运行命令：
+
+```powershell
+$env:LITHE_REAL_WATCH_TEST='1'
+go test -run '^TestRealWatch' -v -count=1 -timeout 2m .
+```
+
+Windows 本机（同一 i7-1360P 环境）结果：
+
+- **Burst**：16 个并发 writer 在 1.0855 s 内写完 1000 个新文件（5 次运行
+  1.0855–1.3023 s），fsnotify 回调 2000 次，`reasonWatch` refresh 仅 **1 次**，
+  距最后事件 **3.00052 s**（各次 3.00030–3.00062 s）；没有 non-watch refresh。
+  早先单线程逐文件写入实测 5.41 s，不满足“3 s 内写 1000 文件”的前置，因此
+  改用并发 burst；这验证的是 3 s 窗口内的真实 1000 文件写入风暴。
+- **Continuous**：每 500 ms 写 `stream.txt` 共 61 次、跨 30.0085 s（4 次运行
+  30.0051–30.0085 s），回调 122 次，`reasonWatch` refresh **2 次**，首刷新
+  偏移 **15.003–15.006 s**、第二次 **30.026–30.506 s**（4 次运行）。15 s
+  maxWait 在持续写入中生效，两次/30 s 无风暴；无 non-watch refresh。
+- 默认（不带 env）`go test -run '^TestRealWatch' -count=1 -timeout 60s` PASS
+  1.117 s（skip）；`go tool mygo vet .` exit0。最终文件（含 reasonWatch 断言）
+  `-race` burst/continuous 均 PASS 46.730 s、0 DATA RACE（burst 1.2038275 s、
+  delay 3.0003028 s；continuous [15.005 s, 30.026 s]）；core harness 另一次
+  `-race` PASS 47.405 s。加入该文件后完整 `go test ./...` PASS 793.390 s、
+  0 fail（新测试自动 skip）。
+- 边界：未在 macOS/Linux 运行同一真实监听测试，不能当作跨平台监听证据；
+  这里验证的是“真实文件事件 → scheduler 的 refresh 触发”，未测 refresh
+  完成后的真实 Git/UI 整条耗时。§6.2 整张仍不勾选。

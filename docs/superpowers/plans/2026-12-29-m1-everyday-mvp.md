@@ -2635,3 +2635,24 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   切换、断网/取消、监听风暴、跨平台监听、启动亮暗。§6.2 整张仍未勾选，
   任务 11 步骤 1/4 与 M1 退出标准仍未完成。已删除临时配置与仓库、
   无残留 Lithe 进程；详见 `docs/performance.md` §6.10 与 parity README 第七次。
+
+### 9.12 真实时钟 fsnotify 监听风暴验收（2026-12-30 续）
+
+- 新增环境变量门控 `watchreal_test.go`（`LITHE_REAL_WATCH_TEST=1` 才运行；
+  默认 skip，不改生产代码）：真实临时仓库 + 生产 `startRepoWatcher`
+  （真实 fsnotify）+ `newRefreshScheduler(realSchedulerClock{}, 3s, 15s)`；
+  互斥量串行模拟主线程，refresh 后 20 ms `Complete` 模拟刷新完成，不运行
+  真实 git/UI；断言新增 refresh 全为 `reasonWatch`。
+- Windows 本机：16 并发 writer 在 **1.0855 s** 内写完 1000 个新文件（5 次
+  1.0855–1.3023 s），fsnotify 回调 2000 次，watch refresh **1 次**，距最后
+  事件 **3.00052 s**；每 500 ms 写同一文件 61 次跨 **30.0085 s**（4 次
+  30.0051–30.0085 s），回调 122 次，watch refresh **2 次**，首刷新偏移
+  **15.003–15.006 s**、第二次 **30.026–30.506 s**，无 non-watch refresh，
+  15 s maxWait 在持续写中生效且无风暴。单线程顺序写 1000 文件需 5.41 s，
+  不满足 3 s 前置，所以 Burst 改为 16 并发 writer。
+- 默认 `go test -run '^TestRealWatch' -count=1 -timeout 60s` PASS 1.117 s
+  （skip）；真实模式与最终文件 `-race`（46.730 s）均 PASS、vet exit0；加入
+  后完整 `go test ./...` PASS 793.390 s、0 fail（新测试自动 skip）。
+- 未在 macOS/Linux 运行同脚本；未测 refresh 后真实 Git/UI 整条耗时。
+  §6.2 整张仍未勾选，任务 11 步骤 1/4 与 M1 退出标准仍未完成；
+  详见 `docs/performance.md` §6.11 与 manual-status。
