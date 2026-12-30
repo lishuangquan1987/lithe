@@ -148,8 +148,8 @@
 
 最新局部证据见 §6.11（真实监听）、§6.12（History 快速切换）、§6.13
 （2k 文件全选暂存期间的交互）、§6.14（网络失败 Fetch/Pull/Push）、
-§6.15（150 ms 忙碌区/取消/视图切换）与 §6.16（10k History 滚动续载）；
-各项仍未勾选。
+§6.15（150 ms 忙碌区/取消/视图切换）、§6.16（10k History 滚动续载）与
+§6.17（启动主题/窗口缩放 DiffView 重排）；各项仍未勾选。
 
 ### 6.3 性能问题处理流程
 
@@ -727,3 +727,28 @@ exit0。首次加入该测试后的完整 `go test ./...` 644.872s exit1 仅
   （5.11/19.67/7.02/19.55/7.01/19.96 s）。重试完整 PASS **684.284 s**、
   0 fail、0 DATA RACE；本轮 History 测试在 full 中 PASS 0.07 s。独立审核
   无阻断。
+
+### 6.17 启动浅/深主题渲染与窗口缩放 DiffView 重排验收（2026-12-30 续）
+
+- `ui_resize_theme_test.go` 新增两项默认测试（未改生产代码）：
+  `TestStartupLightAndDarkThemeRenderDifferently` 用
+  `screenshotShellFixture(light/dark)` 启动两套主题，`cfg.Theme` 对得上；
+  `WORKSPACE` 的 rect 相同（X6 Y108 W248 H22.518），全窗每 8 px 抽样比较
+  RGBA，**11880** 个采样格不同（断言 >100）。这是启动主题渲染不同 +
+  首屏控件几何一致，不是像素级抗锯齿或真机抖动测量。
+- `TestDiffViewReflowsOnWindowResizeWithoutRemount`：真实 diff fixture
+  (main.go，80 行 old/new)，resize 900×600→700×480 后 Old/New 文本区宽度
+  都 **449.5→349.5**、内容 Value 保留、diff 加载次数仍 1、`Remakes()`
+  Remade=0、`Stats().Made` delta=0。缩回 900×600：宽度回 449.5、无
+  Remade、无重新加载、文本保留；Made delta=**+12**（仅记录，不硬断言 0）。
+  断言取 `Resize` 后再 `Frame` 的稳定帧，未测中间帧抖动；这是 Tester
+  无窗口 resize/重排，不是真机拖拽帧或 DPI 缩放。
+- 验证：单跑 PASS 0.05 s（theme）/0.01 s（resize，包 1.207 s）；`-count=10`
+  PASS 1.351 s；`-race` PASS 2.841 s、0 DATA RACE；WSL2 Ubuntu-24.04
+  CGO=0 PASS（theme 0.33 s/resize 0.05 s）；`go tool mygo vet .` exit0。
+  CI 备注：run48（`31208a8`，10k History）Ubuntu/Windows success，macOS
+  cancelled 的 annotation 为 hosted runner 未获取（容量），非测试失败。
+- 完整 `go test ./...`：首轮 702.579 s exit1 仅
+  `TestCheckoutBlockedByDirtyWorktree`（R6016 拼进 commit hash，无 race），
+  隔离 `-count=3` PASS 10.600 s；重试完整 PASS **651.541 s**、0 fail、
+  0 DATA RACE（本轮 theme PASS 0.07 s、resize PASS 0.01 s）。独立审核无阻断。

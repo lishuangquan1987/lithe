@@ -2842,3 +2842,25 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   全 PASS78.853s（5.11/19.67/7.02/19.55/7.01/19.96s）。重试完整 PASS684.284s、
   0 fail、0 DATA RACE；本轮 History 测试在 full 中 PASS0.07s。独立审核
   无阻断。
+
+### 9.19 启动浅/深主题渲染与窗口缩放 DiffView 重排验收（2026-12-30 续）
+
+- **目标**：§6.2“启动时应用浅色/深色主题、窗口缩放：无布局抖动，DiffView
+  正常重排”。
+- **测试**：新增 `ui_resize_theme_test.go` 两项默认测试（未改生产代码）：
+  Theme：screenshotShellFixture light/dark；cfg.Theme一致、WORKSPACE rect
+  相同(X6 Y108 W248 H22.518)，每8px采样比较RGBA，11880格不同(>100)。
+  Resize：80行old/new diff，900×600→700×480，Old/New宽度449.5→349.5、
+  文本保留、diff calls=1、Remades Remade=0、Made delta=0；缩回900×600
+  宽度449.5、无Remade、无重载、文本保留，Made delta+12仅记录。
+- **验证**：单跑 theme0.05s/resize0.01s(包1.207s)；-count10 PASS1.351s；
+  -race PASS2.841s 0 DATA RACE；WSL2 Ubuntu CGO=0 theme0.33s/resize0.05s；
+  vet exit0。CI 备注：run48(31208a8,10k History) Ubuntu/Windows success，
+  macOS cancelled为hosted runner未获取(容量)非测试失败。断言取 Resize 后
+  再 Frame 的稳定帧，未测中间帧抖动。边界：Tester无窗口 resize，不是真机
+  拖拽帧/DPI缩放/像素级抖动测量；§6.2整张、任务11步骤1/4
+  与M1退出标准仍未完成。
+- **完整回归与审核**：首轮 702.579s exit1 仅 TestCheckoutBlockedByDirtyWorktree
+  （R6016拼进commit hash，无race），隔离 -count3 PASS10.600s；重试完整
+  PASS651.541s、0 fail、0 DATA RACE（本轮 theme PASS0.07s、resize PASS0.01s）。
+  独立审核无阻断。

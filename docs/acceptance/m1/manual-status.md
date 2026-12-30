@@ -526,3 +526,26 @@
   （5.11/19.67/7.02/19.55/7.01/19.96s）。重试完整 PASS **684.284s**、
   0 fail、0 DATA RACE；本轮 History 测试在 full 中 PASS 0.07s。独立审核
   无阻断。
+
+## 2026-12-30 续：启动浅/深主题渲染与窗口缩放 DiffView 重排验收（自动测试，非 CUA）
+
+- 新增 `ui_resize_theme_test.go` 两项默认测试（未改生产代码）：
+  `TestStartupLightAndDarkThemeRenderDifferently`：screenshotShellFixture
+  light/dark，cfg.Theme 对得上，WORKSPACE rect 相同(X6 Y108 W248 H22.518)，
+  全窗每8px采样比较RGBA有 **11880** 个采样格不同(断言>100)。
+  `TestDiffViewReflowsOnWindowResizeWithoutRemount`：80行 old/new diff，
+  resize 900×600→700×480 后 Old/New 文本区宽度都 **449.5→349.5**、内容
+  保留、diff加载次数仍1、Remakes Remade=0、Stats.Made delta=0；缩回
+  900×600 宽度回449.5、无Remade、无重新加载、文本保留，Made delta+12仅
+  记录不硬断言。
+- 验证：单跑 theme PASS0.05s / resize PASS0.01s（包1.207s）；`-count=10`
+  PASS1.351s；`-race` PASS2.841s、0 DATA RACE；WSL2 Ubuntu CGO=0 PASS
+  theme0.33s/resize0.05s；vet exit0。断言取 Resize 后再 Frame 的稳定帧，
+  未测中间帧抖动；Tester无窗口resize、不是真机拖拽帧/DPI缩放或像素级
+  抖动测量。CI 备注：run48（`31208a8`，10k History）
+  Ubuntu/Windows success，macOS cancelled 为 hosted runner 未获取（容量），
+  非测试失败。§6.2整张、任务11步骤1/4 与 M1 退出标准仍未完成。
+- 完整 `go test ./...`：首轮 702.579s exit1 仅
+  TestCheckoutBlockedByDirtyWorktree（R6016 拼进 commit hash，无 race），
+  隔离 -count=3 PASS10.600s；重试完整 PASS **651.541s**、0 fail、0 DATA
+  RACE（本轮 theme PASS0.07s、resize PASS0.01s）。独立审核无阻断。
