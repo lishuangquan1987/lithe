@@ -781,12 +781,17 @@ cancelSearchStarted:
 			tt.Frame()
 		}
 	}
-	tt.Frame()
+	// The query key is cleared at once; its disabled async result still
+	// needs frames to arrive. Wait for it without advancing the fake clock,
+	// so the 250 ms debounce can never explain the empty guidance.
+	waitTesterUntil(t, tt, "canceled search empty guidance", func() bool {
+		return tt.HasText("输入搜索内容开始查找") || tt.HasText("slow result must not appear")
+	})
 	if tt.HasText("slow result must not appear") {
 		t.Fatalf("canceled search result appeared later: %q", tt.Texts())
 	}
-	if !tt.HasText("输入搜索内容开始查找") || a.search.text.Peek() != "" {
-		t.Fatalf("canceled search did not return to the empty guidance: text=%q texts=%q", a.search.text.Peek(), tt.Texts())
+	if a.search.text.Peek() != "" {
+		t.Fatalf("canceled search did not clear its text: %q", a.search.text.Peek())
 	}
 }
 
