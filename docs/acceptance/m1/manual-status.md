@@ -344,7 +344,24 @@
   mygo vet .` exit0；加入后完整 `go test ./...` PASS 793.390 s、0 fail。
   单线程顺序写 1000 文件需 5.41 s，不满足 3 s 前置，因此 Burst 用 16 并发
   writer；这验证 3 s 窗口内真实 1000 文件风暴。
-- **仍缺**：macOS/Linux 未运行同脚本（不能当跨平台监听证据）；未测 refresh
-  完成后的真实 Git/UI 整条耗时、真机滚动帧、冷启动首帧、2k 文件暂存期间
-  切换、断网/取消、启动亮暗，以及 History reset-to-commit 三模式、远程
-  分支/标签删除、远端管理写。§6.2、任务 11 步骤 1/4 与 M1 退出标准仍未完成。
+- **仍缺**：本机无 macOS 环境，macOS 未运行同脚本（Linux 补测见下节）；未测 refresh 完成后的
+  真实 Git/UI 整条耗时、真机滚动帧、冷启动首帧、2k 文件暂存期间切换、
+  断网/取消、启动亮暗，以及 History reset-to-commit 三模式、远程分支/
+  标签删除、远端管理写。§6.2、任务 11 步骤 1/4 与 M1 退出标准仍未完成。
+
+## 2026-12-30 续：Linux WSL2 真实 fsnotify 监听验收（非 CUA）
+
+- 用 Windows Go 1.27.3 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o
+  <temp> .` 交叉编译同一最终 `watchreal_test.go`，在 WSL2 Ubuntu-24.04
+  （kernel 6.6.87.2-microsoft-standard-WSL2、git 2.43.0）以
+  `LITHE_REAL_WATCH_TEST=1 <test-binary> -test.run '^TestRealWatch' -test.v`
+  运行；未在 WSL 安装 Go/gcc/GTK，`CGO_ENABLED=0`（fsnotify 纯 Go）。
+- Linux 结果：Burst 52.325 ms 写 1000 文件（2000 fsnotify callback、**1 次**
+  watch refresh、末事件后 **3.000372 s**，PASS 3.69 s）；Continuous 61 次
+  写跨 30.0015 s（96 callback、**2 次** refresh offsets
+  **[15.001 s, 30.023 s]**，PASS 33.57 s）；exit0。Linux 回调数少于 Windows
+  （96 vs 122），但 refresh 语义一致。
+- **仍缺**：本机无 macOS 环境，macOS 未运行同脚本；未测 refresh 后真实 Git/UI 整条耗时、真机
+  滚动帧、冷启动首帧、2k 文件暂存期间切换、断网/取消、启动亮暗，以及
+  History reset-to-commit 三模式、远程分支/标签删除、远端管理写。§6.2、
+  任务 11 步骤 1/4 与 M1 退出标准仍未完成。

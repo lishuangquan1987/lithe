@@ -2653,9 +2653,16 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
 - 默认 `go test -run '^TestRealWatch' -count=1 -timeout 60s` PASS 1.117 s
   （skip）；真实模式与最终文件 `-race`（46.730 s）均 PASS、vet exit0；加入
   后完整 `go test ./...` PASS 793.390 s、0 fail（新测试自动 skip）。
-- 未在 macOS/Linux 运行同脚本；未测 refresh 后真实 Git/UI 整条耗时。
-  §6.2 整张仍未勾选，任务 11 步骤 1/4 与 M1 退出标准仍未完成；
-  详见 `docs/performance.md` §6.11 与 manual-status。
+- **Linux WSL2 补测**：Windows Go 1.27.3 以
+  `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c` 交叉编译同一最终
+  `watchreal_test.go`，在 WSL2 Ubuntu-24.04（kernel 6.6.87.2、
+  git 2.43.0）运行（未安装 WSL Go/gcc/GTK）：Burst 52.325 ms 写 1000
+  文件、2000 callback、1 refresh、delay 3.000372 s；Continuous 30.0015 s、
+  96 callback、2 refresh [15.001 s, 30.023 s]；exit0。Linux callback 少于
+  Windows（96 vs 122）但 refresh 语义一致。
+- **仍缺 macOS**（本机无 macOS 环境；跨平台证据覆盖 Windows+Linux）；未测 refresh 后真实
+  Git/UI 整条耗时。§6.2 整张仍未勾选，任务 11 步骤 1/4 与 M1 退出
+  标准仍未完成；详见 `docs/performance.md` §6.11 与 manual-status。
 
 ### 9.13 CI run39 `diffFixture.patchAnswer` 测试数据竞争修复（2026-12-30 续）
 

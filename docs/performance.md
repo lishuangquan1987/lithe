@@ -505,7 +505,7 @@ PASS  ok github.com/lishuangquan1987/lithe 9.286s
   删除临时配置与仓库；仅保留 1 张截图与文档。§6.2、任务 11 步骤 1/4 与
   M1 退出标准仍未完成。
 
-### 6.11 真实 fsnotify + 真实时钟监听验收（2026-12-30 续，Windows）
+### 6.11 真实 fsnotify + 真实时钟监听验收（2026-12-30 续，Windows + Linux WSL2）
 
 新增 `watchreal_test.go`（仅 `LITHE_REAL_WATCH_TEST=1` 时运行；默认
 `go test ./...` 自动 skip，不拖慢套件；未改生产代码）。测试使用
@@ -537,6 +537,15 @@ Windows 本机（同一 i7-1360P 环境）结果：
   delay 3.0003028 s；continuous [15.005 s, 30.026 s]）；core harness 另一次
   `-race` PASS 47.405 s。加入该文件后完整 `go test ./...` PASS 793.390 s、
   0 fail（新测试自动 skip）。
-- 边界：未在 macOS/Linux 运行同一真实监听测试，不能当作跨平台监听证据；
-  这里验证的是“真实文件事件 → scheduler 的 refresh 触发”，未测 refresh
-  完成后的真实 Git/UI 整条耗时。§6.2 整张仍不勾选。
+- **Linux WSL2**（2026-12-30 续）：同一最终测试用 Windows Go 1.27.3
+  `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o <temp> .` 交叉编译，
+  在 WSL2 Ubuntu-24.04（kernel 6.6.87.2-microsoft-standard-WSL2、git
+  2.43.0）以 `LITHE_REAL_WATCH_TEST=1 <test-binary> -test.run
+  '^TestRealWatch' -test.v` 运行；未在 WSL 安装 Go/gcc/GTK。Burst 52.325 ms
+  写 1000 文件（2000 callback、1 refresh、delay 3.000372 s，PASS 3.69 s）；
+  Continuous 61 写跨 30.0015 s（96 callback、2 refresh offsets
+  [15.001 s, 30.023 s]，PASS 33.57 s）；exit0。CGO=0（fsnotify 纯 Go）；
+  Linux 回调数少于 Windows，但 refresh 语义一致。
+- 边界：本机无 macOS 环境，macOS 未运行同一真实监听测试（跨平台证据只
+  覆盖 Windows+Linux）；这里验证的是“真实文件事件 → scheduler 的 refresh
+  触发”，未测 refresh 完成后的真实 Git/UI 整条耗时。§6.2 整张仍不勾选。
