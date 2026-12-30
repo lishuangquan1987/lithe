@@ -20,12 +20,20 @@
 
 ### Changed
 
+- M1 性能后续测量（2026-12-30，未改代码）：在重新生成的同规格 10k 仓库上
+  `for-each-ref` 完整格式 3 轮均值 533 ms，去掉 `%(upstream:track)` 后
+  均值 411 ms（约省 122 ms）；`status --no-ahead-behind` 4 轮均值
+  163–175 ms，对比默认 187 ms 只省约 12–24 ms。两项都会丢掉
+  `docs/data-model.md` 声明的 `Ref.Ahead/Behind` 或 `Branch.Ahead/Behind`，
+  未采用；`loadMeta` 535–739 ms 的性能未达标结论和 §6.2 未勾状态不变。
+  详见 `docs/performance.md` §6.7。
 - M1 性能优化（2026-12-30 续）：`loadMeta` 并行执行 `status`、`for-each-ref`、`stash list`、`remote` 四条独立只读命令（仍全局 4 槽），正常分支的 `ShortOID` 复用同批 refs 当前分支短 OID（校验与 status 完整 OID 的前缀一致），分离 HEAD/不一致才回退 `rev-parse --short HEAD`。同仓同机 `BenchmarkLoadMetaReal` 从 1.132–1.358 s/op 降到 535–739 ms/op（中位数约 1.196→0.549 s），allocs 约 -11%；仍远高于 100 ms 预算，`loadLog400` 未改（300–685 ms），性能未达标。详见 `docs/performance.md` §6.7。
 - M1 性能复测（2026-12-30）：在新建的 10k 提交/301 本地分支/2k 工作区文件/20 MiB 二进制的真实仓库上复测（两轮 5x），`BenchmarkLoadMetaReal` 为 1.245–2.241 s/次、`BenchmarkLoadLog400Real` 为 300–685 ms/次，两轮均高于 100/150 ms 预算；新增 Search/AllHistory/AllBranches/作者过滤基准。旧实测保留，性能未达标；真机与人工验收未完成。详见 `docs/performance.md` §6.5。
 - M1 implementation decisions（2026-12-29）：所有写操作无论成功失败返回后只递增一次 `refreshRev`；输出限额明确为诊断 stderr 64 KiB、结构化 `status`/`log` 16 MiB（超限以 `ErrGit` 失败，不截断解析）、diff/blob 每侧 2 MiB；`git log` 使用 `-z` 的 NUL 字段、每条固定 12 字段与 `--decorate=full`；工作区监听改用 `fsnotify v1.10.1` 并显式递归（三端共用 10,000 目录上限，超限或失败降级）；`RepoInfo` 增加 `CommonDir`，`Meta` 增加排序后的 `Remotes`；所有 git 调用设置 `GIT_LITERAL_PATHSPECS=1`，`GitError` 增加 `ErrBranchUnmerged` 与可选 `LockPath`/`Version`；`FileDiff.Key` 保持文件身份，差异缓存键为 `{RepoGen, Rev, FileDiff.Key}`；M1 主题在启动时解析（`system` 读取启动时亮暗，切换需重启；实时跟随依赖 MyGo 上游信号，移到 M2，不用轮询）；分栏信号改用 `float32`（侧栏 DIP，History/Working Copy 为 0–100 百分比，配置仍为 `float64` 分数并在边界换算）；固定 `mygo-antdesign` 与 `fsnotify` 依赖版本。
 
 ### Fixed
 
+- 2026-12-30 远程对话框等待修复（`0399bfa`）：CI run30（`ef24d44`，仅文档差异）macOS CGO_ENABLED=0 的 `TestFetchDialogDefaultsOptionsAndSubmit` 在点击“确定”后立即用带 `default` 的 `select` 读 fetch hook channel，异步写 hook 尚未运行就报 `fetch write hook was not called`（0.02 s）。新增泛型 test helper `waitRemoteCall`（沿用 60 s 墙钟 `waitDialogUntil` 轮询 channel），替换 pull/push/all-tags/force/fetch 提交与 fetch 取消释放共 6 处立即读；取消不写入等 4 个负断言和全部请求/选项/context 断言保留。仅测试改动、独立审核无阻断；定向 4 测试 `-count=50` PASS（11.944 s），Scoop MinGW gcc 16.2 下 `-race -count=3` PASS（8.411 s），vet 通过；run29（`ab65b53`）三平台已 success。首跑完整 `go test ./...` 退出 1（1051.663 s）：`TestCheckoutRemoteUsesDWIM` 的 git 输出被 Windows `runtime error R6016 - not enough space for thread data` 污染，`TestStashSidebarApplyConflictKeepsStashAndDropWorks` 的 `git stash list` 子进程异常退出（日志未带 R6016 文本）；两项隔离 `-count=3` 复跑 PASS（78.468 s），不涉及本次改动，正重跑全量并等待 CI。
 - 2026-12-30 等待稳定性续修（`ab65b53`）：CI run28 macOS CGO=0 的 `TestHistoryDialogTagSubmitAndValidation` 在 `commitObjectProbe` 异步结果尚未返回、“添加标签”仍 disabled 时点击无效；测试现在在轻量/附注/失败分支点击前都等待按钮 enabled，不放宽断言。本地全量中的 `TestCloneDialogRealLocalBareSuccessAddsTabAndRecent` 因 `waitDialogUntil` 120000 次紧凑 Frame 约 16.57s 耗尽预算超时（单独复跑 7.01s PASS）；helper 改为 60s 墙钟预算 + 每轮 2ms 让步。两改均为 test-only、经独立审核，随后本地全量 `go test ./...` PASS 633.625s、0 fail。
 - 2026-12-30 CI 时序 flake 修复：GitHub Actions run24（Ubuntu）的 `TestRemoteManagerDialogListsRedactedAndAddsRemoves` 在 toast “已添加远端 backup” 提前满足 `HasText("backup")`、而远端列表尚未异步重载出按钮时继续点击，现在改为等待可见的“删除远端 backup”按钮；run25（Windows）的 `TestStashSelectionLoadsDetailAndDiff` 在点击 `new.go` 后仍可能看到旧 `main.go` 的 “Old text”，并把晚到 `main.go` 请求当最后一条，现在让 fake diff 内容按路径区分、等待 `Old text` 字段真实显示 `new.go` 内容并只记录 `new.go` 请求。均为 test-only 修复（`e0b54c9`、`cfab76b`），不修改产品代码；run26 三平台 success。
 - 2026-12-30 真机 merge 冲突错误文案修复：Git 2.52 将 merge 冲突说明写到 stdout 而 stderr 为空，执行器误将冲突判为普通 `ErrGit`，合并对话框只显示 `git merge failed (exit 1)`。现在分类仍只读 stderr，仅在结果为 `ErrGit`、操作属冲突类且 stdout 有明确冲突标记时升级 `ErrConflict`；stdout 只并入脱敏诊断并与 stderr 共享 64 KiB 上限（截断提示计入、仅在末尾一次）。回归覆盖 tls/ssl/index.lock 文件名误判、stderr 认证优先、stdout 脱敏、仅 stdout/双流超限/恰好 64 KiB 边界及真实 merge 的 `ErrConflict`/可读文案。

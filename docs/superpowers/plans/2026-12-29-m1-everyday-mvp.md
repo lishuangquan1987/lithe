@@ -2403,3 +2403,33 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
 - 两处均 test-only、经独立审核；重跑全量 `go test ./...` → PASS 633.625s，
   0 fail；目标定向 tag 测试 `-count=20` PASS、真实 clone 测试 `-count=2`
   PASS。`79f95b5`（性能）与 `ab65b53`（测试稳定性）均已 push。
+
+### 9.5 Run29 全绿与 run30 macOS 远程写 hook 等待（2026-12-30 续）
+
+- run29（`ab65b53`）三平台全部 success（含 macOS 的 CGO_ENABLED=0）。
+  run30（`ef24d44`，仅文档差异）Ubuntu/Windows success，macOS 的
+  CGO_ENABLED=0 在 `TestFetchDialogDefaultsOptionsAndSubmit` 0.02 s 失败：
+  `fetch write hook was not called`。原因是点击“确定”后立刻对 fetch hook
+  channel 做带 `default` 的 `select`；`runWrite` 的异步 goroutine 尚未运行
+  就被判失败，属于 test-only 调度 race（不是产品缺陷）。
+- `0399bfa` 新增泛型 test helper `waitRemoteCall`（用现成 60 s 墙钟
+  `waitDialogUntil` 轮询 channel），替换 pull/push/all-tags/force/fetch 提交
+  与 fetch 取消释放共 6 处立即读；保留 4 个“取消/未确认不得写入”的负断言
+  及全部请求/选项/context 断言。只改 `ui_dialog_remote_test.go`；独立审核
+  无阻断。定向 4 测试 `-count=50` PASS 11.944 s；Scoop MinGW gcc 16.2 下
+  `-race -count=3` PASS 8.411 s；`go tool mygo vet .` exit 0。
+- 在 `ef24d44` 重建当前 `Lithe.exe` 后尝试补真机“重置到该提交…”三模式：
+  可用无障碍方式选中 B 提交，但窗口右键无菜单、系统右键审批超时未发送、
+  `Shift+F10` 也无菜单，顶栏菜单无重置入口。该真机项仍未完成，详见
+  `docs/acceptance/m1/manual-status.md` 末节；未勾 §6.2/任务 11。
+- 另测 `for-each-ref` 去 `upstream:track`（约省 122 ms）与 status
+  `--no-ahead-behind`（约省 12–24 ms），因会静默移除
+  `Ref.Ahead/Behind` 或 `Branch.Ahead/Behind` 契约字段而未采用，记录于
+  `docs/performance.md` §6.7 与 CHANGELOG。性能仍未达标，§6.2 不勾。
+- 文档修改经同一独立审核者只读复核“无问题”。修复后首跑完整
+  `go test ./...` 退出 1（1051.663 s）：`TestCheckoutRemoteUsesDWIM` 的
+  git 输出出现 Windows `runtime error R6016 - not enough space for thread
+  data`，`TestStashSidebarApplyConflictKeepsStashAndDropWorks` 的
+  `git stash list` 子进程异常退出（日志未带 R6016 文本）；这两项隔离
+  `-count=3` PASS 78.468 s。正重跑完整套件并等待新 CI，不把这次全量失败
+  隐去或说成通过。
