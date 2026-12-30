@@ -234,7 +234,7 @@ amend           *ui.Signal[bool]          // 修订上次提交
 |---|---|---|
 | 是否仓库 / 根目录 / GitDir / CommonDir | `git rev-parse --show-toplevel --is-inside-work-tree --absolute-git-dir`，再在根执行 `git rev-parse --git-common-dir` | 非工作区（裸库）暂不支持，给明确提示；`CommonDir` 若为相对路径则相对 `Root` 解析并绝对化；链接 worktree 的 `GitDir` 是 `<主仓>/.git/worktrees/<name>`，引用与对象位于 `CommonDir`；进行中标记只查 `GitDir` |
 | git 是否可用 / 版本 | `git --version`（在打开仓库预检第一步执行，也是启动后第一次 git 调用） | 解析 `git version X.Y[.Z…]`；缺失 → `ErrGitMissing`，`X.Y < 2.30` → `ErrGitOld`；成功结果进程内缓存，失败不缓存（用户安装/升级 git 后无需重启即可重试） |
-| 当前分支/HEAD | `git symbolic-ref -q --short HEAD`；失败则 `git rev-parse --short HEAD`；`status` 的 `branch.oid` 判定 `HasHead`；分离 HEAD 用 `git rev-parse --short HEAD` 填 `ShortOID` | 分离头指针显示 `detached @ <ShortOID>`；空仓库显示未出生分支名（`status` 的 `branch.head`） |
+| 当前分支/HEAD | `status --porcelain=v2 --branch` 提供 `branch.head`（或 detached）与完整 `branch.oid` 判定 `HasHead`/`OID`/`Name`；正常分支的 `ShortOID` 复用同批 refs 当前分支的短 OID（须匹配 `OID` 前缀），分离 HEAD/不一致/缺失才回退 `rev-parse --short HEAD` | 分离头指针显示 `detached @ <ShortOID>`；空仓库显示未出生分支名（`status` 的 `branch.head`） |
 | 工作区状态 | `git status --porcelain=v2 --branch -z --untracked-files=all` | 见 §5.3 |
 | 引用 | `git for-each-ref --format=%(refname)%1f%(objectname:short)%1f%(upstream:short)%1f%(upstream:track)%1f%(HEAD)%1f%(committerdate:unix)` | `refs/heads/*` 本地、`refs/remotes/*` 远程（跳过 `*/HEAD` 符号引用）、`refs/tags/*` 标签；`%(HEAD)` 为 `*` 的是当前分支；`track` 解析 ahead/behind |
 | 远程名称 | `git remote` | 每行一个远程名称，按字节序排序为 `Meta.Remotes`；不从 `refs/remotes/*` 推断远程配置（刚添加远程、尚未 Fetch 时没有远程跟踪引用）；`Refs` 仍是展示用跟踪引用 |
@@ -245,7 +245,7 @@ amend           *ui.Signal[bool]          // 修订上次提交
 | 对象文本 | `git show <rev>:<path>`（不存在视为空文本） | 只取普通文件；符号链接/子模块（mode 160000）标记为特殊条目，不按文本解析 |
 | 文本文件直读 | 工作区文件直接 `os.ReadFile` | 仅用于“未暂存/未跟踪”的新侧；先读 `os.Stat` 判断大小上限 |
 
-只读操作之间可以并发（不同的 `git` 进程互不共享内存），但全局同时最多 4 个只读 `git` 子进程（信号量）。为避免一次刷新产生过多进程，`loadMeta` 在同一个 fetch 内串行执行所需的只读命令（`status`、`for-each-ref`、`stash list`、必要的 `rev-parse` 等，通常 5–6 条），把一次刷新的进程数控制在个位数；写操作最多 1 个。
+只读操作之间可以并发（不同的 `git` 进程互不共享内存），但全局同时最多 4 个只读 `git` 子进程（信号量）。`loadMeta` 在同一个 fetch 内并发执行互不依赖的四条只读命令（`status`、`for-each-ref`、`stash list`、`remote`）；正常分支的 `Branch.ShortOID` 复用同批 `for-each-ref` 当前分支的短 OID（须与该次 `status` 的完整 OID 前缀一致），仅分离 HEAD/不一致/缺失时再回退 `rev-parse --short HEAD`，因此正常分支仍需 4 条进程、分离 HEAD 5 条，仍是个位数。写操作最多 1 个。
 
 ### 5.3 porcelain v2 `-z` 解析模型
 
@@ -345,7 +345,7 @@ amend           *ui.Signal[bool]          // 修订上次提交
 
 **并发**：
 
-- 只读子进程全局最多 **4** 个（带缓冲 channel 信号量）；`loadMeta` 一次 fetch 内的多条只读命令串行复用同一个槽位。
+- 只读子进程全局最多 **4** 个（带缓冲 channel 信号量）；`loadMeta` 一次 fetch 内并发四条独立只读命令（占用 4 个槽），正常分支复用 `for-each-ref` 的当前分支短 OID，仅必要时回退 `rev-parse --short HEAD`（该回退会再等一个槽释放）。
 - 写操作全局最多 **1** 个（FIFO 队列）；写执行期间仍允许只读并发（只读带 `GIT_OPTIONAL_LOCKS=0`，不争锁）。
 - 克隆/初始化不占仓库写队列（此时通常未打开仓库），但也受 4 进程上限约束。
 

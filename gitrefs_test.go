@@ -441,3 +441,48 @@ func TestLoadMetaRejectsEmptyRoot(t *testing.T) {
 		t.Fatalf("loadMeta succeeded: %+v", got)
 	}
 }
+
+func TestCurrentRefShortOIDMatchesOnlySameCurrentRef(t *testing.T) {
+	oid := "abc1234" + strings.Repeat("0", 33)
+	refs := []Ref{
+		{Kind: RefLocalBranch, Name: "other", ShortOID: "def5678"},
+		{Kind: RefLocalBranch, Name: "main", ShortOID: "abc1234", Current: true},
+		{Kind: RefTag, Name: "v1", ShortOID: "aaa1111", Current: true},
+	}
+	if got := currentRefShortOID(BranchInfo{HasHead: true, OID: oid}, refs); got != "abc1234" {
+		t.Fatalf("matching current ref ShortOID = %q", got)
+	}
+	if got := currentRefShortOID(BranchInfo{HasHead: true, OID: "fffffff" + strings.Repeat("0", 33)}, refs); got != "" {
+		t.Fatalf("mismatched OID reused ShortOID %q", got)
+	}
+	noCurrent := []Ref{{Kind: RefLocalBranch, Name: "main", ShortOID: "abc1234"}}
+	if got := currentRefShortOID(BranchInfo{HasHead: true, OID: oid}, noCurrent); got != "" {
+		t.Fatalf("no current ref reused ShortOID %q", got)
+	}
+	if got := currentRefShortOID(BranchInfo{HasHead: true, OID: oid, Detached: true}, noCurrent); got != "" {
+		t.Fatalf("detached HEAD reused ShortOID %q", got)
+	}
+	if got := currentRefShortOID(BranchInfo{HasHead: false}, refs); got != "" {
+		t.Fatalf("unborn HEAD reused ShortOID %q", got)
+	}
+}
+
+func TestLoadMetaCanceledContextPropagatesErrCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := loadMeta(ctx, newGitRunner(), RepoInfo{Root: t.TempDir()})
+	kind, ok := gitErrorKind(err)
+	if !ok || kind != ErrCanceled {
+		t.Fatalf("canceled loadMeta error = %#v (kind=%v ok=%v), want ErrCanceled", err, kind, ok)
+	}
+}
+
+func TestLoadMetaMissingGitFailsConcurrently(t *testing.T) {
+	g := newGitRunner()
+	g.exe = filepath.Join(t.TempDir(), "no-such-git-executable")
+	_, err := loadMeta(context.Background(), g, RepoInfo{Root: t.TempDir()})
+	kind, ok := gitErrorKind(err)
+	if !ok || kind != ErrGitMissing {
+		t.Fatalf("missing git loadMeta error = %#v (kind=%v ok=%v), want ErrGitMissing", err, kind, ok)
+	}
+}

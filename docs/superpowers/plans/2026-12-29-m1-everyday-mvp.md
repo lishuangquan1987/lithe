@@ -2378,3 +2378,14 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   `new.go` 请求。该 test-only 修复经独立审核；run26（`e0b54c9`）三平台全
   success 是此前全部产品代码改动的干净整包证据，run27（`cfab76b`）的
   Ubuntu（含 race）与 Windows 已 success，macOS job 当时仍 queued。
+
+### 9.3 `loadMeta` 只读并发优化（2026-12-30 续测）
+
+在 §6.7 的 10k 仓库上做了有限优化：`loadMeta` 四个独立只读命令
+（status/for-each-ref/stash list/remote）并发（全局 4 槽不变），正常分支
+复用当前 ref 的 ShortOID 并校验 status 完整 OID 前缀，分离 HEAD/不一致才
+回退 `rev-parse`。同仓库、同机、热缓存对照：基线 `bc23c03` 的
+`BenchmarkLoadMetaReal` 为 1.132–1.358 s/op，优化后 6 次 3x 结果为
+535–739 ms/op（中位约 1.196→0.549 s，约 -54%），allocs 约 -11%；
+`loadLog400` 未改，仍 300–685 ms。**仍未达到 100 ms 预算**，§6.2 复选框、
+任务 11 步骤 1/4 继续保持未完成；本轮没有用单次数字掩盖差距。

@@ -50,7 +50,7 @@ type Meta struct {
 
 type BranchInfo struct {
     Name     string // 当前分支短名；分离 HEAD 时为空；空仓库为未出生分支名（见下）
-    ShortOID string // HEAD 的 git 缩写（git rev-parse --short HEAD）；HasHead=false 时为空
+    ShortOID string // HEAD 的 git 缩写：正常分支复用当前 ref 的 abbrev，分离 HEAD 回退 rev-parse --short HEAD；HasHead=false 时为空
     Detached bool
     OID      string // HEAD 提交完整哈希；HasHead=false 时为空
     HasHead  bool

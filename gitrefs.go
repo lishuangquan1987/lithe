@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -232,32 +233,77 @@ func loadMeta(ctx context.Context, g *gitRunner, rr RepoInfo) (Meta, error) {
 	if rr.Root == "" {
 		return Meta{}, fmt.Errorf("loadMeta: RepoInfo.Root is empty")
 	}
-	snap, err := readStatus(ctx, g, rr)
-	if err != nil {
-		return Meta{}, err
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	var firstErr error
+	var errOnce sync.Once
+	fail := func(err error) {
+		if err != nil {
+			errOnce.Do(func() {
+				firstErr = err
+				cancel()
+			})
+		}
+	}
+	var snap statusSnapshot
+	var refs []Ref
+	var stashes []Stash
+	var remoteOut []byte
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		s, err := readStatus(runCtx, g, rr)
+		if err != nil {
+			fail(err)
+			return
+		}
+		snap = s
+	}()
+	go func() {
+		defer wg.Done()
+		r, err := readRefs(runCtx, g, rr)
+		if err != nil {
+			fail(err)
+			return
+		}
+		refs = r
+	}()
+	go func() {
+		defer wg.Done()
+		s, err := readStashes(runCtx, g, rr)
+		if err != nil {
+			fail(err)
+			return
+		}
+		stashes = s
+	}()
+	go func() {
+		defer wg.Done()
+		out, err := g.read(runCtx, rr.Root, "remote", maxStructuredOut, "remote")
+		if err != nil {
+			fail(err)
+			return
+		}
+		remoteOut = out
+	}()
+	wg.Wait()
+	if firstErr != nil {
+		return Meta{}, firstErr
 	}
 	branch := snap.Branch
 	if branch.HasHead {
-		short, err := g.read(ctx, rr.Root, "rev-parse", 1<<10, "rev-parse", "--short", "HEAD")
-		if err != nil {
-			return Meta{}, err
-		}
-		branch.ShortOID = strings.TrimSpace(string(short))
+		branch.ShortOID = currentRefShortOID(branch, refs)
 		if branch.ShortOID == "" {
-			return Meta{}, fmt.Errorf("loadMeta: git rev-parse --short HEAD returned an empty object name")
+			short, err := g.read(runCtx, rr.Root, "rev-parse", 1<<10, "rev-parse", "--short", "HEAD")
+			if err != nil {
+				return Meta{}, err
+			}
+			branch.ShortOID = strings.TrimSpace(string(short))
+			if branch.ShortOID == "" {
+				return Meta{}, fmt.Errorf("loadMeta: git rev-parse --short HEAD returned an empty object name")
+			}
 		}
-	}
-	refs, err := readRefs(ctx, g, rr)
-	if err != nil {
-		return Meta{}, err
-	}
-	stashes, err := readStashes(ctx, g, rr)
-	if err != nil {
-		return Meta{}, err
-	}
-	remoteOut, err := g.read(ctx, rr.Root, "remote", maxStructuredOut, "remote")
-	if err != nil {
-		return Meta{}, err
 	}
 	ops, err := detectOps(rr.GitDir)
 	if err != nil {
@@ -272,6 +318,22 @@ func loadMeta(ctx context.Context, g *gitRunner, rr RepoInfo) (Meta, error) {
 		Changes: snap.Changes,
 		Ops:     ops,
 	}, nil
+}
+
+// currentRefShortOID reuses the abbreviated object name that for-each-ref
+// already reported, but only when it is the Current local branch and still
+// abbreviates the full OID from the same refresh's status.
+func currentRefShortOID(branch BranchInfo, refs []Ref) string {
+	if !branch.HasHead {
+		return ""
+	}
+	for _, ref := range refs {
+		if ref.Kind == RefLocalBranch && ref.Current &&
+			strings.HasPrefix(strings.ToLower(branch.OID), strings.ToLower(ref.ShortOID)) {
+			return ref.ShortOID
+		}
+	}
+	return ""
 }
 
 func parseRemotes(data []byte) []string {
