@@ -2,13 +2,14 @@
 
 本目录是任务 11 新增的最终视图示意图（2026-12-30）。10 张亮/暗 PNG 由
 `TestWriteParityScreenshots` 在 **`ui.NewTester`（1080×700）** 中根据固定
-临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附五批真机窗口
+临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附六批真机窗口
 图：5 张 `real-cua-*.png` 来自 `889fbd3` 构建（1334×867），12 张
 `real-cua2-*.png` 来自 `ce0496b` 构建（1066×693），13 张
 `real-cua3-*.png` 来自 `ad24f9b` 构建、本次 merge 冲突错误文案修复构建及
 审核修正后的最终构建（1066×693），7 张 `real-cua4-*.png` 来自 `70f7de8`
 构建（1066×693），7 张 `real-cua5-gitflow-*.png` 沿用上一轮 `70f7de8`
-构建（生产代码与当前 `51deb60` 相同，1066×693）。它们是 2026-12-30 在本机 Windows 上
+构建（1066×693），6 张 `real-cua6-*.png` 来自 `70f7de8` 构建及本轮 stale
+文案修复后的重建（1066×693）。它们是 2026-12-30 在本机 Windows 上
 通过 CUA 打开真实 `Lithe.exe`、操作自建临时验收仓库时截取的，均不是合成
 截图。它们只覆盖下文的局部走查，不替代 `docs/performance.md` §6.2 的完整
 真机性能/人工验收，也不覆盖 `docs/acceptance/m1/manual-status.md` 记录的
@@ -45,7 +46,7 @@ $env:LITHE_WRITE_PARITY_SCREENSHOTS='1'; go test -run '^TestWriteParityScreensho
 5 个视图 × 亮/暗 = 10 张图。夹具里的作者、时间、路径、提交信息与差异是
 测试数据，不代表真实用户仓库；Search 图是已加载范围结果，不是 AllHistory
 搜索截图。上表 10 张 tester 图没有单独覆盖 Pull、Merge、GitFlow、Remote、
-Settings、Stash、Tag 等对话框。后文五批真实 CUA 走查不是这些 tester 图
+Settings、Stash、Tag 等对话框。后文六批真实 CUA 走查不是这些 tester 图
 的覆盖范围，也没有真机滚动帧、冷启动、内存/CPU 或系统外观切换的完整
 证据。
 
@@ -239,8 +240,9 @@ change），两边在同一文件同一行改动，状态 `[ahead 1, behind 1]`�
    内容。冲突文件由 git CLI 解决/暂存、由 Lithe 按钮继续或中止，不是内置
    冲突编辑器。
 5. **边界**：本轮只覆盖普通 Push 的非快进拒绝/成功与 Pull 冲突继续/中止；
-   强制推送（with-lease）、远程分支/标签删除、远端管理写仍未真机验证；
-   Git Flow 已在下一节第五次走查中补齐。History 右键“重置到该提交…”三模式
+   远程分支/标签删除、远端管理写仍未真机验证；强制推送已在第六次走查中
+   补齐，Git Flow 已在下一节第五次走查中补齐。History 右键“重置到该提交…”
+   三模式
    也未补上。§6.2 的滚动帧、
    冷启动、空闲 CPU、20 MB 二进制、断网、2k 文件监听风暴、跨平台监听与
    启动亮暗切换仍缺真机证据；任务 11 步骤 1、4 与 §6.2 保持未完成。走查
@@ -291,11 +293,59 @@ change），两边在同一文件同一行改动，状态 `[ahead 1, behind 1]`�
    Hotfix 页无候选。流程提交（feature.txt/release.txt/hotfix.txt）由 git CLI
    创建，Lithe 负责初始化、起分支、合并与打标签，不是内置编辑器。
 5. **边界**：Git Flow 的初始化与三种分支全流程已由真实 UI+CLI 覆盖；仍未
-   覆盖 History 右键“重置到该提交…”三模式、强制推送（with-lease）、远程
+   覆盖 History 右键“重置到该提交…”三模式、远程分支/标签删除、远端管理写，
+   以及 §6.2 的滚动帧、冷启动、空闲 CPU、20 MB
+   二进制、断网、2k 文件监听风暴、跨平台监听与启动亮暗切换。§6.2、任务 11
+   步骤 1、4 与 M1 退出标准仍未完成。走查结束已关闭窗口、无残留 Lithe 进程，
+   并删除本轮自建配置与临时仓库，仅保留 7 张截图与文档。强制推送已在下一节
+   第六次走查中补齐。
+
+## 第六次真实 CUA 走查（2026-12-30：Force with-lease 成功、陈旧租约拒绝与文案修复）
+
+在 `70f7de8` 构建（当时生产代码与 `51deb60` 相同）上新建独立配置目录与临时
+仓库 `lithe-cua-forcepush18-20261230`（local main `a0289f0` 有本地提交；
+另一 clone 推送到 `origin/main` 的 `0adfd94` 有远端提交；共同父 `a8af4c0`，
+状态 `[ahead 1, behind 1]`）。6 张 `real-cua6-*.png` 为真实窗口图，结果另用
+git CLI 核对；界面操作为窗口级无障碍 Invoke/Toggle/后台 click，未用系统输入。
+
+1. **Force 开启与二次确认**：Push 对话框默认 origin/main，强制推送复选框初始
+   false；`Toggle.Toggle` 后 true，界面显示只使用 `--force-with-lease`、绝不
+   使用裸 `--force`、仅当远端分支仍与上次已知值一致时覆盖且需二次确认
+   （`real-cua6-force-ready.png`）。点击“推送”只出现“确认强制推送”二次确认，
+   说明远端若被他人更新会拒绝（`real-cua6-force-confirm.png`）；确认前 CLI
+   核对远端 main 仍 `0adfd94`，没有提前写入。
+2. **成功强制覆盖**：点击“确认强制推送”后 toast“已推送 origin”，刷新后的
+   History 显示 main 与 origin/main 都在 `a0289f0 local force change`、旧远端
+   提交不再在历史上（`real-cua6-force-success.png`）。CLI：远端 main
+   `a0289f02c14cb8d9a990f949fcd31fcea5f2c532`，本地 HEAD 与 origin/main
+   同为它，旧 `0adfd94df08ef97c807565092e2069307ee2706c` 已不是新 main 的
+   祖先（merge-base exit 1）。该成功截图来自修复前构建；随后改动只涉及错误
+   文案，重建后重新验证了下面的 stale 路径。
+3. **陈旧租约拒绝与发现文案 bug**：另一 clone 在不 fetch 本地的前提下把远端
+   main 推进到 `1c2f703 remote second change`；本地 origin/main 仍 `a0289f0`，
+   对象库甚至没有 `1c2f703`（`git cat-file -e` exit 128）。再次 UI Push→勾选
+   Force→二次确认后，Git 以 `! [rejected] main -> main (stale info)` 拒绝，
+   远端 main 仍 `1c2f703`。安全上正确，但修复前 UI 沿用普通 non-FF 文案：
+   “推送被拒绝：远程有本地没有的提交”以及“先拉取（Pull）再推送；需要覆盖时
+   M2 提供强制推送（with-lease）”，对已勾选 with-lease 的用户误导且“M2”说法
+   过时（`real-cua6-stale-error-before-fix.png`）。
+4. **文案修复与修复后复验**：`ui_text.go` 中普通 non-FF 的 next 改为“先拉取
+   （Pull）并检查远端更新后再推送；确认覆盖时可在推送对话框使用
+   `--force-with-lease`（需二次确认）”；若 `GitError.Stderr` 含 `stale info`，
+   Summary 为“强制推送被拒绝：远端已更新，--force-with-lease 租约已过期”，
+   next 为“先获取（Fetch）或拉取（Pull）远端最新状态，确认要覆盖的提交后再
+   重新强制推送”。`ui_text_test.go` 新增普通/陈旧两用例（红→绿），data-model
+   错误表同步。重建后（34.8 s，18.5 MB）在完全相同的 stale 状态再次 Force
+   推送，真实错误弹窗显示新摘要/新 next 且 raw 仍含 `(stale info)`
+   （`real-cua6-stale-error-fixed.png`），关闭弹窗后 Push 对话框内联同样新摘要
+   （`real-cua6-stale-inline-fixed.png`）；CLI 再确认远端仍 `1c2f703`、本地
+   a0289f0 未被覆盖。
+5. **边界**：Force with-lease 成功、二次确认与 stale 拒绝已由真实 UI+CLI 覆盖，
+   并修复了发现的过时文案。仍未覆盖 History 右键“重置到该提交…”三模式、远程
    分支/标签删除、远端管理写，以及 §6.2 的滚动帧、冷启动、空闲 CPU、20 MB
    二进制、断网、2k 文件监听风暴、跨平台监听与启动亮暗切换。§6.2、任务 11
    步骤 1、4 与 M1 退出标准仍未完成。走查结束已关闭窗口、无残留 Lithe 进程，
-   并删除本轮自建配置与临时仓库，仅保留 7 张截图与文档。
+   并删除临时配置与仓库，仅保留 6 张截图与文档。
 
 ## 最终独立审核记录（2026-12-30）
 
@@ -305,14 +355,16 @@ Search 作者列换行）均已修复并复核关闭；审核确认无阻断。�
 的未完成项：10k 仓库性能未达标（当时 `LoadMetaReal` 1.245–2.241 s；
 后续 §6.7 优化后仍 535–739 ms > 100 ms 预算，`LoadLog400Real` 300–685 ms
 > 150 ms 预算）、页签 `Stats().Made` 阈值未量化；独立审核时真机只完成了
-第一轮局部 CUA 走查，随后追加第二、三、四、五轮（见上文）同样只覆盖局部，
+第一轮局部 CUA 走查，随后追加第二、三、四、五、六轮（见上文）同样只覆盖局部，
 `docs/performance.md` §6.2 多项人工/性能验收
 仍缺。任务 11 计划中步骤 1、4 保持未勾。第三轮发现的 merge 错误文案另行
-修复并经独立审核两轮复核；其余审核后改动为真机证据文档。
+修复并经独立审核两轮复核；后续第二至六轮真机证据文档均经独立审核。第六轮
+发现并修复了 stale 租约提示文案（`ui_text.go`、`ui_text_test.go`、
+`gitx_test.go`、data-model），经独立审核确认无阻断。
 
 ## 仍缺的真机人工项
 
-见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-30 共完成五次真实
+见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-30 共完成六次真实
 窗口局部走查：第一轮（`889fbd3`；打开临时仓库 → 文件状态/选中 diff →
 暂存 → 提交 → History 详情 → Search → 创建并检出分支）；第二轮
 （`ce0496b`；hunk 丢弃、stash 创建/只读详情、annotated tag、rebase 冲突
@@ -320,10 +372,12 @@ Search 作者列换行）均已修复并复核关闭；审核确认无阻断。�
 reset to HEAD、真实 merge 冲突中止/解决暂存后继续，并修复冲突错误文案）；
 第四轮（`70f7de8`；Push 非快进拒绝、Pull 冲突解决继续、成功 Push 与
 再次 Pull 冲突中止）；第五轮（沿用 `70f7de8` 构建；Git Flow 初始化及
-Feature/Release/Hotfix 全流程）。先前权限桥超时的记录保留。
+Feature/Release/Hotfix 全流程）；第六轮（`70f7de8` 构建及 stale 文案修复后
+重建；Force with-lease 成功、远端再推进后的 stale 拒绝与文案修复）。先前权限
+桥超时的记录保留。
 
 **仍未完成**：History 上下文菜单“重置到该提交…”的 Soft/Mixed/Hard 三模式、
-强制推送（with-lease）、远程分支/标签删除、远端管理写等未覆盖的
+远程分支/标签删除、远端管理写等未覆盖的
 真机操作，以及真机滚动帧、冷启动到首帧、空闲 CPU、20 MB 二进制、断网/取消、
 2k 文件与监听风暴、跨平台监听、启动时系统亮暗切换。`docs/performance.md`
 §6.2 与 M1 退出标准因此仍未达成，任务 11 步骤 1、4 保持未勾。

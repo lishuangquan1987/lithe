@@ -2517,6 +2517,46 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
 - 提交文件由 git CLI 完成，Lithe 负责初始化、起分支、合并与打标签，非内置
   编辑器。证据与边界同步到 `docs/acceptance/parity/README.md`、
   `docs/acceptance/m1/manual-status.md` 与 CHANGELOG。仍缺：重置到该提交
-  三模式、强制推送 with-lease、远程分支/标签删除、远端管理写及 §6.2 真机
+  三模式、远程分支/标签删除、远端管理写及 §6.2 真机
   清单；§6.2、任务 11 步骤 1/4 与 M1 退出标准仍未完成。未改生产代码；结束
   已关闭窗口并清理自建配置、仓库与临时数据，仅保留 7 张截图和文档。
+
+### 9.9 第六次 CUA 局部真机走查：Force with-lease 与 stale 文案修复（2026-12-30 续）
+
+- 在 `70f7de8` 构建（当时生产代码与 `51deb60` 相同）上新建独立配置目录与
+  临时仓库 `lithe-cua-forcepush18-20261230`：local main `a0289f0`、另一
+  clone 推送的 origin/main `0adfd94`、共同父 `a8af4c0`，`[ahead 1, behind 1]`。
+  新增 6 张 `real-cua6-*.png`；窗口级无障碍 Toggle/Invoke/后台 click，无系统
+  输入，结果用 git CLI 核对。
+- **Force 成功**：Push 默认 origin/main，勾选 Force 后显示仅用
+  `--force-with-lease`、绝不裸 `--force`、仅远端仍与已知值一致时覆盖且需
+  二次确认的警告（`real-cua6-force-ready.png`）；点推送只弹“确认强制推送”
+  （`real-cua6-force-confirm.png`），确认前 CLI 远端仍 `0adfd94`。确认后 toast
+  “已推送 origin”（`real-cua6-force-success.png`）；CLI 远端 main 与本地
+  origin/main 均 `a0289f0`，旧 `0adfd94` 不再是新 main 祖先（merge-base
+  exit1）。成功截图来自修复前构建；后续只改错误文案并在重建后复验 stale。
+- **stale 拒绝与文案 bug**：另一 clone 把远端推进到 `1c2f703` 而本地未 fetch
+  （origin/main 仍 `a0289f0`；本地 `git cat-file -e` 该对象 exit128）。再次
+  Force+二次确认被 Git `! [rejected] main -> main (stale info)` 拒绝，远端仍
+  `1c2f703`。旧 UI 却提示“推送被拒绝：远程有本地没有的提交”和“需要覆盖时
+  M2 提供强制推送（with-lease）”，与已勾选 Force 的事实矛盾
+  （`real-cua6-stale-error-before-fix.png`）。
+- **修复与复验**：`ui_text.go` 普通 non-FF next 改为“先拉取（Pull）并检查远端
+  更新后再推送；确认覆盖时可在推送对话框使用 `--force-with-lease`（需二次确认）”，
+  并在 `GitError.Stderr` 含 `stale info` 时输出 Summary “强制推送被拒绝：远端
+  已更新，--force-with-lease 租约已过期”与 next “先获取（Fetch）或拉取（Pull）
+  远端最新状态，确认要覆盖的提交后再重新强制推送”。`TestExplainGitErrorAllKinds`
+  新增普通/stale 用例（红→绿，全 ExplainGitError 测试 PASS 1.149s）。重建
+  （34.8s，18.5MB）后相同 stale 状态真实复验：弹窗与取消后内联都显示新文案
+  （`real-cua6-stale-error-fixed.png`、`real-cua6-stale-inline-fixed.png`），
+  raw 仍含 `(stale info)`；CLI 确认远端仍 `1c2f703`、本地仍 `a0289f0`，未覆盖。
+  `docs/data-model.md` 的错误表已同步。
+- **仍缺**：History 右键重置到提交三模式、远程分支/标签删除、远端管理写及
+  §6.2 真机清单（滚动帧、冷启动、空闲 CPU、20 MB 二进制、断网、2k 文件/
+  监听风暴、跨平台监听、启动亮暗）。Force with-lease 已覆盖；§6.2、任务 11
+  步骤 1/4 与 M1 退出标准仍未完成。已关闭窗口、无 Lithe 进程，清理临时配置
+  与仓库，保留 6 张截图与文档。
+- 验证：`TestExplainGitError*` + `TestClassifyGitError` 同跑 PASS 1.529 s；
+  定向全量开启于 ui_text 修复后，`go test ./...` PASS 708.430 s、0 fail；
+  `go tool mygo vet .` exit0、gofmt/diff check 干净。完整跑之后新增的 gitx
+  stale 分类行仅测试断言，已由上述定向同跑覆盖。

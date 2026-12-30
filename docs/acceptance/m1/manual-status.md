@@ -264,3 +264,35 @@
   远程分支/标签删除、远端管理写及 §6.2 真机清单。§6.2、任务 11 步骤 1/4
   与 M1 退出标准仍未完成。结束已关闭窗口、确认无 Lithe 进程，并清理自建
   配置与临时仓库；仅保留 7 张截图与文档。
+
+## 2026-12-30 续：第六次 CUA 局部真机走查（Force with-lease 与 stale 文案修复）
+
+- 在 `70f7de8` 构建（当时生产代码与 `51deb60` 相同）上新建独立配置目录与
+  临时仓库 `lithe-cua-forcepush18-20261230`（local `a0289f0` / origin/main
+  `0adfd94` / 共同父 `a8af4c0`，`[ahead 1, behind 1]`）；新增 6 张
+  `real-cua6-*.png`，窗口级无障碍 Toggle/Invoke/后台 click，无系统输入；结果
+  用 git CLI 核对。
+- **Force 二次确认与成功**：Push 默认 origin/main，勾选 Force 后显示“仅使用
+  --force-with-lease、绝不使用裸 --force、仅当远端仍与上次已知值一致时覆盖
+  且需二次确认”；点推送只弹“确认强制推送”，确认前 CLI 核对远端仍 `0adfd94`。
+  确认后 toast“已推送 origin”，CLI 确认远端 main=`a0289f0`、origin/main 跟到
+  `a0289f0`，原远端提交 `0adfd94` 不再是新 main 祖先（merge-base exit1）。
+  成功截图来自修复前构建；后续只改错误文案并在重建后复验 stale 路径。
+- **陈旧租约拒绝与 bug**：另一 clone 将远端推进到 `1c2f703` 而本地未 fetch
+  （origin/main 仍 `a0289f0`，本地无该对象 `git cat-file -e` exit128）。再次
+  Force 推送+二次确认，Git 以 `! [rejected] main -> main (stale info)` 拒绝，
+  远端仍 `1c2f703`。但旧 UI 仍说“推送被拒绝：远程有本地没有的提交”/“先拉取
+  （Pull）再推送；需要覆盖时 M2 提供强制推送（with-lease）”，与已用 with-lease
+  的事实不符；`real-cua6-stale-error-before-fix.png` 留存旧画面。
+- **修复复验**：`ui_text.go` 改普通 non-FF 指引并在 stderr 含 `stale info` 时
+  给出“强制推送被拒绝：远端已更新，--force-with-lease 租约已过期”及“先获取
+  （Fetch）或拉取（Pull）远端最新状态，确认要覆盖的提交后再重新强制推送”。
+  ui_text_test 新增普通/stale 用例（红→绿），data-model 错误表同步。重建
+  （34.8s，18.5MB）后同状态重试：弹窗和取消后的内联都显示新文案
+  （`real-cua6-stale-error-fixed.png`、`real-cua6-stale-inline-fixed.png`），
+  raw 仍含 `(stale info)`；CLI 确认远端仍 `1c2f703`、本地仍 `a0289f0`。
+- **仍缺**：History reset-to-commit 三模式、远程分支/标签删除、远端管理写，以及
+  §6.2 真机清单（滚动帧、冷启动、空闲 CPU、20 MB 二进制、断网、2k 文件/
+  监听风暴、跨平台监听、启动亮暗）。Force with-lease 已覆盖；§6.2、任务 11
+  步骤 1/4 与 M1 退出标准仍未完成。已关闭窗口、无 Lithe 进程，删除临时配置与
+  仓库，仅保留 6 张截图与文档。
