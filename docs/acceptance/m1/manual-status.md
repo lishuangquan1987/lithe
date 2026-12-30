@@ -604,3 +604,42 @@
   **625.281s**、0 fail、0 DATA RACE。独立审核逐图复核无阻断；建议的
   “初始空表单即显示提示、disabled 以 UIA 为准”已补入，初稿“标签删除无
   UI 入口”已自查纠正并复核。§6.2 仍未勾。
+
+## 2026-12-31 续：第九次 CUA 局部真机走查（本地标签删除与从全部远端删除标签）
+
+- 在干净 HEAD `adf5fb1` 重新 `go tool mygo build`（25.1s；`Lithe.exe`
+  19,347,456 B，mtime 2026-12-31 01:08:00；`vcs.revision=adf5fb1…`、
+  `vcs.modified=false`），CUA 打开真实 Windows 窗口 1334×867；使用启动前
+  不存在的隔离 `%APPDATA%\lithe` 配置与自建仓库 `lithe-cua-tag29-20261231`
+  （main `93a99bb`；轻量标签 `v-local-29`，附注标签 `v-shared-29=90581c1`；
+  两个裸库 `origin`、`backup` 都只有 main 与 `v-shared-29`）。新增 4 张
+  `real-cua9-tag-*.png`；界面为窗口级无障碍 Invoke/SelectionItem/Toggle/
+  ExpandCollapse，无系统输入，git CLI 核对。
+- **本地标签删除**：工具栏“标签”→“删除标签”页签，展开 ComboBox“需要移除
+  的标签”，有默认空项、v-local-29、v-shared-29；未选时删除按钮 disabled 并
+  显示“请选择要删除的标签”，复选框“从全部远端删除标签”未勾，说明“将依次
+  从这些远端删除标签：backup、origin”。SelectionItem.Select v-local-29
+  后按钮启用、复选框仍 false（`real-cua9-tag-local-ready.png`）；Invoke 后
+  toast“已删除标签 v-local-29”，对话框关闭，侧栏只余 v-shared-29
+  （`real-cua9-tag-local-deleted.png`）。CLI：本地 tag --list 仅
+  v-shared-29，show-ref 无 v-local-29；两个裸库仍都有 v-shared-29 与
+  main；未勾远端选项只删本地。
+- **从全部远端删除共享标签**：重开“标签”→“删除标签”，下拉只有空项与
+  v-shared-29。选中并勾“从全部远端删除标签”，说明仍为 backup、origin，
+  删除按钮启用（`real-cua9-tag-shared-ready.png`）；Invoke 后 toast“已删除
+  标签 v-shared-29”，侧栏“没有标签”、History 徽标无 v-shared-29
+  （`real-cua9-tag-shared-deleted.png`）。CLI：本地 `git tag --list` 空，
+  本地 show-ref 无任何 tag（仅 main、backup/main、origin/main）；origin.git
+  与 backup.git 的 show-ref 都只剩 refs/heads/main；三处 for-each-ref
+  refs/tags 均空。真实走了本地删除 + 两个远端 push --delete 删除标签。
+- **边界**：远端仅为本地裸库路径，无真实网络/凭据/远端服务；只覆盖成功
+  路径，未在真机验证远端删除失败内联错误/部分完成重试（已有测试）。
+  History reset-to-commit 三模式仍未真机；§6.2 真机滚动帧、冷启动首帧、
+  断网/取消、2k 文件滚动、监听风暴、启动亮暗等仍缺；§6.2、任务 11 步骤
+  1/4 与 M1 退出标准仍未完成。结束已用窗口关闭动作关闭自建 Lithe，窗口
+  列表为空、无 Lithe 进程，并删除自建配置与临时仓库/裸库，只留 4 张截图
+  与文档；未改生产代码。
+- **完整回归与审核**：`go test ./...` 首跑 PASS **702.342s**、0 fail、
+  0 DATA RACE（无隔离重试）。独立只读审核 4 md + 4 PNG 无阻断，确认截图、
+  源码文案、CLI 状态与九批计数一致。§6.2 仍未勾，任务 11 步骤 1/4 与 M1
+  退出标准仍未完成。

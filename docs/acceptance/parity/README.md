@@ -2,7 +2,7 @@
 
 本目录是任务 11 新增的最终视图示意图（2026-12-30）。10 张亮/暗 PNG 由
 `TestWriteParityScreenshots` 在 **`ui.NewTester`（1080×700）** 中根据固定
-临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附八批真机窗口
+临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附九批真机窗口
 图：5 张 `real-cua-*.png` 来自 `889fbd3` 构建（1334×867），12 张
 `real-cua2-*.png` 来自 `ce0496b` 构建（1066×693），13 张
 `real-cua3-*.png` 来自 `ad24f9b` 构建、本次 merge 冲突错误文案修复构建及
@@ -12,7 +12,8 @@
 文案修复后的重建（1066×693），1 张 `real-cua7-binary-20mb.png` 来自
 2026-12-30 13:32:44 构建（1334×867；10k 仓库 20 MiB 二进制降级与 30 s
 空闲 CPU 局部证据），5 张 `real-cua8-*.png` 来自 `7a89343` 干净构建
-（1334×867；远端管理与分支删除局部证据）。它们是 2026-12-30 至 12-31 在本机 Windows 上
+（1334×867；远端管理与分支删除局部证据），4 张 `real-cua9-tag-*.png` 来自
+`adf5fb1` 干净构建（1334×867；标签删除局部证据）。它们是 2026-12-30 至 12-31 在本机 Windows 上
 通过 CUA 打开真实 `Lithe.exe`、操作自建临时验收仓库时截取的，均不是合成
 截图。它们只覆盖下文的局部走查，不替代 `docs/performance.md` §6.2 的完整
 真机性能/人工验收，也不覆盖 `docs/acceptance/m1/manual-status.md` 记录的
@@ -49,7 +50,7 @@ $env:LITHE_WRITE_PARITY_SCREENSHOTS='1'; go test -run '^TestWriteParityScreensho
 5 个视图 × 亮/暗 = 10 张图。夹具里的作者、时间、路径、提交信息与差异是
 测试数据，不代表真实用户仓库；Search 图是已加载范围结果，不是 AllHistory
 搜索截图。上表 10 张 tester 图没有单独覆盖 Pull、Merge、GitFlow、Remote、
-Settings、Stash、Tag 等对话框。后文八批真实 CUA 走查不是这些 tester 图
+Settings、Stash、Tag 等对话框。后文九批真实 CUA 走查不是这些 tester 图
 的覆盖范围，也没有真机滚动帧、冷启动、内存/CPU 或系统外观切换的完整
 证据。
 
@@ -451,6 +452,55 @@ git CLI 核对；界面操作为窗口级无障碍 Invoke/Toggle/后台 click，
    disabled 以 UIA 为准而非截图颜色”已补入第 1 点；初稿误写“标签删除无
    UI 入口”已在自查时纠正为“有页签未操作”并复核。§6.2 未勾。
 
+## 第九次真实 CUA 局部走查（2026-12-31：本地标签删除与从全部远端删除标签）
+
+在干净 HEAD `adf5fb1f877f358d81dfade6358fc780e27ef0e6` 重新
+`go tool mygo build`（25.1 s；`Lithe.exe` 19,347,456 B，mtime
+2026-12-31 01:08:00；`go version -m` 为 `vcs.revision=adf5fb1…`、
+`vcs.modified=false`）后，通过 CUA 打开本机 Windows 真机窗口（1334×867）。
+使用启动前不存在的隔离 `%APPDATA%\lithe` 配置和自建临时仓库
+`lithe-cua-tag29-20261231`（`main` `93a99bb`，含一次提交 `tagfile.txt`；
+本地另有轻量标签 `v-local-29=93a99bb`，附注标签 `v-shared-29=90581c1`；
+两个自建裸库 `origin`、`backup` 都只有 `main` 与 `v-shared-29`）。本轮新增
+4 张 `real-cua9-tag-*.png`。界面操作均为窗口级无障碍 Invoke/SelectionItem/
+Toggle/ExpandCollapse，无系统输入；结果用 git CLI 核对。
+
+1. **本地标签删除**：点工具栏“标签”→“删除标签”TabItem，展开
+   `ant.Select` 的 ComboBox“需要移除的标签”，选项为默认空项、`v-local-29`
+   与 `v-shared-29`。未选时危险按钮“删除标签”禁用并显示
+   “请选择要删除的标签”；复选框“从全部远端删除标签”未勾，说明为
+   “将依次从这些远端删除标签：backup、origin”。SelectionItem.Select
+   `v-local-29` 后按钮启用、复选框仍未勾（`real-cua9-tag-local-ready.png`）。
+   Invoke 后 toast“已删除标签 v-local-29”，对话框关闭，侧栏只余
+   `v-shared-29`（`real-cua9-tag-local-deleted.png`）。CLI 确认本地
+   `git tag --list` 仅 `v-shared-29`、本地 show-ref 已无 `v-local-29`；
+   `origin` 与 `backup` 两个裸库仍都有 `main` 与 `v-shared-29`。这说明未勾
+   远端选项时只删除了本地标签。
+2. **从全部远端删除共享标签**：重新打开“标签”→“删除标签”，下拉只剩空
+   默认项与 `v-shared-29`（`v-local-29` 不再列出）。选 `v-shared-29` 并勾选
+   “从全部远端删除标签”，说明仍为“将依次从这些远端删除标签：backup、origin”，
+   危险按钮启用（`real-cua9-tag-shared-ready.png`）。Invoke 后 toast
+   “已删除标签 v-shared-29”，侧栏“没有标签”，History 徽标中的
+   `v-shared-29` 消失（`real-cua9-tag-shared-deleted.png`）。CLI：
+   `git tag --list` 为空；本地 show-ref 无任何 tag，只余 `main`、
+   `backup/main`、`origin/main`；`origin.git` 与 `backup.git` 的 show-ref
+   都只剩 `refs/heads/main`；三处 `for-each-ref refs/tags` 均为空。真实走了
+   本地删除与两个远端的 `push --delete` 删除标签路径。
+3. **边界**：远端仅为 `%TEMP%` 下的本地裸库路径，不含真实网络、凭据或
+   远端服务；本轮验证删除成功路径，没有在真机覆盖远端删除失败后的内联
+   错误/部分完成重试（已有测试覆盖）。History 上下文“重置到该提交…”
+   Soft/Mixed/Hard 三模式仍未真机验证；§6.2 的真机滚动帧、冷启动首帧、
+   断网/取消、2k 文件期间真实滚动、监听风暴或启动系统亮暗切换仍未完成。
+   任务 11 步骤 1/4 与 M1 退出标准仍未完成。走查结束通过窗口关闭动作关闭
+   自建 Lithe，确认窗口列表为空、无 Lithe 进程，删除自建配置目录与临时
+   仓库/裸库，仅保留 4 张截图与文档；未改生产代码。
+4. **完整回归与审核**：`go test ./...`（`-json -count=1 -timeout 30m`）
+   首跑 PASS **702.342s**、0 fail、0 DATA RACE。独立只读审核 4 md + 4 PNG
+   无阻断：四图与 `ui_dialog_tag.go`、`gitops_parity.go` 的文案及
+   `push --delete refs/tags/…` 路径一致，CLI 状态与九批计数/尺寸一致；未选
+   时按钮 disabled 与 CLI refs 结果由 UIA/CLI 叙述和源码支撑，未声称截图
+   本身包含它们。§6.2 未勾。
+
 ## 最终独立审核记录（2026-12-30）
 
 任务 11 后由未参与实现的审核者按目标/文档/完整 diff 独立复核，发现的问题
@@ -469,7 +519,7 @@ Search 作者列换行）均已修复并复核关闭；审核确认无阻断。�
 
 ## 仍缺的真机人工项
 
-见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-31 共完成八次真实
+见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-31 共完成九次真实
 窗口局部走查：第一轮（`889fbd3`；打开临时仓库 → 文件状态/选中 diff →
 暂存 → 提交 → History 详情 → Search → 创建并检出分支）；第二轮
 （`ce0496b`；hunk 丢弃、stash 创建/只读详情、annotated tag、rebase 冲突
@@ -481,12 +531,12 @@ Feature/Release/Hotfix 全流程）；第六轮（`70f7de8` 构建及 stale 文�
 重建；Force with-lease 成功、远端再推进后的 stale 拒绝与文案修复）；第七轮
 （13:32 构建；10k 仓库 20 MiB 二进制降级与 30 s 空闲 CPU 局部证据）；
 第八轮（`7a89343` 构建；远端管理添加/移除 backup、未合并分支拒绝与强制
-删除、远端分支删除）。先前权限
+删除、远端分支删除）；第九轮（`adf5fb1` 构建；本地标签删除、从全部远端
+删除附注标签）。先前权限
 桥超时的记录保留。
 
-**仍未完成**：History 上下文菜单“重置到该提交…”的 Soft/Mixed/Hard 三模式、
-标签删除（“标签”对话框有“删除标签”页签，仍未真机验证）等未覆盖的
-真机操作，以及真机滚动帧、冷启动到首帧、断网/取消、2k 文件暂存期间滚动
+**仍未完成**：History 上下文菜单“重置到该提交…”的 Soft/Mixed/Hard 三模式
+等未覆盖的真机操作，以及真机滚动帧、冷启动到首帧、断网/取消、2k 文件暂存期间滚动
 切换、监听风暴、跨平台监听、启动时系统亮暗切换。第七轮已测 30 s 空闲 CPU
 0% 并看到 20 MiB 二进制降级文案，但未测 1 帧内提示上限/内存时序，整项仍未
 完整验收。`docs/performance.md` §6.2 与 M1 退出标准因此仍未达成，任务 11
