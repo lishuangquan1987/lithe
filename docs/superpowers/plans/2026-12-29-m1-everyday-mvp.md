@@ -3030,3 +3030,60 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   本轮未取得clean Windows full，不写PASS；同代码ba805f9已有round30
   clean full656.979s与CI run52三平台success，提交后由新CI整轮验证。
   独立审核确认方法/数字/表格修正无阻断，并同意该无clean-full口径。
+
+### 9.25 History 提交文本右键修复与真机“重置到该提交”三模式（2026-12-31 续）
+
+- **起点**：HEAD `5435857`。此前多轮 CUA 只看到主窗口的“系统”菜单项，认为 History
+  右键菜单不可达；本轮先只读检查 `ui_history.go` 的 `row.ContextMenu` 与
+  MyGo `Text` 可选中文本的 `EditItems` 菜单挂载。
+- **诊断（临时、未提交）**：把 `ui_shell.go` 的窗口全局临时设为
+  `SetMenuPresentation(ui.PopoverMenus)` 后重构建，CUA 真窗口右键提交主题文本
+  出现的是文本自带的 `Copy`（disabled）/`Select All` 菜单，不是 History 菜单；
+  右键行顶部 padding 则出现含 10 项的完整 History 菜单。逐 y 扫描确认 CUA 窗口
+  `click` 相对截图有偏移（y=245/255 命中 reset B，y=265–285 命中 reset A，
+  y≥295 命中 A 的文本菜单）。撤掉全局临时设置，改做窄修。
+- **修复**：`ui_history.go` 普通提交行 `row.ContextMenu(...)` →
+  `row.PopoverMenu(...)`（窗口内绘制、主题/键盘/辅助技术可读）；行内
+  Subject、相对时间、作者、短哈希、未提交文件数及 decoration `ant.Tag` 加
+  `.Unselectable()`，避免文本的 Copy / Select All 菜单抢占行菜单。其它菜单
+  未改。`docs/interactions.md` §5.3 补充该行为。
+- **测试（红→绿）**：新增默认
+  `ui_history_test.go::TestHistoryRightClickOnSubjectTextOpensRowMenu`：用真实
+  `a.view` Tester 在 `Second change` 文本中心 `RightClickAt`；修复前失败（没有
+  History 菜单），修复后 PASS（有“重置到该提交…”且无 Select All）。
+  审核后补强：右键已选中 B、Escape 关闭菜单、左键主题仍选 B、KeyUp→hashA、
+  KeyDown→hashB，再次右键仍为 History 行菜单（防 Unselectable 破坏选择）。同时
+  `ui_history_test.go` 的 History 菜单断言从系统菜单 API（`tt.Menu`/
+  `tt.SystemMenu`/`ChooseMenuItem`/`CloseMenu`）改成 drawn menu：
+  `AccessByRole(ui.RoleMenuItem, …)` 检查条目与 disabled、
+  `tt.Click(标签)` 选择、`tt.Key(0, ui.KeyEscape)` 关闭；busy 与 meta 变更后
+  仍验证点击会重校验、不会打开写确认。全量 `TestHistory*` PASS 1.627s；
+  `git diff --check`、`gofmt -l .`、`go tool mygo vet .` 通过。
+- **最终构建/真机**：修复后 `go tool mygo build` exit0，`Lithe.exe`
+  19,348,480 B、mtime 2026-12-31 04:34:35，`go version -m` 为
+  `vcs.revision=5435857…`、`vcs.modified=true`（含未提交修复）。CUA 真窗口
+  1334×867，隔离 `%APPDATA%\lithe` 与自建仓库 `lithe-cua-reset32-20261231`：
+  A `8cbe31a`、B `061ccac`、C `004e4f4`，初始 main=C 干净。
+- **结果（git CLI 核对）**：右键 B 行/其主题文本打开完整 History 菜单并选中 B，
+  修复前 A 主题文本的 Copy / Select All 不再出现。Mixed（默认）→ HEAD
+  `061ccac`、status ` M app.txt`/`?? c.txt`、cached 空、app.txt=C；
+  Soft→HEAD `061ccac`、status `M  app.txt`/`A  c.txt`、cached 两文件、
+  app.txt=C；Hard→警告+未勾时“重置”disabled→Toggle 勾选后启用→HEAD
+  `061ccac`、status 空、app.txt=B、c.txt 不存在。各轮前 CLI `reset --hard`
+  回 C 并等监听刷新。新增 8 张 `real-cua10-reset-*.png`（menu、mixed dialog/
+  done、soft dialog/done、hard dialog/ack/done）。全窗口级无障碍操作、无系统
+  输入；结束后停止自建 Lithe，删除临时仓库与 `%APPDATA%\lithe`，无残留。
+- **边界**：本机临时仓库无远端/网络；三轮都从干净 C 开始，Hard 未制造未提交
+  改动去验证“丢弃”结果，未真机覆盖失败/取消路径（已有测试覆盖）。§6.2 整张、
+  任务 11 步骤 1/4 与 M1 退出标准仍未完成。
+- **完整回归**：扩展断言后的最终一轮全量首跑 `go test -json -count=1
+  -timeout 30m ./...` 685.531s exit1，仅 `TestDiffCacheUsedByLoader`
+  （gitdiff_test.go:541 `git commit -qm seed` fork/exec git.exe Access is
+  denied，无 DATA RACE）；隔离 `-count=3` PASS 11.123s（2.57/4.04/4.21）。
+  重试完整 `go test -json -count=1 -timeout 30m ./...` **PASS 729.680s、0 fail、
+  无 DATA RACE**（日志 `%TEMP%\lithe-full-after-reset-menu-final2-round32.json`；
+  扩展后的新回归测试在 full 中 PASS 0.08s）。另
+  `go test -race -run 'TestHistory' -count=1` PASS 4.868s 无 DATA RACE；
+  vet/gofmt/diff-check 已过。独立只读审核确认无阻断；其审查建议中新增的
+  左键/键盘选择断言、Hard UIA disabled 说明与“已提交 Go 代码同 ba805f9”
+  措辞均已处理并复核无新阻断。

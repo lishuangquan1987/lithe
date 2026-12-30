@@ -2,7 +2,7 @@
 
 本目录是任务 11 新增的最终视图示意图（2026-12-30）。10 张亮/暗 PNG 由
 `TestWriteParityScreenshots` 在 **`ui.NewTester`（1080×700）** 中根据固定
-临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附九批真机窗口
+临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附十批真机窗口
 图：5 张 `real-cua-*.png` 来自 `889fbd3` 构建（1334×867），12 张
 `real-cua2-*.png` 来自 `ce0496b` 构建（1066×693），13 张
 `real-cua3-*.png` 来自 `ad24f9b` 构建、本次 merge 冲突错误文案修复构建及
@@ -13,7 +13,10 @@
 2026-12-30 13:32:44 构建（1334×867；10k 仓库 20 MiB 二进制降级与 30 s
 空闲 CPU 局部证据），5 张 `real-cua8-*.png` 来自 `7a89343` 干净构建
 （1334×867；远端管理与分支删除局部证据），4 张 `real-cua9-tag-*.png` 来自
-`adf5fb1` 干净构建（1334×867；标签删除局部证据）。它们是 2026-12-30 至 12-31 在本机 Windows 上
+`adf5fb1` 干净构建（1334×867；标签删除局部证据），8 张
+`real-cua10-reset-*.png` 来自 `5435857` 加本轮未提交 History 右键修复的
+构建（1334×867，`vcs.modified=true`；提交文本右键与重置三模式局部证据）。
+它们是 2026-12-30 至 12-31 在本机 Windows 上
 通过 CUA 打开真实 `Lithe.exe`、操作自建临时验收仓库时截取的，均不是合成
 截图。它们只覆盖下文的局部走查，不替代 `docs/performance.md` §6.2 的完整
 真机性能/人工验收，也不覆盖 `docs/acceptance/m1/manual-status.md` 记录的
@@ -50,7 +53,7 @@ $env:LITHE_WRITE_PARITY_SCREENSHOTS='1'; go test -run '^TestWriteParityScreensho
 5 个视图 × 亮/暗 = 10 张图。夹具里的作者、时间、路径、提交信息与差异是
 测试数据，不代表真实用户仓库；Search 图是已加载范围结果，不是 AllHistory
 搜索截图。上表 10 张 tester 图没有单独覆盖 Pull、Merge、GitFlow、Remote、
-Settings、Stash、Tag 等对话框。后文九批真实 CUA 走查不是这些 tester 图
+Settings、Stash、Tag 等对话框。后文十批真实 CUA 走查不是这些 tester 图
 的覆盖范围，也没有真机滚动帧、冷启动、内存/CPU 或系统外观切换的完整
 证据。
 
@@ -501,6 +504,56 @@ Toggle/ExpandCollapse，无系统输入；结果用 git CLI 核对。
    时按钮 disabled 与 CLI refs 结果由 UIA/CLI 叙述和源码支撑，未声称截图
    本身包含它们。§6.2 未勾。
 
+## 第十次真实 CUA 局部走查（2026-12-31：History 提交文本右键与“重置到该提交” Soft/Mixed/Hard）
+
+在 HEAD `54358570ad477b8d24190bfa3e191355774f29e9`（已提交 Go 代码同 `ba805f9`）
+上修复后再 `go tool mygo build`（exit 0；`Lithe.exe` 19,348,480 B、mtime
+2026-12-31 04:34:35；`vcs.revision=5435857…`、`vcs.modified=true`，包含
+本轮未提交修复），通过 CUA 打开真机窗口 1334×867。使用启动前不存在的隔离
+`%APPDATA%\lithe` 与自建临时仓库 `lithe-cua-reset32-20261231`：A `8cbe31a`
+`reset A`、B `061ccac` `reset B`、C `004e4f4` `reset C`（main=C，初始干净）。
+界面操作全为窗口级无障碍 Invoke/SelectionItem/Toggle，无系统输入；结果用
+git CLI 核对。新增 8 张 `real-cua10-reset-*.png`。
+
+本轮先确认了此前真机无法到达重置对话框的两个原因：CUA 窗口 `click` 与截图
+位置存在固定偏移，以及 History 行内可选中文本自带的 `Copy`/`Select All`
+菜单抢占右键。正式修复在 `ui_history.go`：普通提交行菜单由 `ContextMenu`
+改为窗口内绘制的 `PopoverMenu`，行内 Subject/时间/作者/短哈希/未提交文件数
+及 decoration 标签设为 `Unselectable()`。新测试
+`TestHistoryRightClickOnSubjectTextOpensRowMenu` 修补前失败、修复后通过；
+`ui_history_test.go` 的菜单断言改成 drawn menu 的 `HasText`/`Click`/
+`AccessByRole`，`docs/interactions.md` §5.3 同步。其它菜单未改。
+
+1. **菜单**：右键 reset B 行（含其提交主题文本）打开完整 History 菜单并先
+   选中 B（`real-cua10-reset-menu.png`）；修复后在 reset A 的主题文本上右键
+   也为 History 菜单而非 Copy / Select All。
+2. **Mixed**：默认选中 Mixed（`real-cua10-reset-dialog-mixed.png`），
+   Invoke“重置”→ toast“已重置到 061ccac”，History 出现“未提交的更改 2 个
+   文件”，main 行到 reset B（`real-cua10-reset-mixed-done.png`）。CLI：
+   HEAD `061ccac`；status ` M app.txt`、`?? c.txt`；cached diff 为空；
+   app.txt=`C`、c.txt 仍在。即 HEAD/index 到 B、工作区保留 C 改动。
+3. **Soft**：CLI `git reset --hard 004e4f4` 恢复 C 并等监听刷新，从 reset B
+   菜单进入对话框选 Soft，说明为“只移动当前分支的 HEAD，暂存区和工作区保持
+   不变。”（`real-cua10-reset-dialog-soft.png`）；执行后 toast 与 History
+   更新（`real-cua10-reset-soft-done.png`）。CLI：HEAD `061ccac`；status
+   `M  app.txt`、`A  c.txt`；cached diff 为两文件 2 insertions/1 deletion；
+   app.txt 仍 `C`，暂存区/工作区保留 C 改动。
+4. **Hard**：再次 CLI 恢复 C 并等刷新，选 Hard 后显示警告“Hard 会丢弃未提交
+   的更改，且无法恢复。”与未勾“我了解 Hard 会丢失未提交的更改”，此时
+   “重置”disabled（由 UIA 状态确认；`real-cua10-reset-dialog-hard.png`
+   的颜色不能判断 disabled）；Toggle 勾选后按钮
+   启用（`real-cua10-reset-hard-ack.png`）；执行后 toast、History 只余 main
+   reset B 与 reset A（`real-cua10-reset-hard-done.png`）。CLI：HEAD
+   `061ccac`、status 为空、app.txt=`B`、c.txt 不存在、仅 `app.txt`/`b.txt`。
+5. **边界**：全在 `%TEMP%` 本机临时仓库，无远端/网络；三轮都从干净 C 开始，
+   Hard 只验证警告/勾选门槛与成功重置，未制造未提交改动验证丢弃，也未真机
+   覆盖失败/取消路径（已有测试覆盖）。走查后停止本轮自建 Lithe、清理临时仓库
+   与自建 `%APPDATA%\lithe`，无残留进程。其它 §6.2 真机项与整张清单仍未完成。
+   扩展断言后全量首跑 685.531s exit1 仅 `TestDiffCacheUsedByLoader`
+   （Access is denied，无 DATA RACE），隔离 `-count=3` PASS 11.123s；重试
+   `go test ./...` PASS **729.680s**、0 fail、无 DATA RACE。独立审核无阻断；
+   建议已补强并复核无新阻断。
+
 ## 最终独立审核记录（2026-12-30）
 
 任务 11 后由未参与实现的审核者按目标/文档/完整 diff 独立复核，发现的问题
@@ -519,7 +572,7 @@ Search 作者列换行）均已修复并复核关闭；审核确认无阻断。�
 
 ## 仍缺的真机人工项
 
-见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-31 共完成九次真实
+见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-31 共完成十次真实
 窗口局部走查：第一轮（`889fbd3`；打开临时仓库 → 文件状态/选中 diff →
 暂存 → 提交 → History 详情 → Search → 创建并检出分支）；第二轮
 （`ce0496b`；hunk 丢弃、stash 创建/只读详情、annotated tag、rebase 冲突
@@ -532,11 +585,11 @@ Feature/Release/Hotfix 全流程）；第六轮（`70f7de8` 构建及 stale 文�
 （13:32 构建；10k 仓库 20 MiB 二进制降级与 30 s 空闲 CPU 局部证据）；
 第八轮（`7a89343` 构建；远端管理添加/移除 backup、未合并分支拒绝与强制
 删除、远端分支删除）；第九轮（`adf5fb1` 构建；本地标签删除、从全部远端
-删除附注标签）。先前权限
+删除附注标签）；第十轮（`5435857` 加 History 右键修复构建；提交文本右键、
+“重置到该提交”Soft/Mixed/Hard 三模式）。先前权限
 桥超时的记录保留。
 
-**仍未完成**：History 上下文菜单“重置到该提交…”的 Soft/Mixed/Hard 三模式
-等未覆盖的真机操作，以及真机滚动帧、冷启动到首帧、断网/取消、2k 文件暂存期间滚动
+**仍未完成**：其它未覆盖的真机操作，以及真机滚动帧、冷启动到首帧、断网/取消、2k 文件暂存期间滚动
 切换、监听风暴、跨平台监听、启动时系统亮暗切换。第七轮已测 30 s 空闲 CPU
 0% 并看到 20 MiB 二进制降级文案，但未测 1 帧内提示上限/内存时序，整项仍未
 完整验收。`docs/performance.md` §6.2 与 M1 退出标准因此仍未达成，任务 11

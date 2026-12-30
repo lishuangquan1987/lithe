@@ -737,4 +737,76 @@
   3/3 PASS）；⑤676.886s 仅 TestRemoteAddRemoveRealGit（remote list 输出含
   R6016），隔离 -count=3 PASS10.935s。**本轮未取得 clean Windows full**，
   不写 PASS；同代码 ba805f9 已有 round30 clean full656.979s 与 CI run52
-  三平台 success，提交文档后由新 CI 整轮验证。独立审核确认无阻断并同意该口径。
+ 三平台 success，提交文档后由新 CI 整轮验证。独立审核确认无阻断并同意该口径。
+
+## 2026-12-31 续：第十次 CUA 局部真机走查——History 提交文本右键与“重置到该提交” Soft/Mixed/Hard
+
+- **根因与修复**：在 HEAD `54358570ad477b8d24190bfa3e191355774f29e9`（已提交 Go 代码同
+  `ba805f9`）上复核 CUA 右键时发现，`ui.List` 的 History 行菜单是系统菜单，
+  此前无法从窗口树观察；临时把窗口全局改为 `PopoverMenus` 作诊断（后来撤销，
+  未提交）后，右键提交主题文本弹出的是可选中文本自带的
+  `Copy`（禁用）/`Select All` 菜单，而不是 History 行菜单。逐 y 扫描确认
+  CUA 窗口 `click` 与截图所见位置存在偏移：截图 y=245/255 命中 reset B 行、
+  y=265–285 命中 reset A 行、y≥295 命中 A 的文本菜单。**正式修复**：
+  `ui_history.go` 把普通提交行的菜单由 `ContextMenu` 改为 `PopoverMenu`
+  （窗口内绘制，主题/键盘/辅助技术可读取），并把行内 Subject、相对时间、
+  作者、短哈希、未提交文件数及 decoration `ant.Tag` 全部设为 `Unselectable()`，
+  使行菜单成为最内层菜单。修补前新增的回归测试
+  `TestHistoryRightClickOnSubjectTextOpensRowMenu` 失败（右键主题文本无
+  History 菜单），修复后通过；`ui_history_test.go` 中 History 菜单断言也从
+  系统菜单 API 改为 drawn menu 的 `HasText`/`Click`/`AccessByRole`
+  （`ui.RoleMenuItem`），并保留 busy 与过期状态下“点击后重新校验不执行”的
+  覆盖。其它菜单未改，`docs/interactions.md` §5.3 补充该行为。
+- **构建与场景**：修复后 `go tool mygo build` 成功（exit 0），`Lithe.exe`
+  19,348,480 B、mtime 2026-12-31 04:34:35，`go version -m` 为
+  `vcs.revision=54358570…`、`vcs.modified=true`（包含未提交修复；提交后由
+  clean 构建/新 CI 复核）。CUA 打开真机窗口 1334×867，使用启动前不存在的
+  隔离 `%APPDATA%\lithe` 配置与自建临时仓库 `lithe-cua-reset32-20261231`：
+  A `8cbe31a`（`reset A`，app.txt=A）、B `061ccac`（`reset B`，app.txt=B 并
+  新增 b.txt）、C `004e4f4`（`reset C`，app.txt=C 并新增 c.txt），初始
+  `main=C` 且工作树干净。界面操作均为窗口级无障碍 Invoke/SelectionItem/
+  Toggle，无系统输入；结果另用 git CLI 核对。
+- **提交行菜单**：右键 reset B 行（含逐 y 扫描确认命中 B）选中 B 并打开
+  完整 History 菜单（检出/创建分支/创建标签/合并/变基/拣选/回退/
+  “重置到该提交…”/复制哈希/复制提交信息）；修复后在 reset A 的提交主题
+  文本上右键也打开该 History 菜单，不再出现 Copy / Select All
+  （`real-cua10-reset-menu.png`）。
+- **Mixed**：对话框默认选中 Mixed（`real-cua10-reset-dialog-mixed.png`）；
+  Invoke“重置”→ toast“已重置到 061ccac”、对话框关闭，History 顶部出现
+  “未提交的更改 2 个文件”、main 行变成 `reset B`
+  （`real-cua10-reset-mixed-done.png`）。CLI：HEAD `061ccac`；
+  `git status --porcelain` 为 ` M app.txt`、`?? c.txt`；`git diff --cached`
+  为空；app.txt 内容 `C`、c.txt 仍存在。即 HEAD/index 到 B、工作区保留 C 的改动。
+- **Soft**：用 CLI `git reset --hard 004e4f4` 恢复到 C 并等监听自动刷新后，
+  从 reset B 行菜单再次进入对话框，SelectionItem.Select `Soft`，说明变为
+  “Soft：只移动当前分支的 HEAD，暂存区和工作区保持不变。”
+  （`real-cua10-reset-dialog-soft.png`）；Invoke“重置”→ toast“已重置到
+  061ccac”（`real-cua10-reset-soft-done.png`）。CLI：HEAD `061ccac`；
+  `git status --porcelain` 为 `M  app.txt`、`A  c.txt`；
+  `git diff --cached --stat` 为两文件 2 insertions/1 deletion；app.txt 仍为 `C`。
+- **Hard**：CLI 恢复 C 并等刷新；从 reset B 行菜单进入对话框后选 `Hard`，
+  说明为“Hard：移动 HEAD，重置暂存区和工作区；未提交的更改会丢失且无法恢复。”，
+  显示警告“Hard 会丢弃未提交的更改，且无法恢复。”与未勾复选框“我了解 Hard
+  会丢失未提交的更改”，此时“重置”按钮 disabled（由无障碍 UIA 状态确认；
+  `real-cua10-reset-dialog-hard.png` 的颜色本身不能判断 disabled）；
+  Toggle 勾选后复选框=true、按钮启用
+  （`real-cua10-reset-hard-ack.png`）；Invoke“重置”→ toast“已重置到
+  061ccac”，History 只余 main `reset B` 与 `reset A`
+  （`real-cua10-reset-hard-done.png`）。CLI：HEAD `061ccac`、
+  `git status --porcelain` 为空、app.txt 内容 `B`、c.txt 不存在、工作树仅
+  `app.txt`/`b.txt`。
+- **边界**：仓库/操作全在本机临时目录，无远端/网络；三轮都从干净 C 开始，
+  Hard 只验证了警告与勾选门槛以及成功重置，未制造未提交更改去验证被丢弃的
+  场景（已有测试覆盖），也未真机覆盖失败/取消路径。新 CUA 8 张
+  `real-cua10-reset-*.png` 见 `docs/acceptance/parity/README.md`。走查后仅
+  停止本轮自建 Lithe 进程并按路径核对，删除临时仓库与自建 `%APPDATA%\lithe`
+  （无残留 Lithe 进程）；§6.2 整张、任务 11 步骤 1/4 与 M1 退出标准仍未完成。
+- **完整回归与审核**：扩展断言后全量首跑 685.531s exit1，仅
+  `TestDiffCacheUsedByLoader`（gitdiff_test.go:541 `git commit -qm seed`
+  fork/exec git.exe Access is denied，无 DATA RACE）；隔离 `-count=3`
+  PASS 11.123s（2.57/4.04/4.21）。重试完整 `go test -json -count=1
+  -timeout 30m ./...` **PASS 729.680s、0 fail、无 DATA RACE**（扩展后的新
+  回归测试在 full 中 PASS 0.08s）；`go test -race -run 'TestHistory'
+  -count=1` PASS 4.868s 无 DATA RACE。独立只读审核确认无阻断；建议补强的
+  左键/键盘选择断言、Hard UIA disabled 说明及代码版本措辞已处理并复核
+  无新阻断。§6.2 整张仍未勾。
