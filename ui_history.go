@@ -524,7 +524,10 @@ func historyRow(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel], r CommitR
 		}
 	})
 	if !r.Uncommitted {
-		row.ContextMenu(func(m *ui.Menu) {
+		// A drawn menu is readable to assistive technology and keeps the
+		// theme; the texts in the row are unselectable so their own
+		// Copy / Select All menu cannot take this right-click.
+		row.PopoverMenu(func(m *ui.Menu) {
 			// Selecting in the menu builder makes the right-clicked row the
 			// active one even when the pointer went to a text child.
 			if a.selectedCommit.Peek() != r.Hash {
@@ -545,34 +548,34 @@ func historyRow(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel], r CommitR
 			switch d.Kind {
 			case DecLocalBranch:
 				if d.Current {
-					ant.Tag(d.Name, ant.TagPrimary())
+					ant.Tag(d.Name, ant.TagPrimary()).Unselectable()
 				} else {
-					ant.Tag(d.Name, ant.TagCyan())
+					ant.Tag(d.Name, ant.TagCyan()).Unselectable()
 				}
 			case DecRemoteBranch:
-				ant.Tag(d.Name)
+				ant.Tag(d.Name).Unselectable()
 			case DecTag:
-				ant.Tag(d.Name, ant.TagGold())
+				ant.Tag(d.Name, ant.TagGold()).Unselectable()
 			default:
-				ant.Tag(d.Name)
+				ant.Tag(d.Name).Unselectable()
 			}
 		}
 		if more > 0 {
-			ant.Tag(fmt.Sprintf("+%d", more)).Tooltip(decorationsTooltip(r.Commit))
+			ant.Tag(fmt.Sprintf("+%d", more)).Tooltip(decorationsTooltip(r.Commit)).Unselectable()
 		}
-		ui.Text(r.Subject).Style(s.FontSize(13), s.TextColor(t.Text), s.Grow(1), s.SingleLine(true)).Tooltip(r.Subject)
+		ui.Text(r.Subject).Style(s.FontSize(13), s.TextColor(t.Text), s.Grow(1), s.SingleLine(true)).Tooltip(r.Subject).Unselectable()
 		if r.Uncommitted {
 			ui.Text(fmt.Sprintf("%d 个文件", len(meta.Peek().Changes))).Style(
 				s.FontSize(12), s.TextColor(t.TextMuted), s.Shrink(0),
-			)
+			).Unselectable()
 		}
 		ui.Text(historyRelativeTime(time.Now(), r.CommitTime)).Style(
 			s.Width(110), s.Shrink(0), s.FontSize(12), s.TextColor(t.TextMuted),
-		).Tooltip(r.CommitTime.In(time.Local).Format("2006-01-02 15:04"))
-		ui.Text(r.AuthorName).Style(s.Width(150), s.Shrink(0), s.FontSize(12), s.TextColor(t.TextMuted), s.SingleLine(true))
+		).Tooltip(r.CommitTime.In(time.Local).Format("2006-01-02 15:04")).Unselectable()
+		ui.Text(r.AuthorName).Style(s.Width(150), s.Shrink(0), s.FontSize(12), s.TextColor(t.TextMuted), s.SingleLine(true)).Unselectable()
 		if !r.Uncommitted {
 			ui.Text(r.ShortHash).Style(s.Width(80), s.Shrink(0), s.Font("monospace"), s.FontSize(12),
-				s.TextColor(t.TextMuted)).Tooltip(r.Hash)
+				s.TextColor(t.TextMuted)).Tooltip(r.Hash).Unselectable()
 		}
 	})
 }

@@ -547,32 +547,21 @@ func TestHistoryContextActions(t *testing.T) {
 	if a.selectedCommit.Peek() != hashB {
 		t.Fatalf("right-click did not select the row: %q", a.selectedCommit.Peek())
 	}
-	labels := tt.Menu()
-	if len(labels) == 0 {
-		t.Fatal("right-click opened no menu")
-	}
 	for _, want := range []string{
 		"检出此提交", "从此提交创建分支…", "为此提交创建标签…",
 		"合并到当前分支…", "将当前分支变基到所选提交…", "拣选提交…", "回退提交…",
 		"重置到该提交…", "复制哈希", "复制提交信息",
 	} {
-		found := false
-		for _, l := range labels {
-			if l == want {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Fatalf("menu missing %q: %v", want, labels)
+		if _, ok := tt.AccessByRole(ui.RoleMenuItem, want); !ok {
+			t.Fatalf("drawn History menu missing item %q", want)
 		}
 	}
-	if tt.SystemMenu() == nil {
-		t.Fatal("no system menu")
+	if tt.SystemMenu() != nil {
+		t.Fatal("History row opened a system menu; it should be drawn in the window")
 	}
 
 	// Copy actions use the right-clicked row, not the previously selected one.
-	if err := tt.ChooseMenuItem("复制哈希"); err != nil {
+	if err := tt.Click("复制哈希"); err != nil {
 		t.Fatalf("copy hash menu: %v", err)
 	}
 	if got := tt.Clipboard(); got != hashB {
@@ -581,7 +570,7 @@ func TestHistoryContextActions(t *testing.T) {
 	if err := tt.RightClick("Second change"); err != nil {
 		t.Fatalf("right-click again: %v", err)
 	}
-	if err := tt.ChooseMenuItem("复制提交信息"); err != nil {
+	if err := tt.Click("复制提交信息"); err != nil {
 		t.Fatalf("copy message menu: %v", err)
 	}
 	if got := tt.Clipboard(); got != "Second change" {
@@ -592,7 +581,7 @@ func TestHistoryContextActions(t *testing.T) {
 	if err := tt.RightClick("Second change"); err != nil {
 		t.Fatalf("right-click for branch: %v", err)
 	}
-	if err := tt.ChooseMenuItem("从此提交创建分支…"); err != nil {
+	if err := tt.Click("从此提交创建分支…"); err != nil {
 		t.Fatalf("create branch menu: %v", err)
 	}
 	b := a.dialogs().branch
@@ -609,7 +598,7 @@ func TestHistoryContextActions(t *testing.T) {
 	if err := tt.RightClick("Second change"); err != nil {
 		t.Fatalf("right-click for tag: %v", err)
 	}
-	if err := tt.ChooseMenuItem("为此提交创建标签…"); err != nil {
+	if err := tt.Click("为此提交创建标签…"); err != nil {
 		t.Fatalf("tag menu: %v", err)
 	}
 	tag := a.dialogs().tag
@@ -645,7 +634,7 @@ func TestHistoryContextActions(t *testing.T) {
 		if err := tt.RightClick("Second change"); err != nil {
 			t.Fatalf("right-click for %s: %v", dc.label, err)
 		}
-		if err := tt.ChooseMenuItem(dc.label); err != nil {
+		if err := tt.Click(dc.label); err != nil {
 			t.Fatalf("choose %s: %v", dc.label, err)
 		}
 		if !dc.open() || dc.rev() != hashB {
@@ -667,7 +656,7 @@ func TestHistoryContextActions(t *testing.T) {
 	if err := tt.RightClick("Second change"); err != nil {
 		t.Fatalf("right-click for reset modes: %v", err)
 	}
-	if err := tt.ChooseMenuItem("重置到该提交…"); err != nil {
+	if err := tt.Click("重置到该提交…"); err != nil {
 		t.Fatalf("open reset dialog: %v", err)
 	}
 	if a.dialogs().reset.mode.Peek() != "mixed" {
@@ -703,30 +692,24 @@ func TestHistoryContextActions(t *testing.T) {
 	if err := tt.RightClick("Second change"); err != nil {
 		t.Fatalf("right-click while busy: %v", err)
 	}
-	sm := tt.SystemMenu()
-	if sm == nil {
-		t.Fatal("busy menu missing")
+	for _, want := range []string{
+		"检出此提交", "合并到当前分支…", "将当前分支变基到所选提交…", "拣选提交…", "回退提交…", "重置到该提交…",
+	} {
+		if info, ok := tt.AccessByRole(ui.RoleMenuItem, want); !ok || !info.Disabled {
+			t.Fatalf("busy drawn menu item %q should be disabled: ok=%v info=%+v", want, ok, info)
+		}
 	}
-	for _, it := range sm.Items {
-		switch it.Label {
-		case "检出此提交", "合并到当前分支…", "将当前分支变基到所选提交…", "拣选提交…", "回退提交…", "重置到该提交…":
-			if it.Enabled {
-				t.Fatalf("busy menu item %q is enabled", it.Label)
-			}
-		case "复制哈希", "复制提交信息":
-			if !it.Enabled {
-				t.Fatalf("copy item %q disabled while busy", it.Label)
-			}
+	for _, want := range []string{"复制哈希", "复制提交信息"} {
+		if info, ok := tt.AccessByRole(ui.RoleMenuItem, want); !ok || info.Disabled {
+			t.Fatalf("copy drawn menu item %q should stay enabled: ok=%v info=%+v", want, ok, info)
 		}
 	}
 	beforeDialog := a.dialogs().historyCheckout.open.Peek()
-	if err := tt.ChooseMenuItem("检出此提交"); err == nil {
-		t.Fatal("choosing a disabled menu item succeeded")
-	}
+	_ = tt.Click("检出此提交")
 	if a.dialogs().historyCheckout.open.Peek() != beforeDialog || a.busyCount.Peek() != 1 {
 		t.Fatal("disabled menu item started an action")
 	}
-	tt.CloseMenu()
+	tt.Key(0, ui.KeyEscape)
 	a.busyCount.Set(0)
 	tt.Frame()
 
@@ -851,7 +834,7 @@ func TestHistoryDialogTagSubmitAndValidation(t *testing.T) {
 		if err := tt.RightClick("Second change"); err != nil {
 			t.Fatalf("right-click for tag: %v", err)
 		}
-		if err := tt.ChooseMenuItem("为此提交创建标签…"); err != nil {
+		if err := tt.Click("为此提交创建标签…"); err != nil {
 			t.Fatalf("tag menu: %v", err)
 		}
 		waitTesterUntil(t, tt, "tag dialog open", func() bool { return a.dialogs().tag.open.Peek() })
@@ -999,7 +982,7 @@ func TestHistoryDialogResetSubmitSoftAndHard(t *testing.T) {
 		if err := tt.RightClick(subject); err != nil {
 			t.Fatalf("right-click for reset: %v", err)
 		}
-		if err := tt.ChooseMenuItem("重置到该提交…"); err != nil {
+		if err := tt.Click("重置到该提交…"); err != nil {
 			t.Fatalf("reset menu: %v", err)
 		}
 		waitTesterUntil(t, tt, "reset dialog open", func() bool { return a.dialogs().reset.open.Peek() })
@@ -1104,7 +1087,7 @@ func TestHistoryMenuActionRechecksLatestState(t *testing.T) {
 	// current busy state when chosen, and do nothing.
 	a.busyCount.Set(1)
 	tt.Frame()
-	if err := tt.ChooseMenuItem("合并到当前分支…"); err != nil {
+	if err := tt.Click("合并到当前分支…"); err != nil {
 		t.Fatalf("choose stale merge item: %v", err)
 	}
 	if a.dialogs().merge.open.Peek() {
@@ -1113,7 +1096,9 @@ func TestHistoryMenuActionRechecksLatestState(t *testing.T) {
 	if a.busyCount.Peek() != 1 {
 		t.Fatal("stale merge item unexpectedly cleared busy")
 	}
-	tt.CloseMenu()
+	if tt.HasText("合并到当前分支…") {
+		t.Fatal("drawn merge menu stayed open after choosing a stale item")
+	}
 	a.busyCount.Set(0)
 	tt.Frame()
 
@@ -1121,7 +1106,7 @@ func TestHistoryMenuActionRechecksLatestState(t *testing.T) {
 	if err := tt.RightClick("Second change"); err != nil {
 		t.Fatalf("right-click after busy: %v", err)
 	}
-	if err := tt.ChooseMenuItem("合并到当前分支…"); err != nil {
+	if err := tt.Click("合并到当前分支…"); err != nil {
 		t.Fatalf("choose merge after busy: %v", err)
 	}
 	if !a.dialogs().merge.open.Peek() {
@@ -1141,18 +1126,22 @@ func TestHistoryMenuActionRechecksLatestState(t *testing.T) {
 	waitTesterUntil(t, tt, "ops banner after meta refresh", func() bool {
 		return tt.HasText("合并进行中")
 	})
-	if tt.SystemMenu() == nil {
-		t.Fatal("menu closed after meta refresh; cannot exercise stale Ops menu")
-	}
-	if err := tt.ChooseMenuItem("合并到当前分支…"); err != nil {
-		if !strings.Contains(err.Error(), "disabled") {
-			t.Fatalf("choose stale merge after Ops change: %v", err)
+	if tt.HasText("合并到当前分支…") {
+		// The drawn menu may still be up from before the refresh; choosing
+		// it must re-check the new meta and do nothing.
+		_ = tt.Click("合并到当前分支…")
+		if a.dialogs().merge.open.Peek() {
+			t.Fatal("stale merge item opened a confirmation after Ops started")
 		}
+	} else {
+		if err := tt.RightClick("Second change"); err != nil {
+			t.Fatalf("right-click after Ops change: %v", err)
+		}
+		if info, ok := tt.AccessByRole(ui.RoleMenuItem, "合并到当前分支…"); !ok || !info.Disabled {
+			t.Fatalf("merge item should be disabled while an operation is in progress: ok=%v info=%+v", ok, info)
+		}
+		tt.Key(0, ui.KeyEscape)
 	}
-	if a.dialogs().merge.open.Peek() {
-		t.Fatal("stale merge item opened a confirmation after Ops started")
-	}
-	tt.CloseMenu()
 
 	// Also verify the pure table treats an in-progress operation as a write
 	// blocker for a menu that was already open.
@@ -1292,4 +1281,87 @@ func TestHistoryRapidFiveSelectionShowsOnlyFinalDetail(t *testing.T) {
 	if a.selectedDetFile.Peek() != files[len(files)-1] {
 		t.Fatalf("selected detail file = %q, want final %q", a.selectedDetFile.Peek(), files[len(files)-1])
 	}
+}
+
+// The commit row's own menu must win over the selectable text inside it:
+// right-clicking the subject has to open the History menu rather than the
+// text's Copy / Select All menu.
+func TestHistoryRightClickOnSubjectTextOpensRowMenu(t *testing.T) {
+	meta := shellTestMeta()
+	hashA := strings.Repeat("a", 40)
+	hashB := strings.Repeat("b", 40)
+	raw := []Commit{
+		{
+			Hash: hashA, ShortHash: "aaaaaaa", Subject: "First change",
+			AuthorName: "Ada", AuthorEmail: "ada@example.invalid",
+			Body: "First body", Parents: []string{hashB},
+		},
+		{Hash: hashB, ShortHash: "bbbbbbb", Subject: "Second change", AuthorName: "Grace"},
+	}
+	rows, maxLanes := layoutGraph(raw)
+	a, _ := newViewTestApp(appTestConfig())
+	a.repoInfo.Set(meta.Repo)
+	a.repoPath.Set(meta.Repo.Root)
+	a.repoGen.Set(1)
+	a.hooks.loadMeta = func(context.Context, *gitRunner, RepoInfo) (Meta, error) { return meta, nil }
+	a.hooks.loadHistory = func(_ context.Context, _ *gitRunner, _ RepoInfo, q HistoryQuery, limit, gen int) (LogModel, error) {
+		return LogModel{RepoGen: gen, Query: q, Limit: limit, Commits: rows, MaxLanes: maxLanes}, nil
+	}
+	a.hooks.loadCommitDetail = func(_ context.Context, _ *gitRunner, _ RepoInfo, c Commit) (CommitDetail, error) {
+		return CommitDetail{Hash: c.Hash, Files: []FileChange{{Status: 'M', Path: "main.go"}}}, nil
+	}
+	a.hooks.loadFileDiff = func(_ context.Context, _ *gitRunner, _ RepoInfo, req DiffRequest, _, _ int, _ *diffCache) (FileDiff, error) {
+		return FileDiff{Key: diffKeyFor(req), Kind: DiffText, Old: "old\n", New: "new\n"}, nil
+	}
+	a.scheduler.Switch(1)
+	a.scheduler.Complete(1)
+	tt := ui.NewTester(a.view, 1280, 760)
+	t.Cleanup(tt.Close)
+	waitTesterUntil(t, tt, "repository loaded", func() bool { return a.sidebarPick.Peek() != "" })
+	a.setSidebarPick(meta, sidebarRow{Key: "history", Kind: sideWorkspace})
+	waitTesterUntil(t, tt, "history rows", func() bool { return tt.HasText("Second change") })
+
+	rect, ok := tt.Find("Second change")
+	if !ok {
+		t.Fatal("subject text not found")
+	}
+	tt.RightClickAt(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
+	if !tt.HasText("重置到该提交…") {
+		t.Fatalf("right-click on commit subject opened no History menu; texts=%q", tt.Texts())
+	}
+	if tt.HasText("Select All") {
+		t.Fatalf("right-click on commit subject opened the text menu: %q", tt.Texts())
+	}
+	if a.selectedCommit.Peek() != hashB {
+		t.Fatalf("right-click on commit subject selected %q, want %q", a.selectedCommit.Peek(), hashB)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if tt.HasText("重置到该提交…") {
+		t.Fatal("Escape did not close the drawn History menu")
+	}
+
+	// Unselectable text must still let the row take clicks and the history
+	// list take the arrow keys.
+	point := ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2}
+	tt.ClickAt(point)
+	tt.Frame()
+	if a.selectedCommit.Peek() != hashB {
+		t.Fatalf("left-click on commit subject selected %q, want %q", a.selectedCommit.Peek(), hashB)
+	}
+	tt.Key(0, ui.KeyUp)
+	tt.Frame()
+	if a.selectedCommit.Peek() != hashA {
+		t.Fatalf("Up after clicking the subject selected %q, want %q", a.selectedCommit.Peek(), hashA)
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if a.selectedCommit.Peek() != hashB {
+		t.Fatalf("Down after Up selected %q, want %q", a.selectedCommit.Peek(), hashB)
+	}
+	tt.RightClickAt(point)
+	if !tt.HasText("重置到该提交…") || tt.HasText("Select All") {
+		t.Fatalf("after keyboard selection the subject right-click is not the row menu: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
 }
