@@ -74,3 +74,51 @@
   §6.2 的滚动帧、冷启动首帧、空闲 CPU、20 MB 二进制、断网/取消、2k 文件/
   监听风暴、跨平台监听和启动时系统亮暗切换仍未验证；§6.2 保持未勾选，
   `docs/performance.md` §6.5 性能仍如实未达标。
+
+## 2026-12-30 续：第二次 CUA 局部真机走查（ce0496b）
+
+- 在干净 HEAD `ce0496b` 重新 `go tool mygo build` 成功（24.1 s），通过 CUA
+  打开 `build/windows-amd64/Lithe.exe`（约 18.4 MB，窗口 1066×693），
+  使用独立配置目录（启动前 `%APPDATA%\lithe` 不存在，本次自建）指向自建
+  临时仓库 `lithe-cua-accept2-20261230`，基线提交 `6566c22`。本轮共留存
+  12 张真实窗口图 `docs/acceptance/parity/real-cua2-*.png`；操作均由 window
+  级无障碍动作完成，结果用 git CLI 交叉核对，没有把 tester 图当真实截图。
+- **hunk 丢弃**：选中 `app.txt` 的 1 个 hunk（`line2`→`line2 changed`）→
+  “丢弃此块”→“丢弃更改”确认（提示不可恢复）→出现“已丢弃此块”，变更
+  计数 2→1、`app.txt` 离开列表。Shell `git status --short` 仅余
+  `?? untracked.txt`；图 `real-cua2-hunk-discard-dialog.png`、
+  `real-cua2-hunk-discard-done.png`。
+- **Stash 创建/只读详情**：再次修改后等监听刷新，点“贮藏”，填消息
+  `CUA real stash`、勾“所有”并确定；出现“已贮藏更改”，侧栏出现
+  `stash@{0}  CUA real stash`，shell `git stash list` 确认
+  `stash@{0}: On main: CUA real stash`。选中该项显示“贮藏 stash@{0}”、
+  消息/时间/哈希、“只读差异：贮藏基线 → 贮藏提交”及只读 Old/New
+  (line2→line2 stash me)；图 `real-cua2-stash-dialog.png`、
+  `real-cua2-stash-created.png`、`real-cua2-stash-detail.png`。
+- **附注标签**：工具栏“标签”，名称 `cua-v1`；默认附注模式下按钮禁用并
+  提示需填信息，展开“高级选项”填 `CUA annotated tag message` 后启用，
+  点击“添加标签”出现“已创建标签 cua-v1”。Shell `git tag -n9` 显示说明，
+  `git cat-file -t cua-v1` 为 `tag`，对象指向 `6566c22`，tagger 为
+  `Lithe CUA Acceptance <lithe-cua@example.invalid>`；图
+  `real-cua2-tag-advanced-dialog.png`、`real-cua2-tag-created.png`。
+- **rebase 冲突中止**：Shell 建 `conflict-branch` 提交 `9280c3c`、`main`
+  提交 `602c1fe`、执行 `git rebase main` 后退出 1 且 `UU app.txt`。UI 出现
+  “变基进行中：解决冲突并暂存后可以继续或中止本次操作。”，“继续”禁用并
+  提示“请先解决并暂存冲突文件”，“中止”/“跳过”可用。点“中止”出现
+  “已中止操作”，横幅消失；shell 核对仍在 `conflict-branch`、HEAD
+  `9280c3c`、status 干净、无 `.git\rebase-merge`；图
+  `real-cua2-rebase-conflict.png`、`real-cua2-rebase-aborted.png`。
+- **rebase 冲突继续**：再次 `git rebase main` 冲突后，用 git CLI 把
+  `app.txt` 写成 `line1 / resolved line / line3` 并 `git add app.txt`；
+  刷新后“继续”启用。点“继续”出现“已继续操作”，刷新后横幅消失；shell
+  核对 `conflict-branch` HEAD `6488206`、父提交 `602c1fe`、`app.txt` 含
+  `resolved line`、status 干净、无 `.git\rebase-merge`。冲突文本由 git CLI
+  解决并暂存，本轮验证的是 Lithe 的冲突识别、按钮禁用→启用及真实继续
+  操作，不是内置冲突编辑器；图 `real-cua2-rebase-continue-ready.png`、
+  `real-cua2-rebase-continued.png`、`real-cua2-rebase-continued-refreshed.png`。
+- 这次补上了上一节“未完成”清单里的 hunk 丢弃、stash/tag、冲突中止/继续
+  （rebase，不是 merge）。**仍只完成局部**：reset、Git merge 冲突、
+  pull/push 冲突、Git Flow、远程写真机操作，以及 §6.2 的滚动帧、冷启动
+  第一帧、空闲 CPU、20 MB 二进制、断网/取消、2k 文件/监听风暴、跨平台
+  监听和启动时亮暗切换仍未验证；§6.2、任务 11 步骤 1/4 和 M1 退出标准
+  保持未完成。走查结束已关闭窗口并清理自建配置和临时仓库。
