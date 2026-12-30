@@ -2680,4 +2680,6 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   `TestLoadMetaRefsKeepRealUpstreamTrack` 的 `git.exe: Access is denied`
   （无 DATA RACE/R6016），隔离 `-count=3` PASS 32.228s；重试完整
   `go test ./...` PASS 686.985s、0 fail（新 watcher 测试自动 skip）。
-  独立审核无阻断；§6.2、任务 11 步骤 1/4 与 M1 退出标准仍未完成。
+  独立审核无阻断；CI run41（`50f259f`，含修复与文档）三平台 completed
+  success（Ubuntu 含 race，macOS 本轮未取消）。§6.2、任务 11 步骤 1/4 与
+  M1 退出标准仍未完成。
