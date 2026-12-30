@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -19,6 +20,7 @@ type diffFixture struct {
 	patchCalls  atomic.Int32
 	saved       []Config
 	answer      func(ctx context.Context, call int32, req DiffRequest) (FileDiff, error)
+	patchMu     sync.Mutex
 	patchAnswer func(ctx context.Context, req DiffRequest) (DiffPatch, error)
 }
 
@@ -49,14 +51,23 @@ func newDiffFixture(t *testing.T, req DiffRequest, status ChangeStatus, answer .
 	}
 	a.hooks.loadDiffPatch = func(ctx context.Context, _ *gitRunner, _ RepoInfo, r DiffRequest) (DiffPatch, error) {
 		f.patchCalls.Add(1)
-		if f.patchAnswer != nil {
-			return f.patchAnswer(ctx, r)
+		f.patchMu.Lock()
+		answer := f.patchAnswer
+		f.patchMu.Unlock()
+		if answer != nil {
+			return answer(ctx, r)
 		}
 		return wcTestPatch(r), nil
 	}
 	f.tt = ui.NewTester(func() { diffPane(a, f.req, status) }, 900, 600)
 	t.Cleanup(f.tt.Close)
 	return f
+}
+
+func (f *diffFixture) setPatchAnswer(answer func(ctx context.Context, req DiffRequest) (DiffPatch, error)) {
+	f.patchMu.Lock()
+	f.patchAnswer = answer
+	f.patchMu.Unlock()
 }
 
 func TestDiffViewNoSelection(t *testing.T) {
@@ -517,7 +528,7 @@ func TestHunkPatchErrorRetries(t *testing.T) {
 func TestHunkPanelKeepsScrollOnUnchangedRefresh(t *testing.T) {
 	req := DiffRequest{Source: DiffUnstaged, Path: "main.go", Repo: fakeRepo("/repo/diff")}
 	f := newDiffFixture(t, req, 'M')
-	f.patchAnswer = func(context.Context, DiffRequest) (DiffPatch, error) {
+	f.setPatchAnswer(func(context.Context, DiffRequest) (DiffPatch, error) {
 		hunks := make([]DiffHunk, 16)
 		for i := range hunks {
 			lines := []DiffHunkLine{{Kind: '-', Text: fmt.Sprintf("old-%02d", i)}, {Kind: '+', Text: fmt.Sprintf("new-%02d", i)}}
@@ -526,7 +537,7 @@ func TestHunkPanelKeepsScrollOnUnchangedRefresh(t *testing.T) {
 				Fingerprint: fmt.Sprintf("fp-%02d", i)}
 		}
 		return DiffPatch{Digest: "stable-digest", Hunks: hunks}, nil
-	}
+	})
 	f.a.refreshRev.Set(f.a.refreshRev.Peek() + 1)
 	waitTesterUntil(t, f.tt, "many hunks loaded", func() bool { return f.tt.HasText("差异块 (16)") })
 	firstHunk, ok := f.tt.Find("-old-00")
