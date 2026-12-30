@@ -147,8 +147,9 @@
 - [ ] 启动时应用浅色/深色主题、窗口缩放：无布局抖动，DiffView 正常重排。
 
 最新局部证据见 §6.11（真实监听）、§6.12（History 快速切换）、§6.13
-（2k 文件全选暂存期间的交互）、§6.14（网络失败 Fetch/Pull/Push）与
-§6.15（150 ms 忙碌区/取消/视图切换）；各项仍未勾选。
+（2k 文件全选暂存期间的交互）、§6.14（网络失败 Fetch/Pull/Push）、
+§6.15（150 ms 忙碌区/取消/视图切换）与 §6.16（10k History 滚动续载）；
+各项仍未勾选。
 
 ### 6.3 性能问题处理流程
 
@@ -696,5 +697,33 @@ exit0。首次加入该测试后的完整 `go test ./...` 644.872s exit1 仅
   `-count=3` PASS 19.043 s。未取得 clean Windows full；WSL 全 test
   binary 也因缺 `go`（4 个 helper 测试要 `go build`）无 clean 结果。
   此前同一代码（未加本测试）全量 PASS 637.355 s（§6.14）；新测试隔离、
-  race、WSL 定向及 4 轮全量均 PASS，待提交后三平台 CI 做最终整轮验证。
-  独立审核无阻断。
+  race、WSL 定向及 4 轮全量均 PASS；提交后 CI run47（`5d3181e`）三平台
+  completed success（Ubuntu 含 race）。独立审核无阻断。
+
+### 6.16 10k 提交 History 滚动续载与帧耗时验收（2026-12-30 续）
+
+- `ui_history_large_test.go` 新增默认运行
+  `TestHistoryTenThousandRowsScrollLoadsNextPages`（未改生产代码）：
+  用 `benchCommits(10000)` + `layoutGraph` 得 10k 行，`newViewTestApp` 的
+  loadHistory hook 按请求 limit 返回前缀（`HasMore = limit < 10000`），
+  真实 History 视图在 Tester 1280×760，先加载 400 行。
+- 滚动到底触发 `EndReached`：`logLimit` **400→800→1200**，hook 实际收到
+  800 与 1200 两次续载请求；停滚后断言 `logLimit==1200`，channel 断言无
+  额外请求。计时自首次加载稳定后**所有** `tt.Frame` 与 `tt.Scroll` 调用
+  （共 18 次，Scroll 的内部 Frame 一并整体包时）均计入；`Stats().Frames`
+  只增 12（实际布局/绘制帧）。maxFrame 单跑 **2.0097 ms**、`-count=10`
+  **0.621–2.387 ms**、race **21.9155 ms**、WSL **5.7045 ms**，`>50 ms`
+  帧 **0 次**，断言 `slow==0`。初始 `Stats().Made=599`、最终 1441（增 842；
+  重复 594→1436，断言增量 `<5000`，非重建 10k 全量）。
+- 验证：单跑 PASS 0.05 s（包 1.127 s）；`-count=10` PASS 0.590 s；`-race`
+  PASS 2.896 s、0 DATA RACE；WSL2 Ubuntu-24.04 CGO=0 PASS 0.35 s；
+  `go tool mygo vet .` exit0。边界：合成 10k commit 数据，只滚到 1200 行/
+  两次续载，未遍历全部 10k；`shellTestMeta` 还带未提交更改行；非真实
+  10k repo 的 git loadLog；Tester 无窗口墙钟帧；§6.2 整张仍不勾选。
+- 完整 `go test ./...`：首轮 634.768 s exit1 仅
+  `TestStashRealOperationsAndDetail`（stash list 被 R6016 拼接）与
+  `TestGitFlowInitStartFinishRealGit`（`develop was not created at master`，
+  该次输出未直接含 R6016）；两项隔离 `-count=3` 全 PASS 78.853 s
+  （5.11/19.67/7.02/19.55/7.01/19.96 s）。重试完整 PASS **684.284 s**、
+  0 fail、0 DATA RACE；本轮 History 测试在 full 中 PASS 0.07 s。独立审核
+  无阻断。

@@ -2815,5 +2815,30 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   隔离-count3 PASS43.537s）、TestPushUniqueRemoteWithoutOrigin（隔离-count3
   PASS19.043s）。未取得 clean Windows full；WSL全test binary因缺go（4 helper
   测试需 go build）无 clean 结果。此前同代码（未加本测试）全量 PASS637.355s；
-  新测试隔离/race/WSL定向/4轮全量均PASS，提交后三平台 CI 最终整轮验证。
-  独立审核无阻断。
+  新测试隔离/race/WSL定向/4轮全量均PASS；CI run47（`5d3181e`）三平台
+  completed success（Ubuntu 含 race）。独立审核无阻断。
+
+### 9.18 10k 提交 History 滚动续载与帧耗时验收（2026-12-30 续）
+
+- **目标**：§6.2“10k 提交仓库：滚动到底部触发续载不超过 2 次卡顿（>50 ms
+  的主线程任务为 0）”。
+- **测试**：新增默认 `ui_history_large_test.go`
+  `TestHistoryTenThousandRowsScrollLoadsNextPages`（未改生产代码）：
+  benchCommits(10000)+layoutGraph，loadHistory hook 按 limit 返回前缀
+  （HasMore limit<10000），真实 History 视图 Tester1280×760 初始400。
+- **结果**：滚动到底 logLimit 400→800→1200，hook 收到 800/1200 两次；停住
+  后断言 logLimit==1200、channel无额外请求。首次加载后所有 tt.Frame/
+  tt.Scroll 调用（18次，Scroll内部Frame整体包时）均计时；Stats.Frames
+  只增12（实际布局/绘制帧）。maxFrame 单跑2.0097ms、count10
+  0.621–2.387ms、race21.9155ms、WSL5.7045ms，>50ms帧0次（断言slow==0）；
+  Stats.Made 599→1441（重复594→1436，增842，断言<5000）。
+- **验证**：单跑 PASS0.05s（包1.127s）；-count10 PASS0.590s；-race
+  PASS2.896s、0 DATA RACE；WSL2 Ubuntu CGO=0 PASS0.35s；vet exit0。边界：
+  合成10k数据、只滚到1200行/两次续载、shellTestMeta还带未提交更改行、
+  Tester无窗口墙钟帧；§6.2整张、任务11步骤1/4与M1退出标准仍未完成。
+- **完整回归与审核**：首轮 634.768s exit1 仅 TestStashRealOperationsAndDetail
+  （stash list 被 R6016 拼接）与 TestGitFlowInitStartFinishRealGit（develop
+  was not created at master，该次输出未直接含 R6016）；两项隔离 -count3
+  全 PASS78.853s（5.11/19.67/7.02/19.55/7.01/19.96s）。重试完整 PASS684.284s、
+  0 fail、0 DATA RACE；本轮 History 测试在 full 中 PASS0.07s。独立审核
+  无阻断。

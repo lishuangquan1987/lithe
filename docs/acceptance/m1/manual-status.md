@@ -497,5 +497,32 @@
   TestPushUniqueRemoteWithoutOrigin，隔离 -count=3 PASS19.043s。未取得
   clean Windows full；WSL 全 test binary 因缺 go（4 helper测试需 go build）
   无 clean 结果。此前同代码（未加本测试）全量 PASS637.355s；新测试隔离/
-  race/WSL定向/4轮全量均 PASS，待提交后三平台 CI 最终整轮验证。独立
-  审核无阻断。
+  race/WSL定向/4轮全量均 PASS；CI run47（`5d3181e`）三平台 completed
+  success（Ubuntu 含 race）。独立审核无阻断。
+
+## 2026-12-30 续：10k 提交 History 滚动续载与帧耗时验收（自动测试，非 CUA）
+
+- 新增默认运行 `ui_history_large_test.go`
+  `TestHistoryTenThousandRowsScrollLoadsNextPages`（未改生产代码）：
+  `benchCommits(10000)` + `layoutGraph`，`newViewTestApp` loadHistory hook
+  按 limit 返回前缀（HasMore limit<10000），真实 History 视图 Tester
+  1280×760 先加载 400 行。
+- 滚动到底触发 `logLimit` 400→800→1200，hook 收到 800/1200 两次续载请求；
+  停滚后断言 `logLimit==1200`、无额外请求。首次加载稳定后**所有**
+  `tt.Frame`/`tt.Scroll` 调用（18次，Scroll内部Frame整体包时）均计时；
+  Stats.Frames 只增12（实际布局/绘制帧）。maxFrame 单跑 **2.0097ms**、
+  count10 **0.621–2.387ms**、race **21.9155ms**、WSL **5.7045ms**，
+  >50ms帧 **0次**（断言 slow==0）；Stats.Made 初始599→最终1441（重复
+  594→1436，增842，断言<5000）。
+- 验证：单跑 PASS0.05s（包1.127s）；`-count=10` PASS0.590s；`-race`
+  PASS2.896s、0 DATA RACE；WSL2 Ubuntu CGO=0 PASS0.35s；`go tool mygo
+  vet .` exit0。边界：合成10k数据，只滚到1200行/两次续载；shellTestMeta
+  还带未提交更改行；非真实10k repo git loadLog；Tester墙钟帧。§6.2整张、
+  任务11步骤1/4 与 M1 退出标准仍未完成。
+- 完整 `go test ./...`：首轮 634.768s exit1 仅
+  TestStashRealOperationsAndDetail（stash list 被 R6016 拼接）与
+  TestGitFlowInitStartFinishRealGit（`develop was not created at master`，
+  该次输出未直接含 R6016）；两项隔离 -count=3 全 PASS 78.853s
+  （5.11/19.67/7.02/19.55/7.01/19.96s）。重试完整 PASS **684.284s**、
+  0 fail、0 DATA RACE；本轮 History 测试在 full 中 PASS 0.07s。独立审核
+  无阻断。
