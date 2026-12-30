@@ -2358,3 +2358,23 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
 最干净的整包证据。旧 §9 中所述 `CGO_ENABLED=0` 分片/单项证据仍保留。
 以上是 2026-12-30 新取得的平台验证证据；性能仍未达标、§6.2 完整真机人工
 项目仍未全部完成，故不据此把整个 M1 目标标为已完成。
+
+### 9.2 后续真机发现与 CI 时序 flake（2026-12-30 续）
+
+- 第三次局部 CUA 走查（重置所有、真实 merge 冲突/继续/中止）发现：Git 2.52
+  的 merge 冲突说明在 stdout，原执行器只看 stderr 导致内联错误只有
+  `git merge failed (exit 1)`；修复提交 `73faa6d` 经两轮无上下文独立审核
+  （修正 stdout 文件名误分类与双流诊断超 64 KiB 两项阻断）后关闭，验收文档
+  在 `26ce263`。第三轮 13 张真实窗口图及仍未覆盖项见
+  `docs/acceptance/parity/README.md` 与 `docs/acceptance/m1/manual-status.md`；
+  §6.2、任务 11 的步骤 1/4 仍未完成。
+- run23（`ce0496b`）macOS job 最终 `cancelled`；run24（`ad24f9b`，仅文档差异）
+  Ubuntu 失败于 remote 管理 test：成功 toast 先满足 `HasText("backup")` 而
+  异步远端列表尚未出现“删除远端 backup”按钮；`e0b54c9` 改等这个真实可见
+  按钮，run26 三平台 success。run25（`26ce263`）Windows 失败于
+  `TestStashSelectionLoadsDetailAndDiff`：点击 `new.go` 后仍看到旧 `main.go`
+  的 “Old text”并把晚到 `main.go` 请求当最后一条；`cfab76b` 让 fake diff
+  内容按路径区分、等 `Old text` 字段实际显示 `new.go` 内容并只记录
+  `new.go` 请求。该 test-only 修复经独立审核；run26（`e0b54c9`）三平台全
+  success 是此前全部产品代码改动的干净整包证据，run27（`cfab76b`）的
+  Ubuntu（含 race）与 Windows 已 success，macOS job 当时仍 queued。

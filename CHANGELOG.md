@@ -25,6 +25,7 @@
 
 ### Fixed
 
+- 2026-12-30 CI 时序 flake 修复：GitHub Actions run24（Ubuntu）的 `TestRemoteManagerDialogListsRedactedAndAddsRemoves` 在 toast “已添加远端 backup” 提前满足 `HasText("backup")`、而远端列表尚未异步重载出按钮时继续点击，现在改为等待可见的“删除远端 backup”按钮；run25（Windows）的 `TestStashSelectionLoadsDetailAndDiff` 在点击 `new.go` 后仍可能看到旧 `main.go` 的 “Old text”，并把晚到 `main.go` 请求当最后一条，现在让 fake diff 内容按路径区分、等待 `Old text` 字段真实显示 `new.go` 内容并只记录 `new.go` 请求。均为 test-only 修复（`e0b54c9`、`cfab76b`），不修改产品代码；run26 三平台 success。
 - 2026-12-30 真机 merge 冲突错误文案修复：Git 2.52 将 merge 冲突说明写到 stdout 而 stderr 为空，执行器误将冲突判为普通 `ErrGit`，合并对话框只显示 `git merge failed (exit 1)`。现在分类仍只读 stderr，仅在结果为 `ErrGit`、操作属冲突类且 stdout 有明确冲突标记时升级 `ErrConflict`；stdout 只并入脱敏诊断并与 stderr 共享 64 KiB 上限（截断提示计入、仅在末尾一次）。回归覆盖 tls/ssl/index.lock 文件名误判、stderr 认证优先、stdout 脱敏、仅 stdout/双流超限/恰好 64 KiB 边界及真实 merge 的 `ErrConflict`/可读文案。
 - 2026-12-30 复核修复：History 提交图自绘误用窗口坐标（图形被行裁切而不显示），改为按 `ui.Box.Draw` 回调的 rect 偏移绘制并新增像素级回归；Search 结果长作者名在 34 px 行高内换行，为作者列加 `SingleLine` 并新增布局回归；Tester 截图生成前将指针移到中性区并预选 `main.go`，连续两次重新生成 10 张 PNG 哈希一致（见 `docs/acceptance/parity/README.md`）。以上是提交 `889fbd3` 后未提交的工作树改动。
 
