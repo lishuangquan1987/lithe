@@ -3176,8 +3176,34 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
 **结论**：本轮未取得 clean local full。两次 `lithe.test.exe` Windows
 heap-corruption APPCRASH（不同 LoadMeta 邻接运行点，无测试级断言失败）原因
 **未确认**；只能记录为未归因异常，不能称“已证实环境噪声”，也不能归因为某个
-LoadMeta 测试的稳定复现 bug；无 cdb/windbg/procdump 可进一步读 dump，两份 dump
-与 WER 存档保留（不提交二进制）。`CGO_ENABLED=1` 是环境事实。第 2 次另有
+LoadMeta 测试的稳定复现 bug；当时无 cdb/windbg/procdump，后以临时 Python
+minidump 库只读解析两份 dump（见 §9.29）；两份 dump 与 WER 存档保留（不提交
+二进制）。`CGO_ENABLED=1` 是环境事实。第 2 次另有
 R6016 单测失败、第 3 次亦有 R6016 唯一失败，均隔离 3/3 PASS。同代码此前 CI
 run57 三平台 success 仅作背景，不解释或消除本地 crash，不写本轮 full PASS/
 稳定恢复。**§6.2 整张仍不勾，任务 11 步骤 1/4 与 M1 退出标准仍未完成。**
+
+### 9.29 两份 heap-corruption dump 的只读解析补记（2026-12-31 续）
+
+- 环境：Python 3.14.5；`pip install --target %TEMP%\lithe-mdlib minidump`
+  （0.0.24，仅临时目录，未改仓库/依赖）；临时脚本在
+  `%TEMP%\lithe-dump-analysis`，由 `go test -c` 在 HEAD `6600b1f` 重建同代码
+  测试二进制并用 `go tool nm`/`addr2line` 符号化（测试代码与 `ee5e9d2` 相同）。
+- 两份 dump 同为异常 `0xc0000374`、ExceptionAddress `ntdll.dll+0x112265`
+  （0x7ffdf02d2265）、崩溃线程 RIP `ntdll.dll+0x160bc4`（0x7ffdf0320bc4）；
+  dump1（4292）线程 0x5978、RSP 0x2a75f91b8，dump2（20896）线程 0x40e0、
+  RSP 0x37585f8978。两份各 **30 线程、57 模块**，都含 13 个
+  `C:\Windows\LVUAAgentInstBaseRoot\system32\` 的 `Vozokopot.dll`、`MozartBreath*`
+  模块（Core/OM/Web/Fw/File2/Print/Process/Bolo2/FA/Burn/Protect/Soft）。
+  这些只是环境线索，不能据此认定它们导致堆损坏。
+- dump1 崩溃线程 28,232 B 栈上扫到 35 个指向 `lithe.test.exe` 的地址、22 个
+  不同偏移；对回同代码二进制符号，扫描命中 `runtime.sigtrampgo`、`sigtramp`、
+  `runtime.asmcgocall`、`internal/runtime/syscall/windows.asmstdcall`，另有 `runtime.semasleep`、
+  `runtime.greyobject`、`runtime.runqsteal`/`findRunnable`/`startm`/`execute`/
+  `mstart`/`tstart_stdcall` 等调度/GC 帧；**栈扫描未发现 application/test 代码
+  符号**。栈上也有 `MozartBreathCore.dll`/`MozartBreathProcess.dll` 地址。
+  这是启发式栈扫描，不是完整 unwind；无法据此指出哪个模块破坏了堆。
+- 结论不变：**两次 heap corruption 原因未确认**，不称环境噪声、不归因某个
+  LoadMeta 测试的稳定 bug，也不声称产品已修复；本轮无生产代码改动、未取得
+  clean local full。dump/WER 保留（不提交二进制）；解析库/临时脚本和测试
+  二进制已清理。§6.2 整张仍不勾，任务 11 步骤 1/4 与 M1 退出标准仍未完成。

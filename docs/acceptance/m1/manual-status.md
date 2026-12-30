@@ -874,3 +874,10 @@
   PASS19.343s。**结论：无 clean local full；两次 heap-corruption APPCRASH
   原因未确认（不称环境噪声/不归因LoadMeta bug），dump/WER保留；同代码CI run57
   三平台success仅为背景，不消除本地异常。** 详见 plan §9.28。
+- dump 补记（R34）：临时 Python minidump 库（0.0.24）只读解析两份 dump，
+  同为 0xc0000374、ExceptionAddress ntdll+0x112265、崩溃线程 RIP
+  ntdll+0x160bc4，各 30 线程/57 模块，都含 13 个 LVUAAgent 的
+  Vozokopot/MozartBreath* 模块（仅环境线索）；dump1 崩溃线程栈符号化为 Go
+  runtime/ntdll（sigtrampgo/asmcgocall/windows.asmstdcall、调度/GC），未见
+  application/test 代码符号。原因仍未确认，不称噪声/不归因 LoadMeta bug，
+  dump/WER 保留，临时解析库/脚本已清理。详见 plan §9.29。

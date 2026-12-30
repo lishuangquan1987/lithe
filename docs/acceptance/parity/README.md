@@ -604,6 +604,11 @@ CUA `getApp` 附着 1334×867 真窗口；侧栏 UIA Invoke History 后，
    LoadMetaCarriesInProgressOps / LoadMetaSortsRefsAndStashes，各 `-count=3`
    PASS（27.959/7.767/19.343s）；原因未确认，不称
    噪声/恢复，同代码 CI run57 三平台 success 仅为背景。详见 plan §9.28。
+   R34 用临时 Python minidump 库只读解析两份 dump：异常地址/RIP 都相同
+   （ntdll+0x112265/+0x160bc4），各 30 线程/57 模块（同 13 个 LVUAAgent
+   Vozokopot/MozartBreath* 模块，仅环境线索）；dump1 崩溃线程栈只见 Go runtime/ntdll
+   符号，无 application/test 代码符号；原因仍未确认，dump/WER 保留。
+   详见 plan §9.29。
 
 ## 最终独立审核记录（2026-12-30）
 
