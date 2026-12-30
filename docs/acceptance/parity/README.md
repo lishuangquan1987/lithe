@@ -2,13 +2,15 @@
 
 本目录是任务 11 新增的最终视图示意图（2026-12-30）。10 张亮/暗 PNG 由
 `TestWriteParityScreenshots` 在 **`ui.NewTester`（1080×700）** 中根据固定
-临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附两批真机窗口
+临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附三批真机窗口
 图：5 张 `real-cua-*.png` 来自 `889fbd3` 构建（1334×867），12 张
-`real-cua2-*.png` 来自 `ce0496b` 构建（1066×693）。它们是 2026-12-30 在
-本机 Windows 上通过 CUA 打开真实 `Lithe.exe`、操作自建临时验收仓库时截取
-的，均不是合成截图。它们只覆盖下文的局部走查，不替代
-`docs/performance.md` §6.2 的完整真机性能/人工验收，也不覆盖
-`docs/acceptance/m1/manual-status.md` 记录的历史阻塞和未完成项。
+`real-cua2-*.png` 来自 `ce0496b` 构建（1066×693），13 张
+`real-cua3-*.png` 来自 `ad24f9b` 构建、本次 merge 冲突错误文案修复构建及
+审核修正后的最终构建（1066×693）。它们是 2026-12-30 在本机 Windows 上
+通过 CUA 打开真实 `Lithe.exe`、操作自建临时验收仓库时截取的，均不是合成
+截图。它们只覆盖下文的局部走查，不替代 `docs/performance.md` §6.2 的完整
+真机性能/人工验收，也不覆盖 `docs/acceptance/m1/manual-status.md` 记录的
+历史阻塞和未完成项。
 
 ## 重新生成
 
@@ -126,12 +128,72 @@ Settings、Stash、Tag 等对话框。后文两批真实 CUA 走查不是这些 
    解决并暂存，这一项验证的是 Lithe 的冲突识别、按钮禁用→启用和真实
    “继续”操作，不是内置冲突文本编辑器。
 
-第二次走查补上了第一次未做的 hunk 丢弃、stash 创建/只读详情、annotated
-tag、rebase 冲突中止和继续。**仍未验证**：reset、Git merge 冲突、pull/push
-冲突、Git Flow、远程写操作，以及真机滚动帧、冷启动到首帧、空闲 CPU、
-20 MB 二进制、断网/取消、2k 文件/监听风暴、跨平台监听、启动时系统亮暗
-切换；`docs/performance.md` §6.2 与任务 11 的步骤 1、4 保持未完成。走查
-结束已关闭窗口并清理自建配置和临时仓库。
+截至第二次走查，补上了第一次未做的 hunk 丢弃、stash 创建/只读详情、
+annotated tag、rebase 冲突中止和继续。**当时仍未验证**：reset、Git merge
+冲突、pull/push 冲突、Git Flow、远程写操作，以及真机滚动帧、冷启动到
+首帧、空闲 CPU、20 MB 二进制、断网/取消、2k 文件/监听风暴、跨平台监听、
+启动时系统亮暗切换；`docs/performance.md` §6.2 与任务 11 的步骤 1、4 保持
+未完成。走查结束已关闭窗口并清理自建配置和临时仓库。
+
+## 第三次真实 CUA 走查（2026-12-30：重置所有与 merge 冲突）
+
+在已推送 HEAD `ad24f9b` 构建、随后 merge 冲突错误文案修复构建及独立审核
+修正后的最终构建上，用独立配置目录和自建临时仓库
+`lithe-cua-accept3-20261230`（初始 A `477ff4b`、B `435d908`、C `344abc9`）
+重新用 `go tool mygo build` 并打开真实 `Lithe.exe`（1066×693）。13 张
+`real-cua3-*.png` 均为真实窗口图，结果另用 git CLI 核对。
+
+1. **重置所有（hard reset to HEAD）**：同时做未暂存 `app.txt`、已暂存
+   `notes.txt` 和未跟踪 `keep-untracked.txt` 三项改动后，点工具栏“丢弃”→
+   “重置所有”标签（说明取消全部本地变更/合并状态，未跟踪文件不清理）→
+   “重置所有”→二次确认“确认重置所有”：未勾选“我了解所有未提交的更改和
+   合并状态将丢失”时按钮禁用，勾选后启用，点击出现“已重置所有更改”。
+   Shell 核对 HEAD 仍 `344abc9`，`git status --short` 只剩
+   `?? keep-untracked.txt`，`app.txt`/`notes.txt` 回到 HEAD 内容，未跟踪
+   文件保留（`real-cua3-reset-all-tab.png`、`real-cua3-reset-confirm.png`、
+   `real-cua3-reset-done.png`）。
+2. **真实 merge 冲突**：git CLI 在 `merge-side` 建 `ba78315`（D，改
+   `app.txt` 为 `side branch conflict`）、在 `main` 建 `a034c55`（E，改同
+   一行 `main conflict line`）。从工具栏“合并”打开“选择一个提交合并到当前的
+   分支”，选 `ba78315 · D merge side conflict`，保持“立即提交合并（如果
+   没有冲突）”并确定；真实 merge 产生 `UU app.txt` 与 `.git\MERGE_HEAD`。
+   取消对话框后横幅显示“合并进行中：解决冲突并暂存后可以继续或中止本次
+   操作。”，“继续”禁用并提示“请先解决并暂存冲突文件”，“中止”可用
+   （merge 没有“跳过”）。用 git CLI 写 `app.txt` 为
+   `line1 / resolved merge line / line3` 并 `git add` 后“继续”启用；点击
+   出现“已继续操作”，刷新后横幅消失。Shell 核对新 HEAD `0f51135` 的两个
+   父提交为 `a034c55 ba78315`、`MERGE_HEAD` 消失、status 仅余 untracked；
+   随后用 git CLI 把 `main` 重置回 `a034c55` 复测
+   （`real-cua3-merge-dialog.png`、`real-cua3-merge-dialog-selected.png`、
+   `real-cua3-merge-conflict.png`、`real-cua3-merge-continue-ready.png`、
+   `real-cua3-merge-continued.png`、`real-cua3-merge-done.png`）。
+3. **发现并修复错误文案**：上述第一次真实 merge 冲突时，对话框内联错误只
+   显示 `git merge failed (exit 1)`（
+   `real-cua3-merge-conflict-error-before-fix.png`），没有冲突说明。查明
+   Git 2.52 把 `Auto-merging ... / CONFLICT ...` 写 stdout 而 stderr 为空；
+   `gitRunner.run` 只看 stderr 诊断，误分类为普通 `ErrGit`。修复后分类只
+   使用原始 stderr；仅当结果为 `ErrGit`、操作属冲突类且 stdout 有明确
+   `CONFLICT (` / `Automatic merge failed; fix conflicts` 标记才升级
+   `ErrConflict`。stdout 只并入脱敏后的诊断文本，与 stderr 共享 64 KiB
+   上限（截断提示计入、只在末尾一次）；回归测试覆盖 `tls`/`ssl`/`index.lock`
+   文件名不误判、认证 stderr 优先、stdout 脱敏、仅 stdout/双流超限与恰好
+   64 KiB 边界、真实 merge 的 `ErrConflict` 与可读文案。重建后在相同冲突
+   仓库复验，对话框显示“操作产生了未合并的冲突”
+   （`real-cua3-merge-conflict-error-fixed.png`）；独立审核修正后再次重建，
+   在新隔离仓库（main `041acbb` / merge-side `e636bac`）重复真实 merge 冲突
+   仍显示同一可读文案（`real-cua3-merge-conflict-error-fixed-final.png`）。
+   取消后点“中止”出现“已中止操作”；shell 核对 `main` 回到 `a034c55`（复验
+   仓库回到 `041acbb`）、无 `MERGE_HEAD`、只剩未跟踪文件
+   （`real-cua3-merge-aborted.png`）。该修复提交为 `73faa6d`，另经无上下文
+   独立审核两轮并关闭全部阻断项。
+4. **未覆盖**：History 上下文菜单“重置到该提交…”（Soft/Mixed/Hard 三模式）
+   未在真机完成：CUA 的右键只选中行、Shift+F10 未触发菜单，且系统前台输入
+   被 Windows 拒绝（未绕过）；本轮只完成工具栏可到达的“重置所有”。merge
+   冲突文本由 git CLI 解决/暂存后由 Lithe 按钮继续，不是内置冲突编辑器；
+   pull/push 冲突、Git Flow、远程写，以及 §6.2 的滚动帧、冷启动、空闲 CPU、
+   20 MB 二进制、断网、2k 文件监听风暴、跨平台监听、启动亮暗切换仍缺真机
+   证据。任务 11 步骤 1、4 与 §6.2 保持未完成。走查结束已关闭窗口并清理
+   本轮自建配置与临时仓库。
 
 ## 最终独立审核记录（2026-12-30）
 
@@ -140,21 +202,23 @@ tag、rebase 冲突中止和继续。**仍未验证**：reset、Git merge 冲突
 Search 作者列换行）均已修复并复核关闭；审核确认无阻断。复核后仍诚实保留
 的未完成项：10k 仓库性能未达标（`LoadMetaReal` 1.245–2.241 s > 100 ms
 预算，`LoadLog400Real` 300–685 ms > 150 ms 预算）、页签 `Stats().Made`
-阈值未量化；独立审核时真机只完成了第一轮局部 CUA 走查，随后追加第二轮
-（见上文）同样只覆盖局部，`docs/performance.md` §6.2 多项人工/性能验收
-仍缺。任务 11 计划中步骤 1、4 保持未勾。审核后未改产品代码，只追加真机
-证据文档。
+阈值未量化；独立审核时真机只完成了第一轮局部 CUA 走查，随后追加第二、三
+轮（见上文）同样只覆盖局部，`docs/performance.md` §6.2 多项人工/性能验收
+仍缺。任务 11 计划中步骤 1、4 保持未勾。第三轮发现的 merge 错误文案另行
+修复并经独立审核两轮复核；其余审核后改动为真机证据文档。
 
 ## 仍缺的真机人工项
 
-见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-30 共完成两次真实
+见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-30 共完成三次真实
 窗口局部走查：第一轮（`889fbd3`；打开临时仓库 → 文件状态/选中 diff →
 暂存 → 提交 → History 详情 → Search → 创建并检出分支）；第二轮
 （`ce0496b`；hunk 丢弃、stash 创建/只读详情、annotated tag、rebase 冲突
-中止及解决暂存后的继续）。先前权限桥超时的记录保留。
+中止及解决暂存后的继续）；第三轮（`ad24f9b` 及修复后；重置所有 hard
+reset to HEAD、真实 merge 冲突中止/解决暂存后继续，并修复冲突错误文案）。
+先前权限桥超时的记录保留。
 
-**仍未完成**：reset、Git merge 冲突、pull/push 冲突、Git Flow、远程写等
-真机操作，以及真机滚动帧、冷启动到首帧、空闲 CPU、20 MB 二进制、
-断网/取消、2k 文件与监听风暴、跨平台监听、启动时系统亮暗切换。
-`docs/performance.md` §6.2 与 M1 退出标准因此仍未达成，任务 11 步骤 1、4
-保持未勾。
+**仍未完成**：History 上下文菜单“重置到该提交…”的 Soft/Mixed/Hard 三模式、
+pull/push 冲突、Git Flow、远程写等真机操作，以及真机滚动帧、冷启动到首帧、
+空闲 CPU、20 MB 二进制、断网/取消、2k 文件与监听风暴、跨平台监听、启动时
+系统亮暗切换。`docs/performance.md` §6.2 与 M1 退出标准因此仍未达成，
+任务 11 步骤 1、4 保持未勾。

@@ -122,3 +122,55 @@
   第一帧、空闲 CPU、20 MB 二进制、断网/取消、2k 文件/监听风暴、跨平台
   监听和启动时亮暗切换仍未验证；§6.2、任务 11 步骤 1/4 和 M1 退出标准
   保持未完成。走查结束已关闭窗口并清理自建配置和临时仓库。
+
+## 2026-12-30 续：第三次 CUA 局部真机走查（重置所有与 merge 冲突）
+
+- 在 `ad24f9b` 构建、随后错误文案修复构建及独立审核修正后的最终构建上，
+  于自建临时仓库 `lithe-cua-accept3-20261230`（初始提交 `477ff4b` 等）用
+  `go tool mygo build` 重建并打开真实 `Lithe.exe`（1066×693）。本轮共
+  13 张真实窗口图 `docs/acceptance/parity/real-cua3-*.png`；结果用 git CLI
+  核对，没有用 tester 图冒充。
+- **重置所有**：工作区同时有未暂存 `app.txt`、已暂存 `notes.txt` 和未跟踪
+  `keep-untracked.txt`（3 文件）。工具栏“丢弃”→“重置所有”标签显示说明：
+  等同 hard reset 到 HEAD，未提交更改会丢失，未跟踪文件不清理。点“重置
+  所有”→二次确认“确认重置所有”；未勾选“我了解所有未提交的更改和合并状态
+  将丢失”时按钮禁用，勾选后启用，点击出现“已重置所有更改”。Shell 核对
+  HEAD 仍 `344abc9`、`git status --short` 只剩 `?? keep-untracked.txt`，
+  两个已跟踪文件内容回到 HEAD 且未跟踪文件保留。图
+  `real-cua3-reset-all-tab.png`、`real-cua3-reset-confirm.png`、
+  `real-cua3-reset-done.png`。
+- **真实 merge 冲突**：git CLI 在 `merge-side` 建 `ba78315`（`side branch
+  conflict`）、`main` 建 `a034c55`（`main conflict line`）。从工具栏
+  “合并”打开提交选择对话框，选 `ba78315 · D merge side conflict` 并
+  确定；真实 merge 产生 `UU app.txt` 与 `.git\MERGE_HEAD`。关闭对话框后
+  横幅为“合并进行中：解决冲突并暂存后可以继续或中止本次操作。”，
+  “继续”禁用并提示“请先解决并暂存冲突文件”，“中止”可用（merge 没有
+  跳过）。git CLI 写入 `resolved merge line` 并暂存后，“继续”启用；点击
+  出现“已继续操作”，刷新后横幅消失。Shell 核对新 HEAD `0f51135` 双父
+  `a034c55 ba78315`，`MERGE_HEAD` 消失，status 只剩未跟踪文件；再把
+  `main` 用 git CLI 重置回 `a034c55` 复测。相关图
+  `real-cua3-merge-dialog.png`、`-selected.png`、`-conflict.png`、
+  `-continue-ready.png`、`-continued.png`、`-done.png`。
+- **真机发现的 bug 与修复**：第一次冲突时对话框内联错误只显示
+  `git merge failed (exit 1)`，无可读冲突说明（图
+  `real-cua3-merge-conflict-error-before-fix.png`）。根因是 Git 2.52
+  把 merge 冲突说明写到 stdout，stderr 为空，执行器误归类为普通 `ErrGit`。
+  修复后分类先用原始 stderr；仅当结果 `ErrGit`、操作属冲突类且 stdout 含
+  明确 `CONFLICT (` / `Automatic merge failed; fix conflicts` 标记才升级
+  `ErrConflict`，避免冲突文件名里的 tls/ssl/index.lock 等词误分类；stdout
+  只并入脱敏诊断，与 stderr 共享 64 KiB 上限（截断提示计入、只在末尾一次）；
+  新增对应单测和真实 merge 断言。重建后同一仓库显示“操作产生了未合并的
+  冲突”（`real-cua3-merge-conflict-error-fixed.png`）。修复提交 `73faa6d`；
+  独立审核提出两个阻断项并按意见修正、复核关闭；再重建在最小冲突仓库（main `041acbb` /
+  merge-side `e636bac`）复验仍显示可读文案
+  （`real-cua3-merge-conflict-error-fixed-final.png`）。取消后点“中止”
+  出现“已中止操作”，shell 核对 `main` 回到 `041acbb`、无
+  `MERGE_HEAD`、仅余未跟踪文件；图 `real-cua3-merge-aborted.png`。
+- **仍未覆盖**：History 上下文菜单“重置到该提交…” Soft/Mixed/Hard 三模式
+  未真机完成（CUA 右键只选中行，Shift+F10 未触发菜单，系统前台输入被
+  Windows 拒绝且未绕过）；本轮只完成工具栏可到达的“重置所有”。merge
+  冲突文本由 git CLI 解决/暂存后由 Lithe 按钮继续，不是内置冲突编辑器；
+  pull/push 冲突、Git Flow、远程写，以及 §6.2 的滚动帧、冷启动首帧、
+  空闲 CPU、20 MB 二进制、断网/取消、2k 文件/监听风暴、跨平台监听和启动
+  亮暗切换仍未验证。§6.2、任务 11 步骤 1/4 和 M1 退出标准保持未完成。
+  走查结束已关闭窗口并清理自建配置和临时仓库。

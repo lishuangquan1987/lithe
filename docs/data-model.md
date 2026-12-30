@@ -441,7 +441,7 @@ type GitError struct {
     Op       string   // 操作标识，如 "status" "commit" "fetch"
     Args     []string
     ExitCode int      // 被取消/超时为 -1
-    Stderr   string   // 原始 stderr（已按 §9 脱敏），≤ 64 KiB
+    Stderr   string   // 脱敏后的诊断文本（通常为 stderr；冲突类操作可含 stdout），≤ 64 KiB
     LockPath string   // 可选：锁分类时提取的锁文件路径；无则空
     Version  string   // 可选：git --version 预检解析的版本（如 ErrGitOld）；无则空
     Timeout  time.Duration // 可选：ErrTimeout 实际使用的超时（g.run/clone 填入）；零值保留给旧错误/兼容文案
@@ -458,7 +458,7 @@ type GitError struct {
 | `ErrTimeout` | `ctx.Err() == context.DeadlineExceeded` | 错误 Modal，文案“操作超时（N 秒）”+ 下一步“检查网络或稍后重试” |
 | `ErrGitMissing` | 预检执行 `git --version` 启动失败（`exec.ErrNotFound` 等） | 错误 Modal：`未找到 git 命令，请安装 Git 2.30 或更新版本，并确认其在 PATH 中`；不进入仓库 |
 | `ErrGitOld` | `git --version` 输出的 `major.minor < 2.30` | 错误 Modal：`当前 git 版本为 X，Lithe 需要 2.30 或更新版本`；不进入仓库 |
-| `ErrConflict` | 非零退出且操作属 merge/rebase/cherry-pick/revert 且刷新后 `Meta.Changes` 含冲突，或 stderr 含 `CONFLICT` | 不弹 Modal；Message 提示“已产生冲突，请解决后继续或中止”；触发刷新 |
+| `ErrConflict` | 非零退出且操作属 merge/rebase/cherry-pick/revert 且刷新后 `Meta.Changes` 含冲突，或 stderr 含 `CONFLICT`；或冲突类操作 stderr 未命中更高优先级分类且 stdout 有明确 `CONFLICT (...)`/合并失败冲突标记（由 gitx 执行器识别） | 不弹 Modal；Message 提示“已产生冲突，请解决后继续或中止”；触发刷新 |
 | `ErrNotRepo` | 打开仓库预检失败（非仓库、裸库） | 欢迎页/打开流程内联或 Message；不进错误 Modal |
 | `ErrUnsafeRepo` | stderr 含 `detected dubious ownership` / `safe.directory` | 错误 Modal，附 `git config --global --add safe.directory <path>` 与复制按钮；**不自动改全局配置** |
 | `ErrLocked` | stderr 含 `index.lock` / `Unable to create '...lock'` / `Another git process` | 错误 Modal，解释“另一个 git 进程正在操作此仓库”，附 `LockPath`；**不自动删锁** |
@@ -470,7 +470,7 @@ type GitError struct {
 | `ErrNothingToDo` | stderr 含 `nothing to commit` / `no changes added to commit` | 不弹 Modal，Message 提示“没有可提交的改动” |
 | `ErrGit` | 其余非零退出（兜底） | 错误 Modal（可读说明取 stderr 首个 `fatal:` / `error:` 行） |
 
-结构化 `status`/`log` 输出超过 16 MiB 归 `ErrGit`（不截断后继续解析）；诊断 stderr 统一截断到 64 KiB。
+结构化 `status`/`log` 输出超过 16 MiB 归 `ErrGit`（不截断后继续解析）；诊断文本（stderr；冲突类操作可并入 stdout）统一截断到 64 KiB，截断提示计入上限且只在末尾出现一次。
 
 **脱敏**（构造 `GitError` 前执行）：
 

@@ -46,7 +46,7 @@
 4. **写操作串行、读操作可并发**：同一仓库的 index 写入必须串行（服务层互斥），避免 `index.lock` 冲突；只读任务带 `GIT_OPTIONAL_LOCKS=0`，不与写操作争锁。
 5. **每次刷新只有一次“真相生成”**：写操作无论成功失败，返回后由应用层只做一次 `refreshRev++`（失败也可能改变工作区）；不允许每个面板各自决定何时刷新，避免数据不一致。
 6. **尽早取消**：所有 fetch 使用传入的 `ctx`；`exec.CommandContext`；选择切换不等待旧请求（`ui.NewAsync` 自动取消），切换仓库/关闭窗口取消该仓库全部任务。
-7. **有界数据**：诊断 stderr 上限 64 KiB；结构化 `status`/`log` 的成功输出上限 16 MiB，超限以 `ErrGit` 显式失败、绝不截断后解析；diff/blob 每侧 2 MiB；提交日志分页（400/次），提交图列宽上限 8。
+7. **有界数据**：诊断文本上限 64 KiB（stderr，冲突类操作可并入 stdout；含截断提示）；结构化 `status`/`log` 的成功输出上限 16 MiB，超限以 `ErrGit` 显式失败、绝不截断后解析；diff/blob 每侧 2 MiB；提交日志分页（400/次），提交图列宽上限 8。
 8. **批量优先**：`stage/unstage/discard` 接受多路径一次执行；禁止对 N 个文件循环起 N 个 git 进程。
 9. **文件监听只做提示且只盯当前仓库**：使用 `fsnotify v1.10.1`（Windows ReadDirectoryChangesW / Linux inotify / macOS kqueue），三端都显式递归添加目录（覆盖 `RepoInfo.Root`、`GitDir` 根与 `CommonDir/refs`，进行中标记只查 `GitDir`），共用 10,000 目录上限；达到上限或监听失败时降级为手动 + 聚焦刷新。同一时刻只监听当前打开的仓库，切换仓库立即刷新一次并丢弃旧监听事件；事件尾部去抖（默认 3 s，`watch.debounceMs` 可配）+ 最大等待（默认 15 s，`watch.maxWaitMs`），窗口内多文件变化合并为一次整快照刷新；刷新在途时新事件只排队一次尾部补刷；窗口不可见时事件只记 `dirty`，恢复可见/聚焦时立即刷新一次。
 10. **昂贵视图惰性化**：DiffView 只在有选中文件时创建；提交详情只加载选中项；并排/统一切换通过 `DynamicOn` 重挂载。
@@ -195,13 +195,15 @@ LITHE_BENCH_REPO=<generated-dir> \
 500/200），证明列表按可见行构建而非整表重建。
 
 冷启动、空闲 CPU、真机滚动帧、网络超时、监听风暴和 §6.2 的全项真机人工
-验收尚未完成。`docs/acceptance/parity/README.md` 记录了 2026-12-30 两次
+验收尚未完成。`docs/acceptance/parity/README.md` 记录了 2026-12-30 三次
 局部 CUA 真机走查：第一轮（`889fbd3`）打开/暂存/提交/History/Search/分支，
 第二轮（`ce0496b`）hunk 丢弃、stash 创建与只读详情、annotated tag、rebase
-冲突中止和解决暂存后的继续；两轮都只覆盖局部，不能当作 §6.2 的端到端
-验收。`docs/acceptance/m1/` 的六张截图来自 `ui.NewTester`，是亮/暗视图
-验收图，不是真机截图。因此 §6.2 的复选框保持未勾选；不得把合成数字或
-测试器截图当作端到端验收结果。
+冲突中止和解决暂存后的继续，第三轮（`ad24f9b` 及后续修复）重置所有（hard
+reset to HEAD）、真实 merge 冲突中止与解决暂存后的继续，并修复合并冲突
+内联错误只显示 `git merge failed (exit 1)` 的分类问题；三轮都只覆盖局部，
+不能当作 §6.2 的端到端验收。`docs/acceptance/m1/` 的六张截图来自
+`ui.NewTester`，是亮/暗视图验收图，不是真机截图。因此 §6.2 的复选框保持
+未勾选；不得把合成数字或测试器截图当作端到端验收结果。
 
 ### 6.5 M1 任务 11 复测（2026-12-30）
 

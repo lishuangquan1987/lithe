@@ -223,7 +223,7 @@ amend           *ui.Signal[bool]          // 修订上次提交
 - **工作目录**：仓库根目录；克隆/初始化用目标父目录。
 - **git 目录**：`GitDir` 由 `git rev-parse --absolute-git-dir` 获取，`CommonDir` 由 `git rev-parse --git-common-dir` 获取（相对路径相对 `Root` 解析）；不假设是 `<Root>/.git`（worktree/子模块下不同）。链接 worktree 的 `GitDir` 是 `<主仓>/.git/worktrees/<name>`，引用与对象实际位于 `CommonDir`；进行中标记只查 `GitDir`。
 - **Windows 隐藏控制台窗口**：通过平台构建标签文件为子进程设置 `HideWindow`，避免每次调用闪现黑色控制台。
-- **输出限额**：诊断 stderr 上限 64 KiB（超限截断并标注）；结构化 `status`/`log` 的成功输出统一上限 16 MiB，超过以 `ErrGit` 显式失败，**绝不截断后继续解析**；diff/blob 每侧读取上限 2 MiB，超过按 `DiffTooLarge` 保留截断文本并标注（§5.5）。
+- **输出限额**：诊断文本（stderr；冲突类操作可并入 stdout 的冲突输出）合计上限 64 KiB（超限截断，截断提示计入上限且只在末尾出现一次）；结构化 `status`/`log` 的成功输出统一上限 16 MiB，超过以 `ErrGit` 显式失败，**绝不截断后继续解析**；diff/blob 每侧读取上限 2 MiB，超过按 `DiffTooLarge` 保留截断文本并标注（§5.5）。
 - **错误模型**：`GitError{Kind, Op, Args, ExitCode, Stderr, LockPath, Version, Timeout}`；`LockPath`（锁分类时提取）与 `Version`（`git --version` 预检解析）可选，由分类/预检一次性提取，UI 不解析 stderr。`Timeout` 是可选的 `time.Duration`，由 `g.run` 与克隆填实际超时值，供 `ErrTimeout` 的“操作超时（N 秒）”显示（克隆 600 s、普通网络 120 s；零值保留旧文案回退）。分类与脱敏规则见[数据模型 §8](data-model.md#8-错误)。
 - **配置隔离与信任边界**：每次调用都显式中和会改变机器输出或触发外部程序的用户/仓库配置（见统一前缀与环境变量）：禁用 pager、颜色、外部 diff、textconv、fsmonitor、交互编辑器与终端提示；**不禁用** hooks（commit/checkout 等写操作与用户终端 git 行为一致，属用户对本地仓库的信任范围）和凭据助手。仓库自带 hooks 在首次写操作时可能执行，需在安全说明中告知用户（见 §9）。
 - **取消语义**：只读与网络操作随 `ctx` 取消，取消产生 `ErrCanceled`，不弹错误；只读取消不改变 `refreshRev`。网络写操作（fetch/pull/push）取消后由应用层统一 `refreshRev++` 一次（可能已部分更新本地引用，D1）；本地写操作（暂存/提交/检出/合并等）不提供取消入口。应用退出时取消全部在途任务；被中断的本地写可能留下 `index.lock`，下次操作按 `ErrLocked` 提示，应用不自动删锁。
@@ -328,7 +328,7 @@ amend           *ui.Signal[bool]          // 修订上次提交
 - 超过上限的文本展示提示“文件过大，仅显示前 2 MiB”并对截断后的文本做 diff，同时明确标注已截断。
 - 空文件与删除文件遵循 git diff 语义：空侧不显示行号。
 - 已读文本在内存保留最近 8 个文件：缓存键为 `{RepoGen, Rev, FileDiff.Key}`，总文本 ≤ 16 MiB，超出按 LRU 淘汰；刷新使 `Rev` 变化而重新读取（不命中旧缓存），但 `FileDiff.Key` 仍是文件身份、选中身份不变。只缓存 `DiffText`/`DiffTooLarge` 的有界文本，不缓存“没读到/二进制/特殊/缺失”等失败结果（下次重试）。
-- `status`/`log` 等结构化命令的成功输出上限 16 MiB，超限以 `ErrGit` 显式失败，绝不截断后继续解析；诊断 stderr 上限 64 KiB（§5.1）。
+- `status`/`log` 等结构化命令的成功输出上限 16 MiB，超限以 `ErrGit` 显式失败，绝不截断后继续解析；诊断文本上限 64 KiB（冲突类操作含 stdout，§5.1）。
 
 ### 5.6 超时、并发与锁
 
@@ -438,7 +438,7 @@ lithe/
 - **hooks 与凭据助手属用户信任范围**：写操作（提交、检出、合并等）会像终端 git 一样执行仓库 hooks；认证沿用系统凭据助手/SSH。应用不保存凭据、不读取或展示环境变量。README 与安全说明需告知“在不可信仓库中执行写操作会运行其 hooks”。
 - **safe.directory 不自动修改**：遇到 `dubious ownership` 只展示原因与可复制的 `git config --global --add safe.directory <path>` 命令，由用户决定。
 - **确认对话框**：M1 覆盖丢弃改动、删除未跟踪文件、强制删除未合并分支；parity 增加全部 §8 对话框（拉取/推送/获取/分支/合并/贮藏/丢弃/标签/重置/变基/拣选/回退/克隆/远端/设置/Git Flow）。确认文案写明对象与后果（见[交互规格 §8](interactions.md#8-对话框)）；选择/文件回落与禁止状态见 §10。
-- **输出脱敏**：错误展示前按[数据模型 §8](data-model.md#8-错误)脱敏（URL 用户信息、token/password 字段），不显示环境变量；stderr 超 64 KiB 截断。
+- **输出脱敏**：错误展示前按[数据模型 §8](data-model.md#8-错误)脱敏（URL 用户信息、token/password 字段），不显示环境变量；诊断文本超 64 KiB 截断（含截断提示，冲突类操作的 stdout 同样脱敏）。
 - **不自动删锁**：`index.lock` 占用只提示，不替用户删除 `.git/index.lock`。
 - **文件系统边界**：读取工作区文件、删除未跟踪文件前，将路径与 `RepoInfo.Root` 做 `filepath.Rel` 检查（不得逃出根目录，符号链接按 `os.Stat` 语义处理）；只读上限 2 MiB；删除未跟踪文件必须用户确认。
 - **不改写 `.git`**：所有仓库写入交给 `git` 的原子机制（锁文件、对象写完再更新引用）；本应用对 git 目录只做两件事：`os.Stat` 判断固定标记文件是否存在（进行中操作检测），以及 `git rev-parse` 拿到路径；不读写 `.git` 内文件内容。

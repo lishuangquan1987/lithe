@@ -11,6 +11,7 @@
 
 - M1 日常功能面（2026-12-30）：欢迎页/最近仓库、多仓库标签页、工作区暂存与提交、差异与分块操作、History 图/范围查询/详情、分支、标签、Stash、冲突继续/中止/跳过、Fetch/Pull/Push、Search（已加载范围与全部历史）、远端管理、设置、克隆、Git Flow、终端/资源管理器入口；并补齐多项安全与错误回归测试。部分功能已超过原 M1 路线图清单，按 SourceTree parity 计划交付。
 - M1 验收材料（2026-12-30）：新增 `docs/acceptance/parity/` 下 10 张 `ui.NewTester`（1080×700）亮/暗视图图，覆盖欢迎、工作区、History、Search 结果与克隆对话框；它们是测试器渲染，不是真机截图。重新生成需 `LITHE_WRITE_PARITY_SCREENSHOTS=1`；未设置时该测试跳过。另附 5 张 CUA 局部真机走查图 `real-cua-*.png`（1334×867，文件状态 diff → 暂存/提交 → History → Search → 创建分支）；只是局部走查，不代替完整真机/性能验收。
+- M1 CUA 验收材料（2026-12-30，续）：按任务 11 追加第二、三轮局部真机走查图 `real-cua2-*.png`（12 张）与 `real-cua3-*.png`（13 张），覆盖 hunk 丢弃、stash 创建/只读详情、annotated tag、rebase 冲突中止/继续、重置所有（hard reset to HEAD）及真实 merge 冲突中止/继续；并记录第三轮真机发现的 merge 冲突错误文案及修复。仍只是局部走查，不代替 `docs/performance.md` §6.2 的完整真机/性能验收。
 - 项目文档：产品设计、架构设计、性能设计、路线图、开发指南（见 `docs/`）。
 - 设计补充（2026-12-29）：新增数据模型、交互规格、持久化设计三份文档；架构补充文件监听与 3 s 可配置去抖/最大等待、仅当前仓库监听、切换仓库立即刷新、命令超时与并发上限、进行中操作状态检测、配置隔离与安全边界、提交图算法精确化；明确只支持 Git（不含 Mercurial/SVN）；补充忙碌与等待反馈规范（点击 1 帧反馈、>150 ms 顶栏任务名、骨架与 pending、禁止阻塞式进度弹窗）；修正图标方案、性能规则条数、界面语言与术语、版本号等不一致。
 - 确定 UI 组件库为 **mygo-antdesign v2**（Ant Design 风格，紧凑密度，主题修订重建根视图）；文档补充组件库约定、版本固定方式与已知接入注意事项。
@@ -24,6 +25,7 @@
 
 ### Fixed
 
+- 2026-12-30 真机 merge 冲突错误文案修复：Git 2.52 将 merge 冲突说明写到 stdout 而 stderr 为空，执行器误将冲突判为普通 `ErrGit`，合并对话框只显示 `git merge failed (exit 1)`。现在分类仍只读 stderr，仅在结果为 `ErrGit`、操作属冲突类且 stdout 有明确冲突标记时升级 `ErrConflict`；stdout 只并入脱敏诊断并与 stderr 共享 64 KiB 上限（截断提示计入、仅在末尾一次）。回归覆盖 tls/ssl/index.lock 文件名误判、stderr 认证优先、stdout 脱敏、仅 stdout/双流超限/恰好 64 KiB 边界及真实 merge 的 `ErrConflict`/可读文案。
 - 2026-12-30 复核修复：History 提交图自绘误用窗口坐标（图形被行裁切而不显示），改为按 `ui.Box.Draw` 回调的 rect 偏移绘制并新增像素级回归；Search 结果长作者名在 34 px 行高内换行，为作者列加 `SingleLine` 并新增布局回归；Tester 截图生成前将指针移到中性区并预选 `main.go`，连续两次重新生成 10 张 PNG 哈希一致（见 `docs/acceptance/parity/README.md`）。以上是提交 `889fbd3` 后未提交的工作树改动。
 
 ## [0.0.1] - 2026-12-28

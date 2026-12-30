@@ -89,7 +89,7 @@ go doc github.com/egoist/mygo/ui.List
 - 统一走 `gitx` 执行器：`exec.CommandContext(ctx, "git", args...)`，**不经过 shell**；所有 git 调用设置 `GIT_LITERAL_PATHSPECS=1`，路径参数前加 `--`，防止 `:(magic)` 与通配符展开。
 - 读取命令带 `--no-pager`、`GIT_TERMINAL_PROMPT=0`、`GIT_OPTIONAL_LOCKS=0`；写命令带 `GIT_TERMINAL_PROMPT=0`、`GIT_MERGE_AUTOEDIT=no`；所有命令统一 `LC_ALL=C`、`GIT_LITERAL_PATHSPECS=1`。
 - 解析一律使用机器可读格式（`--porcelain=v2 -z`、`for-each-ref --format=…`、自定义 `--format`），**禁止**解析人类可读输出。
-- 诊断 stderr 保留 ≤ 64 KiB；结构化 `status`/`log` 成功输出上限 16 MiB，超限以 `ErrGit` 失败、绝不截断后解析；diff/blob 每侧读 2 MiB；日志单批 400 条。
+- 诊断文本保留 ≤ 64 KiB（stderr，冲突类操作可并入 stdout；含截断提示）；结构化 `status`/`log` 成功输出上限 16 MiB，超限以 `ErrGit` 失败、绝不截断后解析；diff/blob 每侧读 2 MiB；日志单批 400 条。
 - 所有写操作经服务层串行队列；无论成功失败都在返回后由应用层统一 `refreshRev++` 一次（失败也可能改变工作区），不在各处自行刷新。
 - 不直接读写 `.git` 目录下的文件（`HEAD`、`index` 等），一律通过 git 命令。
 - 新增 git 子命令前，先在 `gitstatus_test.go` / 对应测试里用真实 git 验证输出格式假设。
