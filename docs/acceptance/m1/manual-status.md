@@ -381,3 +381,55 @@
   标准仍未完整达成。首次加入该测试后的完整 `go test ./...` 644.872s exit1
   仅 `TestRebaseCherryPickRevertReset` 被 Windows R6016 污染（无 race），
   隔离 `-count=3` PASS 25.270s；重试完整 `go test ./...` PASS 616.249s、0 fail。
+
+## 2026-12-30 续：2k 文件全选暂存期间交互验收与 Windows argv 上限修复（自动测试，非 CUA）
+
+- 新增 env-gated `ui_workcopy_large_test.go`
+  `TestLargeWorkcopyStageAllKeepsListInteractive`（仅
+  `LITHE_LARGE_STAGE_TEST=1` 运行，默认 skip）：真实临时 repo 用 16 并发
+  writer 写 2000 个未跟踪文件，真实 `loadMeta` 得 2000 条 `Changes`，
+  `newWCFixture` 使用真实 `a.svc`。测试包装 `workcopyWrite` 但仍调用生产
+  `a.runWrite`，先在调用真实 `Stage` 前用 gate 保持 busyCount=1；放行后
+  等进入真实 `Stage` 并留 200 ms 让 git spawn，再在实际执行期间交互一次。
+- 结果：点击“暂存所有”后 busyCount=1、按钮置灰；busy 中 `.Scroll` 3000 行
+  见 `file-0108.txt` 入视口（rect Y=156.53；原 `file-0000.txt` 的
+  Y=132.53 已滚出），用该行左侧坐标 `ClickAt` 选中
+  `bulk/file-0108.txt`，`Focus("工作区文件")` + `KeyDown` 又移走选择；
+  click 后、滚动后、选择后 busyCount 均 1。放行后 **204.4916 ms**（日志确认
+  正在真实 Stage、busy=1）再做 KeyDown，选择从
+  `bulk/file-0109.txt` → `bulk/file-0110.txt`（busy after=1）。最终无错误
+  弹窗，`git diff --cached --name-only -z` 有 2000 个条目，
+  `git diff --name-only -z` 为空。
+- **真实 bug**：修复前首跑同一验收，点击暂存后弹窗“暂存失败”，正文开头
+  `fork/exec D:\Install\Git\bin\git.exe: The filename or extension is too long.`；
+  原 `git add -A -- <2000 paths>` 超过 Windows CreateProcess 的 32,767
+  字符命令行上限。
+- **修复**：`gitops.go` 新增 `pathspecStdin`；`Stage`/`Unstage`/`Discard`
+  经 `cleanGitPaths` 后把 NUL 分隔路径从 stdin 传入
+  `--pathspec-from-file=- --pathspec-file-nul`（Stage：
+  `git add -A ...`；有 HEAD unstage：`git restore --staged ...`；无 HEAD：
+  `git rm --cached -q ...`；Discard：`git restore --worktree ...`）。仍是
+  一次 writeQueue 写操作、一次 git 进程，仍设 `GIT_LITERAL_PATHSPECS=1`；
+  Git 2.30 的 add/restore/rm 文档均支持该选项。
+- 验证：默认 Windows-only `gitops_large_test.go`
+  `TestGitLargePathListsUsePathspecStdin` 在同一真实 2000 文件 repo 依次
+  Stage→Unstage→Stage+commit→改 2000→Discard，普通 PASS 43.22 s（阶段
+  Stage 18.49 s、Unstage 0.20 s、restage+commit 2.86 s、Discard 9.27 s）；
+  与既有 5 个 Git 操作测试同跑 `-race` PASS 63.568 s、0 DATA RACE；WSL2
+  Ubuntu-24.04（git 2.43.0）CGO=0 交叉编译测试空仓库 Stage/Unstage、
+  Partial、特殊名（含真实 `:(top)literal.txt`）与 Discard 全 PASS exit0
+  （Windows-only 大路径测试按设计 skip）；`go tool mygo vet .` exit0。
+  最终验收单跑 PASS 27.29 s，`-count=2` PASS 34.54 s / 41.32 s（两次重复
+  约 203.5 / 205.7 ms 时均确认真实 Stage 中 busy=1、选择 0109→0110）。
+- 完整回归：最终版 `go test ./...` 首轮 658.887 s exit1 仅
+  `TestSearchParseCommitPathIndexAndRealPaths` 的 commit hash 被 Windows
+  R6016 污染（无 race），隔离 `-count=3` PASS 15.533 s；重试完整
+  `go test ./...` PASS 641.699 s、0 fail（新 Windows-only 大路径回归
+  PASS 44.31 s；env-gated 验收自动 skip）。独立审核无阻断。
+- **边界**：上述均为 `ui.Tester` 无窗口视图测试；gate 期交互与放行 200 ms 后
+  实际 Stage 中交互均已验证，但仍不是真机滚动帧/帧耗时，也不把 Stage 耗时
+  当吞吐基准。§6.2 整张、任务 11 步骤 1/4 与 M1 退出标准仍未完成。
+- CI 备注：上一提交 run44（`c84c851`）Ubuntu（含 race）与 Windows success，
+  macOS job `cancelled`，annotations 为 “The job was not acquired by Runner
+  of type hosted even after multiple attempts” 与 macOS arm64 容量提示，
+  不是测试失败。

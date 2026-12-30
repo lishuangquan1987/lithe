@@ -2707,3 +2707,54 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
   污染（无 race），隔离 `-count=3` PASS 25.270s；重试完整 `go test ./...`
   PASS 616.249s、0 fail。该项验证 UI 过期结果保护；§6.2 整张、任务 11 步骤
   1/4 与 M1 退出标准仍未完成。
+
+### 9.15 2k 文件全选暂存期间交互验收与 Windows argv 上限修复（2026-12-30 续）
+
+- **目标**：§6.2“2k 文件变更仓库：全选暂存后台执行期间，界面仍可滚动与
+  切换选择”。此前只有 `busyCount.Set(1)` 模拟，小 fixture 未起真实 2k
+  Stage。
+- **验收**：新增 `ui_workcopy_large_test.go` 的
+  `TestLargeWorkcopyStageAllKeepsListInteractive`（仅
+  `LITHE_LARGE_STAGE_TEST=1` 运行，默认 skip）：真实临时 repo 写 2000 个
+  未跟踪文件，真实 `loadMeta`/`newWCFixture`（真实 `a.svc`），包装
+  `workcopyWrite` 但调用生产 `a.runWrite`；先在真实 `Stage` 前用 gate
+  保持 busy=1，放行后等进入真实 `Stage`、200 ms 后再在真实执行阶段做一次
+  KeyDown。
+- **交互结果**：点击“暂存所有”后 busy=1、按钮 disabled；busy 中 `.Scroll`
+  3000 行见 `file-0108.txt`（rect Y=156.53，原 `file-0000.txt` Y=132.53
+  滚出），`ClickAt` 行左侧选中 `bulk/file-0108.txt`，Focus+KeyDown 移走
+  选择；click/滚动/选择后 busy 均 1。放行后 204.4916 ms（日志确认真实
+  Stage 中、busy=1）再 KeyDown，选择由 `bulk/file-0109.txt` →
+  `bulk/file-0110.txt`（busy after=1）；最终无错误弹窗，`git diff
+  --cached --name-only -z` 数到 2000 条，`git diff --name-only -z` 空。
+  最终验收单跑 PASS 27.29 s，`-count=2` PASS 34.54 s / 41.32 s（两次重复
+  也在约 203.5 / 205.7 ms 记录 busy=1 与 0109→0110）。
+- **真实 bug 与修复**：首跑（修复前）点击暂存后弹“暂存失败”：
+  `fork/exec D:\Install\Git\bin\git.exe: The filename or extension is too long.`；
+  一次 `git add -A -- <2000 paths>` 超过 Windows CreateProcess 32,767
+  字符上限。`gitops.go` 增 `pathspecStdin`；`Stage`/`Unstage`/`Discard`
+  经 `cleanGitPaths` 后用 stdin NUL pathspec
+  （`--pathspec-from-file=- --pathspec-file-nul`；`add -A`、
+  `restore --staged`、`rm --cached -q`、`restore --worktree`）。仍一次写
+  队列操作/一次 git 进程、`GIT_LITERAL_PATHSPECS=1`；Git 2.30 的
+  add/restore/rm 文档均列出该选项；`docs/architecture.md` §5.1/§5.4 与
+  performance §3 规则 8 已同步。
+- **回归**：新增 `gitops_large_test.go`
+  `TestGitLargePathListsUsePathspecStdin`（仅 Windows 运行，其他系统 skip；
+  现有小路径测试覆盖共通语义），同一 2000 文件 repo：Stage 18.49 s →
+  Unstage 0.20 s → Stage+commit 2.86 s → 改 2000 → Discard 9.27 s，真实
+  索引/工作区/抽样结果全 PASS；普通 43.22 s，与既有 5 个 Git 操作测试
+  `-race` PASS 63.568 s、0 DATA RACE。WSL2 Ubuntu-24.04（git 2.43.0）
+  CGO=0 Linux test binary 跑空仓库 Stage/Unstage、Partial、特殊名（含真实
+  `:(top)literal.txt`）与 Discard 全 PASS exit0。`go tool mygo vet .`
+  exit0。
+- **完整回归与审核**：最终版 `go test ./...` 首轮 658.887 s exit1 仅
+  `TestSearchParseCommitPathIndexAndRealPaths` 的 commit hash 被 Windows
+  R6016 污染（无 race），隔离 `-count=3` PASS 15.533 s；重试完整
+  `go test ./...` PASS 641.699 s、0 fail（新 Windows-only 大路径回归
+  PASS 44.31 s；env-gated 验收自动 skip）。独立审核无阻断。
+- **边界**：UI Tester 无窗口视图测试，不是真机滚动帧/帧耗时；gate 期交互
+  与放行后实际 Stage 中交互均已验证，但 Stage 耗时不当吞吐基准；§6.2
+  整张、任务 11 步骤 1/4 与 M1 退出标准仍未完成。CI 备注：run44
+  （`c84c851`，History rapid）Ubuntu（含 race）/Windows success，macOS
+  job cancelled 的 annotations 为 Runner 未获取（容量），非测试失败。

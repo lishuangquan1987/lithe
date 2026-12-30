@@ -203,9 +203,10 @@ amend           *ui.Signal[bool]          // 修订上次提交
 
 ### 5.1 调用约定
 
-- **永不经过 shell**：`exec.CommandContext(ctx, "git", args...)`；默认所有 git 调用设置 `GIT_LITERAL_PATHSPECS=1`，路径以 `--` 隔离后再按字面解释，杜绝注入以及 `:(magic)` 与通配符展开。只有以下两类**请求级**例外通过 `gitRequest.NoLiteralPathspec` 清除该命令的环境变量，不改全局环境：
+- **永不经过 shell**：`exec.CommandContext(ctx, "git", args...)`；默认所有 git 调用设置 `GIT_LITERAL_PATHSPECS=1`，命令行路径以 `--` 隔离后再按字面解释（大批路径走 stdin，见下一条），杜绝注入以及 `:(magic)` 与通配符展开。只有以下两类**请求级**例外通过 `gitRequest.NoLiteralPathspec` 清除该命令的环境变量，不改全局环境：
   1. **无 pathspec 的 stash**：`stash push --include-untracked/--all/--keep-index`。实测强制 literal 时 Git 不会把未跟踪项放入 stash，且 `--keep-index` 的无 pathspec 形式会报 pathspec 错误并留下错误状态；只允许这类没有携带任何路径参数的命令清除该变量（无路径可被解释）。用户指定 `Paths`（“选中的文件”）时仍启用 literal。
   2. **Search 全部历史的路径查询**：`loadSearchAll` 先用 `buildSearchArgs`/`cleanGitPaths` 得到纯字面、经清洗的路径，然后**仅在这一个请求**中经 `readWithoutLiteralPathspec` 清除 `GIT_LITERAL_PATHSPECS`，并在 git 参数末尾的路径前加 `:(literal,icase)`。原因是 Git 不允许全局 literal 模式与 `icase` pathspec magic 混用；`literal` 仍保证搜索文本不被当通配符或 magic。已加载范围的 Search Path 是内存 `contains`（大小写不敏感），不发 git pathspec，也不走该例外；不得把这条例外推广到普通用户路径或直接用未清洗输入作为 pathspec。
+- **大批路径走 stdin pathspec**：`stage/unstage/discard` 的 `cleanGitPaths` 结果以 NUL 分隔从 stdin 传入，参数用 `--pathspec-from-file=- --pathspec-file-nul`（`GIT_LITERAL_PATHSPECS=1` 仍生效）；避免 Windows CreateProcess 的 32,767 字符 argv 上限。仍是一次写队列操作、一次 git 进程（§5.4、performance §6.13）；其他少量路径命令仍以 `--` 加 argv 传路径。
 - **统一前缀**：`--no-pager -c core.quotepath=false -c color.ui=false -c core.fsmonitor=false`。`diff` / `show` 类命令再加 `--no-ext-diff --no-textconv`（防止用户或仓库配置里的外部 diff / textconv 命令改变输出或执行程序）。
 - **环境变量**：
 
@@ -275,9 +276,9 @@ amend           *ui.Signal[bool]          // 修订上次提交
 
 | 操作 | 命令 | 备注 |
 |---|---|---|
-| 暂存 | `git add -A -- <paths…>` | 一次传多路径，避免逐文件起进程 |
-| 取消暂存 | 有 HEAD：`git restore --staged -- <paths…>`；无 HEAD：`git rm --cached -q -- <paths…>` | 空仓库特例 |
-| 丢弃未暂存改动 | `git restore --worktree -- <paths…>`；未跟踪文件走确认框后删除（`os.Remove`） | 仅针对未暂存分组；必须先确认（见交互规格 §8.7） |
+| 暂存 | `git add -A --pathspec-from-file=- --pathspec-file-nul`（stdin：NUL 分隔的 `cleanGitPaths` 路径） | 一次传多路径，避免逐文件起进程；大路径集不占 argv（§5.1） |
+| 取消暂存 | 有 HEAD：`git restore --staged --pathspec-from-file=- --pathspec-file-nul`；无 HEAD：`git rm --cached -q --pathspec-from-file=- --pathspec-file-nul`（同为 stdin 路径） | 空仓库特例 |
+| 丢弃未暂存改动 | `git restore --worktree --pathspec-from-file=- --pathspec-file-nul`（stdin 路径）；未跟踪文件走确认框后删除（`os.Remove`） | 仅针对未暂存分组；必须先确认（见交互规格 §8.7） |
 | 提交 / 修订 | `git commit -F - [--amend]`，提交信息走 stdin | 不走 `-m`，避免命令行长度与转义问题；Amend 且无暂存内容时只改提交信息 |
 | Fetch | `FetchWithOptions`: `--all`（全部远程）、`--prune`、`--tags` | UI 打开交互 §8.3 对话框，不再直接触发无选项 fetch |
 | Pull | `PullWithOptions`/`pullArgs`: `git pull --no-edit [--no-commit] [--log] [--no-ff] [--rebase] <remote> <remoteBranch>` | 打开 §8.1 对话框；`Rebase` 与 `--no-ff`/`--log`/`--no-commit` 互斥（构造器拒绝并禁用）；本地目标先校验/必要 switch；失败显示 Git 原因 |

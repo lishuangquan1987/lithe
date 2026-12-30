@@ -47,7 +47,7 @@
 5. **每次刷新只有一次“真相生成”**：写操作无论成功失败，返回后由应用层只做一次 `refreshRev++`（失败也可能改变工作区）；不允许每个面板各自决定何时刷新，避免数据不一致。
 6. **尽早取消**：所有 fetch 使用传入的 `ctx`；`exec.CommandContext`；选择切换不等待旧请求（`ui.NewAsync` 自动取消），切换仓库/关闭窗口取消该仓库全部任务。
 7. **有界数据**：诊断文本上限 64 KiB（stderr，冲突类操作可并入 stdout；含截断提示）；结构化 `status`/`log` 的成功输出上限 16 MiB，超限以 `ErrGit` 显式失败、绝不截断后解析；diff/blob 每侧 2 MiB；提交日志分页（400/次），提交图列宽上限 8。
-8. **批量优先**：`stage/unstage/discard` 接受多路径一次执行；禁止对 N 个文件循环起 N 个 git 进程。
+8. **批量优先**：`stage/unstage/discard` 接受多路径一次执行，禁止对 N 个文件循环起 N 个 git 进程；路径集经 `--pathspec-from-file=-` + `--pathspec-file-nul` 由 stdin 传，避免 Windows CreateProcess 的 32,767 字符 argv 上限（见 §6.13）。
 9. **文件监听只做提示且只盯当前仓库**：使用 `fsnotify v1.10.1`（Windows ReadDirectoryChangesW / Linux inotify / macOS kqueue），三端都显式递归添加目录（覆盖 `RepoInfo.Root`、`GitDir` 根与 `CommonDir/refs`，进行中标记只查 `GitDir`），共用 10,000 目录上限；达到上限或监听失败时降级为手动 + 聚焦刷新。同一时刻只监听当前打开的仓库，切换仓库立即刷新一次并丢弃旧监听事件；事件尾部去抖（默认 3 s，`watch.debounceMs` 可配）+ 最大等待（默认 15 s，`watch.maxWaitMs`），窗口内多文件变化合并为一次整快照刷新；刷新在途时新事件只排队一次尾部补刷；窗口不可见时事件只记 `dirty`，恢复可见/聚焦时立即刷新一次。
 10. **昂贵视图惰性化**：DiffView 只在有选中文件时创建；提交详情只加载选中项；并排/统一切换通过 `DynamicOn` 重挂载。
 11. **避免大范围 `Dynamic`**：`ui.Dynamic` 内的所有信号变化都会重建整块；仅对确实需要整体替换的小块使用 `DynamicOn(key)`，其余用绑定、`Show`、`For`。
@@ -145,6 +145,9 @@
 - [ ] 连续快速切换 5 个提交：只显示最后选中提交的详情与差异（无过期结果覆盖）。
 - [ ] 点击写操作 1 帧内出现反馈（按钮置灰/行内 spinner）；网络操作 ≥ 150 ms 必现顶栏任务名与取消按钮；操作期间列表仍可滚动、切换视图，无阻塞式进度弹窗。
 - [ ] 启动时应用浅色/深色主题、窗口缩放：无布局抖动，DiffView 正常重排。
+
+最新局部证据见 §6.11（真实监听）、§6.12（History 快速切换）与 §6.13
+（2k 文件全选暂存期间的交互）；各项仍未勾选。
 
 ### 6.3 性能问题处理流程
 
@@ -565,3 +568,58 @@ exit0。首次加入该测试后的完整 `go test ./...` 644.872s exit1 仅
 `TestRebaseCherryPickRevertReset` 被 Windows R6016 污染（无 race），隔离
 `-count=3` PASS 25.270s；重试完整 `go test ./...` PASS 616.249s、0 fail。
 该条只验证 UI 的过期结果保护，§6.2 整张 checklist 仍未勾选。
+
+### 6.13 2k 文件全选暂存期间的交互验收与 Windows 路径参数上限修复（2026-12-30 续）
+
+- `ui_workcopy_large_test.go` 新增
+  `TestLargeWorkcopyStageAllKeepsListInteractive`（仅
+  `LITHE_LARGE_STAGE_TEST=1` 运行，默认 skip；未改生产 UI 代码）：真实临时
+  repo 用 16 并发 writer 写 2000 个未跟踪文件，真实 `loadMeta` 得 2000 条
+  `Changes`，沿用 `newWCFixture`（真实 `a.svc`）。测试只包装
+  `workcopyWrite`，仍调用生产 `a.runWrite`；先以 gate 保持后台写未返回，
+  放行后再确认进入真实 `Stage` 调用并继续交互。
+- 点击“暂存所有”后 `busyCount=1`、按钮置灰；busy 中滚动列表 3000 行
+  （首行 `file-0000.txt` 的 rect Y=132.53，滚出后可见
+  `file-0108.txt` rect Y=156.53），用该行左侧坐标 `ClickAt` 选中
+  `bulk/file-0108.txt`，`Focus("工作区文件")` + `KeyDown` 又把选择移走；
+  click 后、滚动后、选择切换后三次断言 busyCount 均 1。放行 gate 后等后台
+  进入真实 `Stage`、留 200 ms 让 git spawn；此时 busyCount 仍 1，再做一次
+  KeyDown：单跑日志记录 release 后 204.4916 ms 把选择
+  `bulk/file-0109.txt` → `bulk/file-0110.txt`（busy after=1）。随后真实
+  `svc.Stage(2000 paths)` 完成、无错误弹窗，
+  `git diff --cached --name-only -z` 数到 2000 个 NUL 结尾条目，
+  `git diff --name-only -z` 为空。
+- **发现并修复真实 bug**：修复前首跑同一验收在点击暂存后出现“暂存失败”
+  弹窗，正文开头为
+  `fork/exec D:\Install\Git\bin\git.exe: The filename or extension is too long.`；
+  原 `git add -A -- <2000 paths>` 超过 Windows CreateProcess 的 32,767
+  字符命令行上限。现在 `gitops.go` 新增 `pathspecStdin`，
+  `Stage`/`Unstage`/`Discard` 仍先经 `cleanGitPaths`，再把路径以 NUL 分隔
+  经 stdin 传：`git add -A --pathspec-from-file=- --pathspec-file-nul`；
+  有 HEAD 的 unstage 用 `git restore --staged ...`、无 HEAD 用
+  `git rm --cached -q ...`；discard 用 `git restore --worktree ...`（均带
+  上述两个 pathspec 选项）。仍是一次 writeQueue 写操作、一次 git 进程，
+  仍设 `GIT_LITERAL_PATHSPECS=1`；Git 2.30 的 add/restore/rm 文档均已列出
+  `--pathspec-from-file` 与 `--pathspec-file-nul`。
+- 回归：新增 `gitops_large_test.go` 的
+  `TestGitLargePathListsUsePathspecStdin`（仅 Windows 运行，其他系统 skip；
+  小路径现有测试覆盖共通 stdin 语义）。同一真实 2000 文件 repo 依次
+  Stage→Unstage→Stage+commit→改 2000→Discard，校验真实索引/工作区/抽样
+  内容；普通 PASS 43.22 s（阶段日志 Stage 18.49 s、Unstage 0.20 s、
+  restage+commit 2.86 s、Discard 9.27 s），与既有 5 个 Git 操作测试同跑
+  `-race` PASS 63.568 s、0 DATA RACE；`go tool mygo vet .` exit0。
+  WSL2 Ubuntu-24.04（git 2.43.0）用同一 CGO=0 Linux test binary 跑空仓库
+  Stage/Unstage、Partial、特殊名（含真实 `:(top)literal.txt`）与 Discard
+  全 PASS exit0（大路径测试按 Windows-only skip）。
+- 验收最终版单跑 PASS 27.29 s，`-count=2` PASS 34.54 s / 41.32 s；两次重复
+  都在 release 后约 203.5 / 205.7 ms 记录真实 Stage 执行中 busy=1 且
+  KeyDown 使选择 0109→0110，最终 staged 2000。均为 `ui.Tester` 无窗口视图
+  测试：gate 阶段的滚动/点击/切换发生在调用真实 `Stage` 之前，另有放行
+  200 ms 后实际 Stage 执行中的 KeyDown（busy=1）证明耗时阶段也可切换；
+  不是真机滚动帧/帧耗时测量，不把阶段耗时当吞吐基准。§6.2 整张仍不勾选，
+  真机滚动帧、冷启动首帧等仍缺。
+- 完整 `go test ./...`：最终版首轮 658.887 s exit1 仅
+  `TestSearchParseCommitPathIndexAndRealPaths` 的 commit hash 被 Windows
+  R6016 污染（无 race），隔离 `-count=3` PASS 15.533 s；重试完整
+  `go test ./...` PASS 641.699 s、0 fail（新 Windows-only 大路径回归
+  PASS 44.31 s；env-gated 验收自动 skip）。独立审核无阻断。
