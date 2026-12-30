@@ -128,11 +128,6 @@ type workcopyState struct {
 	amendSeq      int
 }
 
-// fetchWorkcopyHeadMessage is read off the write queue. Tests replace it.
-var fetchWorkcopyHeadMessage = func(ctx context.Context, a *app, rr RepoInfo) (string, error) {
-	return a.svc.HeadMessage(ctx, rr)
-}
-
 // workcopyWrite is the one write entry of this view; tests replace it to
 // observe which serialised operation a click asked for.
 var workcopyWrite = func(a *app, op, label string, network bool, onSuccess func(), fn func(context.Context) error) {
@@ -323,7 +318,7 @@ func (a *app) onWorkcopyAmend(meta *ui.Async[Meta], st *workcopyState, now, was 
 			ctx = a.backgroundCtx
 		}
 		go func() {
-			head, err := fetchWorkcopyHeadMessage(ctx, a, rr)
+			head, err := a.hooks.headMessage(ctx, a.svc, rr)
 			if err != nil {
 				return
 			}

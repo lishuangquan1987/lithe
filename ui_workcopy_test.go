@@ -990,12 +990,9 @@ func TestCommitCtrlEnterUsesSameAvailability(t *testing.T) {
 }
 
 func TestWorkingCopyAmendFillAndClear(t *testing.T) {
-	oldFetch := fetchWorkcopyHeadMessage
-	t.Cleanup(func() { fetchWorkcopyHeadMessage = oldFetch })
 	head := "feat: old subject\n\nold body"
-	fetchWorkcopyHeadMessage = func(context.Context, *app, RepoInfo) (string, error) { return head, nil }
-
 	f := newWCFixture(t, wcTestMeta())
+	f.a.hooks.headMessage = func(context.Context, *gitService, RepoInfo) (string, error) { return head, nil }
 	if err := f.tt.Click("修改最后一次提交"); err != nil {
 		t.Fatalf("check amend: %v", err)
 	}
@@ -1028,19 +1025,19 @@ func TestWorkingCopyAmendFillAndClear(t *testing.T) {
 	}
 
 	// A failed HEAD-message read changes nothing and opens no dialog.
-	oldFetch = fetchWorkcopyHeadMessage
-	fetchWorkcopyHeadMessage = func(context.Context, *app, RepoInfo) (string, error) {
+	f2 := newWCFixture(t, wcTestMeta())
+	f2.a.hooks.headMessage = func(context.Context, *gitService, RepoInfo) (string, error) {
 		return "", errors.New("boom")
 	}
-	f.a.commitMessage.Set("")
-	f.tt.Frame()
-	if err := f.tt.Click("修改最后一次提交"); err != nil {
+	f2.a.commitMessage.Set("")
+	f2.tt.Frame()
+	if err := f2.tt.Click("修改最后一次提交"); err != nil {
 		t.Fatalf("check amend with failing read: %v", err)
 	}
-	f.tt.Frame()
-	f.tt.Frame()
-	if f.a.commitMessage.Peek() != "" || f.a.errorDialogOpen.Peek() {
-		t.Fatalf("failed head read changed state: msg=%q dialog=%v", f.a.commitMessage.Peek(), f.a.errorDialogOpen.Peek())
+	f2.tt.Frame()
+	f2.tt.Frame()
+	if f2.a.commitMessage.Peek() != "" || f2.a.errorDialogOpen.Peek() {
+		t.Fatalf("failed head read changed state: msg=%q dialog=%v", f2.a.commitMessage.Peek(), f2.a.errorDialogOpen.Peek())
 	}
 }
 

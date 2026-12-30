@@ -31,6 +31,7 @@ type appHooks struct {
 	loadHistory          func(context.Context, *gitRunner, RepoInfo, HistoryQuery, int, int) (LogModel, error)
 	loadDiffPatch        func(context.Context, *gitRunner, RepoInfo, DiffRequest) (DiffPatch, error)
 	loadAuthorIdentity   func(context.Context, *gitRunner, RepoInfo) (AuthorIdentity, error)
+	headMessage          func(context.Context, *gitService, RepoInfo) (string, error)
 	loadCommitDetail     func(context.Context, *gitRunner, RepoInfo, Commit) (CommitDetail, error)
 	loadStashDetail      func(context.Context, *gitRunner, RepoInfo, Stash) (StashDetail, error)
 	verifyCommit         func(context.Context, *gitRunner, RepoInfo, string) error
@@ -77,12 +78,15 @@ func defaultAppHooks() appHooks {
 		loadHistory:        loadHistory,
 		loadDiffPatch:      loadDiffPatch,
 		loadAuthorIdentity: readAuthorIdentity,
-		loadCommitDetail:   loadCommitDetail,
-		loadStashDetail:    loadStashDetail,
-		verifyCommit:       verifyCommitObject,
-		searchAll:          loadSearchAll,
-		searchPaths:        loadSearchPaths,
-		loadFileDiff:       loadFileDiff,
+		headMessage: func(ctx context.Context, svc *gitService, rr RepoInfo) (string, error) {
+			return svc.HeadMessage(ctx, rr)
+		},
+		loadCommitDetail: loadCommitDetail,
+		loadStashDetail:  loadStashDetail,
+		verifyCommit:     verifyCommitObject,
+		searchAll:        loadSearchAll,
+		searchPaths:      loadSearchPaths,
+		loadFileDiff:     loadFileDiff,
 		continueOp: func(ctx context.Context, svc *gitService, rr RepoInfo, op string) error {
 			return svc.ContinueOp(ctx, rr, op)
 		},

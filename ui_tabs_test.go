@@ -287,6 +287,8 @@ func TestRepoTabCloseStopsWatcherAndBusyOwnerIsProtected(t *testing.T) {
 	rrA := fakeRepo(filepath.Join(t.TempDir(), "watch-a"))
 	rrB := fakeRepo(filepath.Join(t.TempDir(), "watch-b"))
 	a, _ := newViewTestApp(cfg)
+	q := &testPostQueue{}
+	a.postFn = q.post
 	stops := atomic.Int32{}
 	started := make(chan string, 4)
 	a.hooks.startWatcher = func(ctx context.Context, rr RepoInfo, interval int, onChange func(), onUnavailable func(error)) (<-chan struct{}, func(), error) {
@@ -297,10 +299,10 @@ func TestRepoTabCloseStopsWatcherAndBusyOwnerIsProtected(t *testing.T) {
 	}
 	a.acceptRepo(rrA)
 	<-started
-	waitTabTest(t, "watcher A installed", func() bool { return a.watchStop != nil })
+	q.waitFor(t, "watcher A installed", func() bool { return a.watchStop != nil })
 	a.acceptRepo(rrB)
 	<-started
-	waitTabTest(t, "watcher B installed", func() bool { return a.watchStop != nil })
+	q.waitFor(t, "watcher B installed", func() bool { return a.watchStop != nil })
 	if stops.Load() < 1 {
 		t.Fatal("switching tabs did not stop the previous watcher")
 	}
@@ -329,12 +331,12 @@ func TestRepoTabCloseStopsWatcherAndBusyOwnerIsProtected(t *testing.T) {
 		t.Fatal("inactive A still registered")
 	}
 	close(release)
-	waitTabTest(t, "busy write finished", func() bool { return a.busyCount.Peek() == 0 })
+	q.waitFor(t, "busy write finished", func() bool { return a.busyCount.Peek() == 0 })
 	before := stops.Load()
 	if !a.closeRepo(rrB.Root) {
 		t.Fatal("close B after its write finished failed")
 	}
-	waitTabTest(t, "closing B stopped its watcher", func() bool { return stops.Load() > before })
+	q.waitFor(t, "closing B stopped its watcher", func() bool { return stops.Load() > before })
 }
 
 func TestCloseLastTabChoosesLeftNeighbor(t *testing.T) {

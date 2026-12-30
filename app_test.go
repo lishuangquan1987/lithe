@@ -262,23 +262,19 @@ func TestAppOpenBusyRejectsSecondAttempt(t *testing.T) {
 	a, _, q := newAppTestEnv(t, appTestConfig())
 	root := filepath.Clean("/repo/a")
 	release := make(chan struct{})
-	calls := 0
+	var calls atomic.Int32
 	a.hooks.openRepo = func(context.Context, *gitRunner, string) (RepoInfo, error) {
-		calls++
+		calls.Add(1)
 		<-release
 		return fakeRepo(root), nil
 	}
 	a.openRepo(root)
 	a.openRepo(root)
-	if calls != 1 {
-		// The hook goroutine may not have run yet; the second call only must not
-		// start another goroutine.
-	}
 	close(release)
 	q.waitFor(t, "first open", func() bool { return a.repoPath.Peek() == root })
 	// Only one attempt ever reached preflight.
-	if calls != 1 {
-		t.Fatalf("openRepo called %d times while openBusy", calls)
+	if calls.Load() != 1 {
+		t.Fatalf("openRepo called %d times while openBusy", calls.Load())
 	}
 }
 
