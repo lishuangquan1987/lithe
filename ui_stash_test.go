@@ -52,7 +52,8 @@ func TestStashSelectionLoadsDetailAndDiff(t *testing.T) {
 	}
 	a.hooks.loadFileDiff = func(_ context.Context, _ *gitRunner, _ RepoInfo, req DiffRequest, _, _ int, _ *diffCache) (FileDiff, error) {
 		requests <- req
-		return FileDiff{Key: diffKeyFor(req), Kind: DiffText, Old: "old side\n", New: "new side\n"}, nil
+		return FileDiff{Key: diffKeyFor(req), Kind: DiffText,
+			Old: "old side " + req.Path + "\n", New: "new side " + req.Path + "\n"}, nil
 	}
 	a.scheduler.Switch(1)
 	a.scheduler.Complete(1)
@@ -87,25 +88,22 @@ func TestStashSelectionLoadsDetailAndDiff(t *testing.T) {
 	if err := tt.Click("new.go"); err != nil {
 		t.Fatalf("select stash file: %v", err)
 	}
-	waitTesterUntil(t, tt, "stash file diff", func() bool {
-		return a.selectedDetFile.Peek() == "new.go" && tt.HasText("Old text")
-	})
 	var req DiffRequest
-	found := false
-	for {
-		select {
-		case req = <-requests:
-			if req.Path == "new.go" {
-				found = true
+	requested := false
+	waitTesterUntil(t, tt, "stash file diff", func() bool {
+		for {
+			select {
+			case r := <-requests:
+				if r.Path == "new.go" {
+					req, requested = r, true
+				}
+			default:
+				old, ok := tt.AccessByRole(ui.RoleTextField, "Old text")
+				return a.selectedDetFile.Peek() == "new.go" && requested && ok &&
+					strings.Contains(old.Value, "old side new.go")
 			}
-		default:
-			if !found {
-				t.Fatalf("no diff request for new.go, last=%#v", req)
-			}
-			goto checked
 		}
-	}
-checked:
+	})
 	if req.Source != DiffCommit || req.Hash != hash || req.ParentHash != base || req.Path != "new.go" {
 		t.Fatalf("stash diff request = %#v", req)
 	}
