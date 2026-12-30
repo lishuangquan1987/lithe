@@ -2389,3 +2389,17 @@ matrix job 全部 success：Ubuntu 通过 `go test ./...`、vet、
 535–739 ms/op（中位约 1.196→0.549 s，约 -54%），allocs 约 -11%；
 `loadLog400` 未改，仍 300–685 ms。**仍未达到 100 ms 预算**，§6.2 复选框、
 任务 11 步骤 1/4 继续保持未完成；本轮没有用单次数字掩盖差距。
+
+### 9.4 等待稳定性续修（2026-12-30 续）
+
+- run28（`bc23c03`）Ubuntu/Windows success，macOS 的 CGO_ENABLED=0 测试失败于
+  `TestHistoryDialogTagSubmitAndValidation`：tag 对话框的异步 commit probe
+  尚未返回、“添加标签”仍 disabled 时测试就点击，之后只等 toast 不再重试。
+  `ab65b53` 在轻量/附注/失败三个分支点击前都等待该按钮 enabled（不放宽断言）。
+- 本地在 `79f95b5` 上跑全量 `go test ./...` 时唯一失败
+  `TestCloneDialogRealLocalBareSuccessAddsTabAndRecent`（`waitDialogUntil` 的
+  120000 次紧凑 Frame 约 16.57s 耗尽；输出已到 done.，单独复跑 7.01s PASS）；
+  `ab65b53` 将该 helper 改为 60s 墙钟预算并每轮 `time.Sleep(2ms)` 让出调度。
+- 两处均 test-only、经独立审核；重跑全量 `go test ./...` → PASS 633.625s，
+  0 fail；目标定向 tag 测试 `-count=20` PASS、真实 clone 测试 `-count=2`
+  PASS。`79f95b5`（性能）与 `ab65b53`（测试稳定性）均已 push。
