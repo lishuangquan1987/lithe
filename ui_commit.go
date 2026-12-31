@@ -148,6 +148,44 @@ func (a *app) clearRecentCommitMessages() {
 	a.setRecentCommitMessages([]string{})
 }
 
+func (a *app) applyCommitTemplate(meta *ui.Async[Meta]) {
+	if strings.TrimSpace(a.commitMessage.Peek()) != "" {
+		a.notifyInfo("提交信息已有内容；请先清空草稿再套用提交模板")
+		return
+	}
+	rr := meta.Peek().Repo
+	gen := a.repoGen.Peek()
+	a.commitTemplateSeq++
+	seq := a.commitTemplateSeq
+	ctx := a.repoCtx
+	if ctx == nil {
+		ctx = a.backgroundCtx
+	}
+	a.notifyInfo("正在读取提交模板…")
+	go func() {
+		text, err := a.hooks.loadCommitTemplate(ctx, a.runner, rr)
+		a.post(func() {
+			if seq != a.commitTemplateSeq || gen != a.repoGen.Peek() {
+				return
+			}
+			if err != nil {
+				a.notifyWarning("读取提交模板失败：" + firstLine(err.Error()))
+				return
+			}
+			if text == "" {
+				a.notifyInfo("未配置提交模板，或模板内容为空")
+				return
+			}
+			if strings.TrimSpace(a.commitMessage.Peek()) != "" {
+				a.notifyInfo("提交信息已有内容；未覆盖草稿")
+				return
+			}
+			a.commitMessage.Set(text)
+			a.notifySuccess("已套用提交模板")
+		})
+	}()
+}
+
 func (a *app) setRecentCommitMessages(history []string) {
 	a.recentCommitMessages.Set(append([]string{}, history...))
 	cfg := a.cfg
@@ -259,6 +297,9 @@ func (a *app) commitOptions(meta *ui.Async[Meta]) {
 				a.pushImmediately.Set(!a.pushImmediately.Peek())
 			}},
 		}
+		items = append(items, ant.MenuItem{Label: "套用提交模板…", Disabled: busy, OnSelect: func() {
+			a.applyCommitTemplate(meta)
+		}})
 		if history := a.recentCommitMessages.Get(); len(history) > 0 {
 			items = append(items, ant.MenuItem{Separator: true})
 			for _, recent := range history {

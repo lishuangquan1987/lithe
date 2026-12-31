@@ -31,6 +31,7 @@ type appHooks struct {
 	loadHistory          func(context.Context, *gitRunner, RepoInfo, HistoryQuery, int, int) (LogModel, error)
 	loadDiffPatch        func(context.Context, *gitRunner, RepoInfo, DiffRequest) (DiffPatch, error)
 	loadAuthorIdentity   func(context.Context, *gitRunner, RepoInfo) (AuthorIdentity, error)
+	loadCommitTemplate   func(context.Context, *gitRunner, RepoInfo) (string, error)
 	headMessage          func(context.Context, *gitService, RepoInfo) (string, error)
 	loadCommitDetail     func(context.Context, *gitRunner, RepoInfo, Commit) (CommitDetail, error)
 	loadStashDetail      func(context.Context, *gitRunner, RepoInfo, Stash) (StashDetail, error)
@@ -78,6 +79,7 @@ func defaultAppHooks() appHooks {
 		loadHistory:        loadHistory,
 		loadDiffPatch:      loadDiffPatch,
 		loadAuthorIdentity: readAuthorIdentity,
+		loadCommitTemplate: readCommitTemplate,
 		headMessage: func(ctx context.Context, svc *gitService, rr RepoInfo) (string, error) {
 			return svc.HeadMessage(ctx, rr)
 		},
@@ -296,13 +298,14 @@ type app struct {
 	hooks        appHooks
 	configNotice configNotice
 
-	startupPending  bool
-	visInit         bool
-	windowHidden    bool
-	windowActive    bool
-	splitInit       bool
-	busySeq         int
-	commitFocusSeen int
+	startupPending    bool
+	visInit           bool
+	windowHidden      bool
+	windowActive      bool
+	splitInit         bool
+	busySeq           int
+	commitFocusSeen   int
+	commitTemplateSeq int
 }
 
 // realSchedulerClock is the production clock behind the refresh scheduler and

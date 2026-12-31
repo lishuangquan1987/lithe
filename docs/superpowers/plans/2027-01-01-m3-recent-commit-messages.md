@@ -192,7 +192,7 @@ M3 段只加“最近提交信息历史已实现（范围见计划）”，不�
 `gofmt -l`、`git diff --check`。若失败按实际记录并隔离复现；不抹去历史 R6016 记录。
 核对工作树只含本次文件、无 Lithe/APPDATA 残留。
 
-- [ ] **步骤 10：独立审核、修复、提交、推送、CI**
+- [x] **步骤 10：独立审核、修复、提交、推送、CI**
 
 把未提交 diff、测试/日志结果、边界与新文档发给独立审核者；逐条核实处理，确认无阻断
 后 `git add` 全部本次文件（含新测试）并提交（如
@@ -245,3 +245,10 @@ active 以继续后续阶段。
   `TestImmediatePushSurvivesTabSwitch`0.3s）。相对 R45：647 个旧 pass 全部保留
   （`TestCheckoutRemoteUsesDWIM` fail→pass）、+6 新 pass=654；5 skip 名称不变，
   无测试丢失。仅记修后最终代码本轮 clean，不抹去修前 full 第 1 次 R6016 失败。
+- **提交/push/CI 闭环**：提交 `5bce504`（14文件）。GitHub `github.com:443` 自 01:41
+  起多次 push 失败（连接超时，累计13次），于 2027-01-01 02:24 成功 push（HEAD=origin）。
+  CI **run72** (`5bce504`)：attempt1 Ubuntu/Windows success、macOS queued约15分钟
+  后 cancelled（非测试失败）；经 GitHub API rerun-failed-jobs 触发 attempt2：
+  macOS 18:43:02Z→18:45:59Z **success**，Ubuntu/Windows 保留 attempt1 success；
+  run72 最终 **completed/success**（三平台）；此前“R46 未推送”的暂态记录已由
+  本次成功推送/CI 结果替代。
