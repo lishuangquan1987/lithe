@@ -52,7 +52,7 @@ func isBinaryExtension(p string) bool {
 		".pdf", ".zip", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".exe", ".dll",
 		".so", ".dylib", ".a", ".o", ".class", ".jar", ".war", ".wasm", ".mp3", ".mp4",
 		".m4a", ".mov", ".avi", ".mkv", ".woff", ".woff2", ".ttf", ".otf", ".eot",
-		".sqlite", ".db":
+		".sqlite", ".db", ".bin":
 		return true
 	}
 	return false

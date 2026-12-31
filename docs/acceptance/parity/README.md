@@ -897,7 +897,7 @@ Feature/Release/Hotfix 全流程）；第六轮（`70f7de8` 构建及 stale 文�
   0.03s及上轮R6016失败的TestRebaseConflictAbortAndSkip本轮PASS（上轮不计
   pass），无测试丢失。此clean仅本轮结果，不抹去R40/R42此前未clean记录。
 
-## 2026-12-31 最终交付审计（第44轮，无新截图）
+## 2026-12-31 R44 当时最终交付审计（无新截图；随后用户放宽条件，R45见下节）
 
 - 干净HEAD `012efe3`；本轮未改代码/测试。最新CI run69三平台success、R43
   full 956.375s exit0/646 pass；R40/R42 R6016失败保留，不称本地full已稳定
@@ -913,3 +913,61 @@ Feature/Release/Hotfix 全流程）；第六轮（`70f7de8` 构建及 stale 文�
   300–685ms vs≤150未达；步骤4真机/截图未全完成（R43仅配置持久化级、
   手动startupOpen、未构造watchStartup，非真机关窗重开CUA）。任务11步骤
   1/4与M1退出标准整体仍未完成。
+
+## 2026-12-31 续：R45 第5项按自动化 Tester 首帧+加载分配代理级勾选
+
+- 按用户最新授权（放宽条件、允许第5项生产行为改动），改生产2文件+新默认
+  测试`ui_diff_binary_first_frame_test.go`：gitdiff.go `isBinaryExtension`加
+  `.bin`明显二进制扩展名；ui_diff.go `diffPaneFor`的ui.Loading fallback对
+  `isBinaryExtension(req.Path)`先`diffMessage(theme,"二进制文件不可预览")`
+  再return，否则原skeleton；无新增同步文件读/stat，异步完成仍显示准确大小/
+  标题。loadWorktreeSide/loadObjectSide读取内容前按ext早返。
+- 真选择切换首帧`TestDiffBinaryHintAppearsInFirstFrame`：真实临时repo写
+  20MiB无NUL big.bin；ui.NewSignal(false)+ui.Show初始不挂diffPane，构造首帧
+  与预检Frame无hint；selected.Set(true)后**无中间Frame、只一次tt.Frame()**即
+  generic hint存在且20.0MB未出现；阻塞hook started→release→wait精确
+  `二进制文件不可预览 · 20.0 MB`、无Old text。扩展名/分配代理
+  `TestDiffBinary20MiBBinClassifiedByExtensionWithoutContentRead`：断言
+  isBinaryExtension；20MiB全'x'无NUL（否则DiffTooLarge）真实loadFileDiff→
+  DiffBinary/SizeNew20971520/SizeOld0/OldNew空；TotalAlloc count10 **10/10
+  1600B**、断言<16KiB（强代理未进内容读取路径/无20MiB分配，非syscall零读/
+  RSS）。
+- 验证（修TestDiffViewKinds等待前）：4相关测试单跑PASS包28.915s（首帧2.50/分类2.49s）；新两测试count10
+  全PASS包57.377s；含既有binary/diffview race PASS59.438s无WARNING；
+  gofmt/diffcheck/vet exit0。**修前仅`binary-firstframe-count10.txt`留档（57.377s）；
+  修前count1/race日志已被修后运行覆盖**（28.915/59.438为当时值）。修后最终
+  日志：`binary-firstframe-count1.txt`（4相关单跑31.529s）、
+  `binary-firstframe-fixedtest-count10.txt`（TestDiffViewKinds+新两测试count10
+  55.460s）、`binary-firstframe-race.txt`（4相关race 41.948s）；第一次full
+  因审核发现测试不足主动停止、无结论
+  (log另存）。边界：仅已知binary ext（.bin及原png等）pending generic hint首帧；
+  .dat等仍skeleton→内容探测后提示；.bin symlink/dir/missing短暂generic后异步
+  纠正，不称全类型准确；改名非明显ext不保证。旧§6.22真机frame21/27仅选择
+  反馈、22/28提示为旧build历史，未重跑当前真机、不称覆盖旧记录。旧R37
+  100ms粗采样WS+9.84MB/5.9%不能证无飙升保留；按用户放宽，以加载分配代理
+  为自动化证据，不称零RSS增长。
+- §6.2现勾第2、3、4、5、6、7、8、9、10、11项（共**10/11**）；余第1项；任务11
+  步骤1/4与M1退出整体仍未完成。
+- 完整测试第1次最终full未clean：17:11:52→17:55:45 **2632.912s exit1**，仅
+  321 pass/2 skip/2 fail（`%TEMP%\lithe-full-round45-final.json`，265,800B；新
+  两测试尚未运行到）；两处R6016：`TestCommitRoundTripsMessageAndAmendKeepsAuthor`
+  （gitops_test.go:508，5.11s）、`TestBranchCreateKeepsCurrentBranch`（7.87s）；
+  随后`TestCloneDialogRealLocalBareSuccessAddsTabAndRecent`挂起，17:55:45被杀
+  （ran too long 33m0s）。隔离重跑三测试均PASS（4.59s/4.12s/5.45s；日志
+  `%TEMP%\lithe-r45-evidence\isolated-r45-*.txt`）。不归因环境噪声、不称
+  R6016根因已解。**第2次重试未跑完**（`lithe-full-round45-retry.json`）：先见
+  `TestPushNonFastForward` R6016；另发现本轮新首帧fallback让既有
+  `TestDiffViewKinds/binary`在generic hint出现后立即断言精确
+  `二进制文件不可预览 · 1.2 MB`的竞态失败（icon.png明显扩展名且异步size未落）。
+  已修`ui_diff_test.go`改等待最终精确标题；修后`TestDiffViewKinds`与新两测试
+  count10 **10/10** PASS（包55.460s）；4相关测试单跑PASS包31.529s、race
+  PASS41.948s无DATA RACE、vet exit0；为修测试主动停止旧编译任务，不计完整结果。
+  **第3次full仍不clean**（`lithe-full-round45-retry2.json`）：23:33:42→23:51:09
+  **1047.174s exit1**，**647 test pass/1 fail/5 skip**（另benchrepo package skip）、
+  无DATA RACE/挂起；唯一fail `TestCheckoutRemoteUsesDWIM` 15.97s为R6016
+  （gitops_test.go:812）。新两测试PASS（1.95s/2.03s）、`TestDiffViewKinds`
+  含binary等全子项PASS、`TestCloneDialogRealLocalBareSuccessAddsTabAndRecent`
+  PASS、前轮R6016的TestPushNonFastForward等本轮PASS。相对R43：646 pass中
+  645仍pass（仅TestCheckoutRemoteUsesDWIM转fail）、新增2 pass、5 skip名称
+  不变，无测试丢失。三次本地full均未clean（第1次完整fail+Clone挂起；第2次
+  中途停；第3次完整1 R6016 fail），不归因环境噪声、不称R6016根因已解或全绿。

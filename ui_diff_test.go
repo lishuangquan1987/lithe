@@ -156,10 +156,9 @@ func TestDiffViewKinds(t *testing.T) {
 		f := newDiffFixture(t, DiffRequest{Source: DiffUnstaged, Path: "icon.png", Repo: rr}, '?', func(context.Context, int32, DiffRequest) (FileDiff, error) {
 			return FileDiff{Kind: DiffBinary, SizeNew: 1258291}, nil
 		})
-		waitTesterUntil(t, f.tt, "binary state", func() bool { return f.tt.HasText("二进制文件不可预览") })
-		if !f.tt.HasText("二进制文件不可预览 · 1.2 MB") {
-			t.Fatalf("binary text = %q", f.tt.Texts())
-		}
+		// The first frame already shows the generic hint for a known binary
+		// extension; wait for the async size before checking the final text.
+		waitTesterUntil(t, f.tt, "binary state", func() bool { return f.tt.HasText("二进制文件不可预览 · 1.2 MB") })
 		if f.tt.HasText("Old text") {
 			t.Fatal("a binary diff mounted DiffView")
 		}

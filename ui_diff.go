@@ -219,6 +219,10 @@ func diffPaneFor(a *app, req DiffRequest, status ChangeStatus, readOnly bool) {
 		diffErrorView(a, err)
 	}, func() {
 		ui.Loading(func() {
+			if isBinaryExtension(req.Path) {
+				diffMessage(ui.Untrack(ui.Current().Theme), "二进制文件不可预览")
+				return
+			}
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
 				ant.Skeleton(ant.SkeletonRows(8), ant.SkeletonTitle(false))
 			})

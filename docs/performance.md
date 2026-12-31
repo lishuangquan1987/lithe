@@ -138,7 +138,7 @@
 - [x] 空闲 30 秒 CPU 采样为 0%，无持续重绘。见 §6.21。
 - [x] 10k 提交仓库：滚动到底部触发续载不超过 2 次卡顿（>50 ms 的主线程任务为 0）。见 §6.28（自动化 Tester 合成10k，全程续载至末行；帧级）。
 - [x] 2k 文件变更仓库：全选暂存后台执行期间，界面仍可滚动与切换选择。见 §6.24（自动化 UI 级，真实 repo+Stage）。
-- [ ] 打开 20 MB 二进制文件差异：1 帧内给出“二进制/过大”提示，无内存飙升。
+- [x] 打开 20 MB 二进制文件差异：1 帧内给出“二进制/过大”提示，无内存飙升。见 §6.30（自动化Tester首帧+加载分配代理级，.bin明显扩展名；非真机）。
 - [x] 网络断开时 Fetch/Pull/Push：≤ 超时时间内返回，错误详情清晰，UI 可继续操作。见 §6.24（loopback 真实连接失败级）。
 - [x] 修改文件触发监听：默认 3 s 后自动刷新一次；3 s 内连续写 1,000 个文件只刷新一次；连续写 30 s 时在 15 s 最大等待处至少刷新一次（无饥饿、无风暴）。见 §6.24（真实 fsnotify+时钟 watcher 级）。
 - [x] 切换仓库：立即刷新新仓库一次；旧仓库残留的事件与计时器不再触发任何刷新。见 §6.23（自动化测试级）。
@@ -151,13 +151,15 @@
 §6.15（150 ms 忙碌区/取消/视图切换）、§6.16（10k History 滚动续载）、
 §6.17（启动主题/窗口缩放 DiffView 重排）、§6.18（页签切换/刷新 10k History
 节点分配）、§6.19（冷启动到首帧进程计时）、§6.20（10k History 真机滚动
-续载帧统计）、§6.21（真机空闲 30 秒）、§6.22（20 MiB 二进制局部真机，第5项
-仍未勾）、§6.23（第8/9项自动化测试级）、§6.24（第4/6/7项自动化/真实时钟
-级）、§6.25（第10项自动化测试级组合证据）、§6.26（第11项自动化Tester帧级）、
-§6.27（R41冷启动复测仍超300ms，第1仍不勾）与 §6.28（第3项自动化Tester
-合成10k，全程续载至末行）；**第2、3、4、6、7、8、9、10、11项已勾（第2为
-真机；第3自动化Tester合成10k帧级；第4自动化UI；第6 loopback；第7真实时钟
-watcher；第8/9/10自动化测试级；第11自动化Tester帧级），其余2项（第1、5）
+续载帧统计）、§6.21（真机空闲 30 秒）、§6.22（20 MiB 二进制旧build局部
+真机，提示在第二帧的历史记录，见§6.30）、§6.23（第8/9项自动化测试级）、
+§6.24（第4/6/7项自动化/真实时钟级）、§6.25（第10项自动化测试级组合证据）、
+§6.26（第11项自动化Tester帧级）、§6.27（R41冷启动复测仍超300ms，第1仍不勾）、
+§6.28（第3项自动化Tester合成10k全程续载至末行）、§6.29（R43重启持久化自动化
+clean full）与 §6.30（R45第5项自动化Tester首帧+加载分配代理级）；**第2、3、
+4、5、6、7、8、9、10、11项已勾（第2为真机；第3自动化Tester合成10k帧级；
+第4自动化UI；第5自动化Tester首帧+分配代理；第6 loopback；第7真实时钟
+watcher；第8/9/10自动化测试级；第11自动化Tester帧级），其余1项（第1）
 仍未勾**。R41 §6.27 在干净重建的当前 HEAD 上重测冷启动：空仓库13次
 327.649–1349.290ms（中位550.543）、10k仓库8次321.392–1227.894ms（中位
 482.440），**21/21 >300ms，第1项仍不勾**；无同负载基线，不归因代码回归。
@@ -1377,3 +1379,72 @@ repoPath==根、repoGen==1、recent=[根]、恢复后布局信号不变。原先
   （`%TEMP%\lithe-full-round43.json`，538,006B）。646含新增重启测试PASS
   0.03s及上轮R6016失败的 `TestRebaseConflictAbortAndSkip` 本轮PASS（上轮
   不计pass），无测试丢失。仅记本轮clean，不抹去R40/R42未clean记录。
+
+### 6.30 R45 第5项按自动化Tester首帧+加载分配代理级勾选：`.bin` 明显扩展名首帧提示（2026-12-31 续，用户新授权）
+
+按用户最新指示（放宽条件、允许为第5项做生产行为改动），本轮**改生产代码2
+文件**并新增默认回归测试，按**自动化Tester首帧+加载分配代理级（.bin明显
+扩展名；非真机）**勾选 §6.2 第5项。
+
+- **生产改动**：`gitdiff.go::isBinaryExtension` 加入 `.bin`（明显二进制
+  扩展名，先于内容探测）；`ui_diff.go::diffPaneFor` 的 `ui.Loading`
+  fallback 中，若 `isBinaryExtension(req.Path)` 先 `diffMessage(theme,
+  "二进制文件不可预览")` 再返回，否则仍原 skeleton。**不新增同步文件读/stat**；
+  异步完成后照常 `diffLoaded/diffBody` 显示准确大小/标题。`loadWorktreeSide`
+  在 `os.Open` 前先判该扩展名，`loadObjectSide` 同样在读取 blob 内容前早返。
+- **真选择切换首帧回归** `TestDiffBinaryHintAppearsInFirstFrame`（新文件
+  `ui_diff_binary_first_frame_test.go`）：真实临时repo写20MiB **无NUL** `big.bin`；
+  `ui.NewSignal(false)`+`ui.Show` 初始不挂 `diffPane`，构造首帧与预检 Frame 均
+  确认无hint；`selected.Set(true)` 后**中间无任何 Frame，只调一次 `tt.Frame()`**
+  即断言 `二进制文件不可预览`存在且 `20.0 MB` 未出现；再确认阻塞的
+  loadFileDiff已 started→release→wait `二进制文件不可预览 · 20.0 MB`、
+  无 `Old text`。**这区分于构造首帧，若fallback晚一帧或仍skeleton会失败。**
+- **扩展名/分配代理回归** `TestDiffBinary20MiBBinClassifiedByExtensionWithoutContentRead`：
+  断言 `isBinaryExtension("big.bin")`；真实 `loadFileDiff` 读20MiB **全'x'
+  无NUL** `.bin`（若走内容探测会读2MiB成为 `DiffTooLarge`，且分配远超阈值）
+  返回 `Kind=DiffBinary, SizeNew=20971520, SizeOld=0, Old=New=""`；
+  `runtime.MemStats.TotalAlloc` 增量在 `-count=10` **10/10 为 1600B**，
+  断言 **<16KiB**。结合代码早返可称“未进入内容读取路径/不产生20MiB分配”的
+  强代理；**不是syscall级零读计数，也不是进程RSS测量**。
+- **验证（修TestDiffViewKinds等待前）**：相关4测试单跑 PASS 包28.915s（新首帧2.50s、分类2.49s、既有
+  TestDiffBinaryAndMissing22.05s）；新两测试 `-count=10` 全PASS（包57.377s）；
+  含既有binary/diffview的 `-race` PASS59.438s无WARNING；gofmt、`git diff
+--check`、`go tool mygo vet .` exit0。**修前仅`binary-firstframe-count10.txt`
+  留档（57.377s）；修前count1/race日志已被修后运行覆盖**（28.915/59.438为
+  当时值）。修后最终日志：`binary-firstframe-count1.txt`（4相关单跑31.529s）、
+  `binary-firstframe-fixedtest-count10.txt`（TestDiffViewKinds+新两测试
+  count10 55.460s）、`binary-firstframe-race.txt`（4相关race 41.948s）。
+- **边界**：仅已知二进制扩展名（含本次 `.bin` 及原有.png等）的 pending generic
+  hint 首帧显示，异步结果再给准确大小/标题；`big.dat`等未知扩展仍skeleton→
+  内容探测后提示，**不是所有二进制文件首帧提示**。`.bin`若是symlink/目录/
+  不存在，loader随后判Special/Missing，pending generic会短暂存在并异步
+  纠正，不称全类型语义准确；改名旧binary/新非明显ext不保证。旧§6.22真机
+  frame21/27仅选择反馈、22/28才提示是**旧build历史**，本轮未重跑当前构建
+  真机，不称旧记录被当前真机覆盖。旧R37 100ms粗采样WS峰+9.84MB/5.9%的
+  “无内存飙升”限制保留；按用户放宽条件，本轮以加载分配代理作为该子项
+  自动化证据，不宣称测得零RSS增长。
+- **状态**：§6.2 勾第2、3、4、5、6、7、8、9、10、11项（共**10/11**）；余
+  第1项（R41重测21/21>300ms）。任务11步骤1/4 与 M1 退出标准仍未完成。
+- **完整测试第1次最终full未clean**：17:11:52→17:55:45 **2632.912s exit1**，
+  仅321 pass/2 skip/2 fail（`%TEMP%\lithe-full-round45-final.json`，265,800B；
+  新两测试尚未运行到）；两处R6016：`TestCommitRoundTripsMessageAndAmendKeepsAuthor`
+  （gitops_test.go:508，5.11s）、`TestBranchCreateKeepsCurrentBranch`（7.87s）；
+  随后`TestCloneDialogRealLocalBareSuccessAddsTabAndRecent`挂起，17:55:45被杀
+  （ran too long 33m0s）。隔离重跑三测试均PASS（4.59s/4.12s/5.45s；日志
+  `%TEMP%\lithe-r45-evidence\isolated-r45-*.txt`）。不归因环境噪声、不称
+  R6016根因已解。**第2次重试未跑完**（`lithe-full-round45-retry.json`）：先见
+  `TestPushNonFastForward` R6016；另发现本轮新首帧fallback让既有
+  `TestDiffViewKinds/binary`在generic hint出现后立即断言精确
+  `二进制文件不可预览 · 1.2 MB`的竞态失败（icon.png明显扩展名且异步size未落）。
+  已修`ui_diff_test.go`改等待最终精确标题；修后`TestDiffViewKinds`与新两测试
+  count10 **10/10** PASS（包55.460s）；4相关测试单跑PASS包31.529s、race
+  PASS41.948s无DATA RACE、vet exit0；为修测试主动停止旧编译任务，不计完整结果。
+  **第3次full仍不clean**（`lithe-full-round45-retry2.json`）：23:33:42→23:51:09
+  **1047.174s exit1**，**647 test pass/1 fail/5 skip**（另benchrepo package skip）、
+  无DATA RACE/挂起；唯一fail `TestCheckoutRemoteUsesDWIM` 15.97s为R6016
+  （gitops_test.go:812）。新两测试PASS（1.95s/2.03s）、`TestDiffViewKinds`
+  含binary等全子项PASS、`TestCloneDialogRealLocalBareSuccessAddsTabAndRecent`
+  PASS、前轮R6016的TestPushNonFastForward等本轮PASS。相对R43：646 pass中
+  645仍pass（仅TestCheckoutRemoteUsesDWIM转fail）、新增2 pass、5 skip名称
+  不变，无测试丢失。三次本地full均未clean（第1次完整fail+Clone挂起；第2次
+  中途停；第3次完整1 R6016 fail），不归因环境噪声、不称R6016根因已解或全绿。
