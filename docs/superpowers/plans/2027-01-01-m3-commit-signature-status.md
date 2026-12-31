@@ -222,7 +222,7 @@ actions**（4 top-level + 19 子测）+ 4 个既有相关测试
 生产/测试。审核明确允许在用户放宽授权下按上述未clean事实提交/push让CI验证，
 **无需第2次本地full**；不等于 full 通过/根因已解/全绿。步骤12提交/CI闭环待办。
 
-- [ ] **步骤 12：提交、push、CI 闭环**
+- [x] **步骤 12：提交、push、CI 闭环**
 
 审核确认后 `git add` 全部本轮文件，提交（如
 `feat(history): show Git commit signature verification status`），push 并查
@@ -242,5 +242,12 @@ macOS 唯一失败 `TestHistoryControls`（`ui_history_test.go:173`，0.02s，go
 **测试修复**：`TestHistoryControls` 等
 `loads.Load()>=1 && tt.HasText("分支范围") && tt.HasText("显示远程分支")` 后再执行原断言。
 本地 `-count=20` PASS包4.389s（`%TEMP%\lithe-r48-evidence\history-controls-ci-fix-count20.txt`）、
-`-race` PASS包3.891s无 WARNING（`history-controls-ci-fix-race.txt`）。**该测试修复的
-follow-up commit/push 与新 CI 三平台结果待回填；旧 run 的 failure 记录保留。**
+`-race` PASS包3.891s无 WARNING（`history-controls-ci-fix-race.txt`）。
+**follow-up 提交/push 与新 CI 成功**：测试修复连同本计划/CHANGELOG 提交 `9fda727`
+（3文件，05:47:26）；push 首次 `Connection was aborted`、随后 11 次连接超时/重置失败，
+05:57:49 成功（`9d41bef..9fda727`，HEAD=origin）。CI **run 53044780050**（`9fda727`，
+attempt1）**completed/success**：Ubuntu 21:57:53Z→22:00:38Z、macOS
+21:57:53Z→22:00:39Z、Windows 21:57:55Z→22:02:55Z，三平台 success。旧 run
+53042246960 的 failure 与本地 full 第1次未clean（688/1/5，唯一旧R6016隔离PASS）
+记录均保留，不抹去、不称全绿/根因已解；本次只完成 M3 的提交签名状态展示小项，
+不勾整条 M3，目标保持 active 继续后续阶段。
