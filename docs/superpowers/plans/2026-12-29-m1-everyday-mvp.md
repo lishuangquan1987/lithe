@@ -3244,3 +3244,46 @@ PC=0x7ffdf01efe46
 据此排除此前两次与 CGO 构建有关。原因仍未确认，不称环境噪声、不归因某个
 LoadMeta 测试的稳定 bug，不改生产代码；§6.2 整张仍不勾，任务 11 步骤 1/4 与
 M1 退出标准仍未完成。
+
+### 9.31 R35：聚焦压力未复现；Go 上游 Windows SyscallN 参数保活缺陷线索（2026-12-31 续）
+
+- **聚焦压力（未复现）**：在 HEAD `34472ae`、默认 CGO=1 下运行
+  `go test -json -count=10 -run '^(TestLoadMeta.*|TestGitFlowDialogInitAndFlows)$'
+  -timeout 20m .`，07:46:59→07:54:24 **445.313s exit0**，120 条 test run/120 条
+  test pass、0 test fail、无 race；无新 WER Event 1000/1001、无新 dump（仍
+  4292/20896）。日志 `%TEMP%\lithe-loadmeta-stress-round35.json` 186,492 B。
+  即把崩溃时最后运行的 11 个 `TestLoadMeta*` 与 `TestGitFlowDialogInitAndFlows`
+  重复 10 次未复现，不能据此说已稳定或排除全量运行中的累积条件。
+- **Go #83418 线索**：查 GitHub 时找到
+  <https://github.com/golang/go/issues/83418>（Windows/amd64；报告用 1.27.4，
+  评论者在 1.27.1、1.27.5 等版本复现，2026-12-12 提交修复
+  `89cd6eb7e7dd668d1cdfcb8fe7558c5f0a009e9a` `runtime: keep SyscallN arguments
+  alive during the call on Windows`）。其根因：`syscall_syscalln` 把参数数组
+  地址只以 `uintptr` 存入 `m.winsyscall.Args`，GC 看不到；若线程进入系统调用后、
+  `asmstdcall` 读取参数前发生 GC，堆上的参数数组可被释放/复用，导致 Win32
+  调用收到错误参数或 fault。修复是在 `cgocall` 返回后加
+  `KeepAlive(unsafe.Pointer(unsafe.SliceData(args)))`。
+- **对照本机**：`go version` 是 **go1.27.3**、go.mod 的 `go` 也是 1.27.3；
+  本地 `D:\Install\go1.27.3\src\runtime\syscall_windows.go` 的
+  `syscall_syscalln` **没有**该 KeepAlive。GitHub API 的该文件历史显示修复已在
+  master（2026-12-12），但截至 2026-12-31 查询，`release-branch.go1.27` 与
+  `release-branch.go1.28` 的该文件历史均未见此提交（所以没有简单可用的已发布
+  补丁版本可换，未改工具链）。
+- **触发形态不匹配（反证）**：第4次 full 的 `0xc0000005` 也经过
+  `SyscallN`→`syscall.CreateProcess`，但 `syscall.CreateProcess`
+  （`syscall/zsyscall_windows.go:545`）是**直接固定参数**调用 `SyscallN`。在本地
+  Go1.27.3 对该包执行 `go build -gcflags='syscall=-m=2'`，545 行明确输出
+  `... argument does not escape`，即 variadic 参数数组在栈上，不是堆对象；而
+  #83418 需要堆数组且只被 `uintptr` 引用（如 `LazyProc.Call`/`Proc.Call` 的
+  堆数组）。因此按已知机制 #83418 **不适用于本次这次调用**，不能作为第4次
+  0xc0000005 的候选；至多作为“同属 Windows SyscallN 区域的已修复上游缺陷，
+  但本机调用形态不匹配其触发条件”的背景线索。更不能解释两次 `0xc0000374`。
+- **另一备选 #81238（低权重）**：Go
+  <https://github.com/golang/go/issues/81238> 仍 open（Windows/amd64 exception
+  recovery 在 goroutine 栈下方写 CONTEXT 损坏 Go heap），有 CL 828724 与 1.27
+  backport 讨论；主要报告在 AMX/AVX-512 主机或最低可达 SP。本机 CPU
+  i7-1360P 临时 C 探针为 `avx2` 支持、`avx512f=0`、`amx-tile=0`，与主要触发
+  主机不同，只保留为未证实的备选，不归因。探针临时文件已清理。
+- **结论不变**：本地 full 仍未 clean，原因**未确认**；不改生产代码、未换 Go
+  工具链、不称环境噪声。本轮没有找到能解释两次 `0xc0000374` 与 `0xc0000005`
+  的共同根因；当前 §6.2 整张仍不勾，任务 11 步骤 1/4 与 M1 退出标准仍未完成。

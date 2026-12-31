@@ -898,3 +898,17 @@
   无 clean local full。日志在
   `%TEMP%\lithe-full-cgo0-round34.json` 与
   `lithe-gitflowdialog-isolated-cgo0-round34.txt`。详见 plan §9.30。
+- **R35 聚焦压力与上游线索**：默认 CGO 下 `go test -count=10 -run
+  '^(TestLoadMeta.*|TestGitFlowDialogInitAndFlows)$' -timeout 20m .`
+  07:46:59→07:54:24 为 445.313s exit0、120 pass/0 test fail/无 race，无新
+  WER/dump；即重复 10 次也未复现。查 Go 上游发现 #83418（Windows/amd64
+  `syscall_syscalln` 未 `KeepAlive(args)`，GC 可在 asmstdcall 读参数前回收/
+  复用数组，产生错误参数或 fault；1.27.3 本地源码确实没有此修复，修复
+  89cd6eb 仅在 master，1.27/1.28 release 分支截至查询未见）。但第4次是
+  syscall.CreateProcess 直接固定参数调用 SyscallN；本地 `go build
+  -gcflags='syscall=-m=2'` 对 zsyscall_windows.go:545 输出 `argument does not
+  escape`（参数在栈上），与 #83418 需堆数组（LazyProc.Call/Proc.Call）形态
+  不匹配，不适用、不能作为候选，也不能解释两次 0xc0000374。备选 #81238
+  （exception recovery 写栈下损坏 heap）仍 open；本机 avx2 支持、
+  avx512f=0、amx-tile=0，触发条件不符，仅低权重备选。原因仍未确认、
+  不改生产代码、无 clean full。详见 plan §9.31。

@@ -618,6 +618,16 @@ CUA `getApp` 附着 1334×867 真窗口；侧栏 UIA Invoke History 后，
    且异常变为不同代码/位置的 0xc0000005（CreateProcess 路径），不是复现前两次
    0xc0000374，不能确认同根因、也不能排除此前两次与 CGO 构建有关；原因仍未
    确认、无 clean full。详见 plan §9.30。
+   R35 聚焦压力（11 个 TestLoadMeta* + TestGitFlowDialogInitAndFlows，-count=10）
+   445.313s exit0、120 pass、0 fail、无 race、无新 WER/dump：未复现。另查 Go 上游
+   #83418（Windows syscall_syscalln 未保活参数数组，GC 可使 asmstdcall 读到
+   已释放/复用的参数；1.27.3 本地无修复，89cd6eb 仅在 master，1.27/1.28
+   release 分支未见）；但第4次 CreateProcess 是直接固定参数 SyscallN，本地
+   `go build -gcflags='syscall=-m=2'` 在 zsyscall_windows.go:545 显示 argument
+   does not escape（栈上），与 #83418 的堆数组（LazyProc.Call/Proc.Call）不
+   匹配，不能作为候选、不能解释两次 0xc0000374；#81238（exception recovery 栈下写 CONTEXT 损坏 heap）
+   本机无 avx512f/amx，仅低权重备选。原因仍未确认、未改生产代码、无 clean
+   full。详见 plan §9.31。
 
 ## 最终独立审核记录（2026-12-30）
 
