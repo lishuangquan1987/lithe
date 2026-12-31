@@ -912,3 +912,34 @@
   （exception recovery 写栈下损坏 heap）仍 open；本机 avx2 支持、
   avx512f=0、amx-tile=0，触发条件不符，仅低权重备选。原因仍未确认、
   不改生产代码、无 clean full。详见 plan §9.31。
+
+## 2026-12-31 续：真机空闲 30 秒（第36轮，§6.2 第2项首次勾选）
+
+- 干净 HEAD `2df81ee` 上 `go tool mygo build` exit0（工具报告 26.5s，墙钟
+  27.2s）；`Lithe.exe` 19,348,480 B、mtime 08:15:45、`vcs.revision=2df81ee…`、
+  `vcs.modified=false`、Go1.27.3。Windows 11 amd64 / i7-1360P，真窗口进程，
+  **非 CUA 输入**，无新增截图。
+- 两套隔离 `LITHE_CONFIG_DIR`（`theme=light`）：①1 提交小仓库；②
+  `tools/benchrepo` 4.8s 生成的 10k 提交/300 分支/2000 文件/20 MiB 仓库
+  （`rev-list --count HEAD=10000`、分支 ref 301 含 main）。启动后两份 config
+  的 `openRepos` 确认已打开对应仓库；窗口标题 `Lithe`、Responding=True。
+- 方法：`Start-Process` 继承 `MYGO_FRAME_STATS=all`（记录每一帧），stderr
+  重定向；小仓库启动后等 15s 检查（29 帧止于 08:16:24，至基线静置约33s），
+  10k 检测连续 6.13s 无新字节后再等5s（26 帧止于 08:18:31）；随后 Stopwatch
+  30.5s 内只读 CPU 时间、WorkingSet、Responding、stderr
+  字节/帧数。小仓库 **30.5197s，CPU 0.640625→0.640625s（0%），帧 29→29，
+  13,827→13,827 B，WS 104,935,424→104,873,984，Responding true**；10k
+  **30.5094s，CPU 0.625→0.625s（0%），帧 26→26，12,353→12,353 B，WS
+  103,727,104→103,731,200，Responding true**。同一运行 CPU=0 且无新帧。
+  **§6.2 第2项勾选（见 docs/performance.md §6.21），其余10项仍未勾。**
+- 边界：Windows 11 单机、light、两个场景、静置 30s 无交互；不外推其他
+  主题/平台/动画/所有状态；CPU 用 Get-Process TotalProcessorTime 差值，
+  `MYGO_FRAME_STATS=all` 有统计开销；其 15.625 ms 粒度下 delta 0 表示
+  30.5s 内 <15.625 ms（单核 <0.052%），支持采样 0%、非数学绝对零。清理：
+  确认 openRepos 后优雅关闭自建
+  PID 37772/35976，删除临时 repo/repo10k 与 cfg/cfg10k，保留
+  `%TEMP%\lithe-idle-round36\idle-sample*.json` 与 stderr 日志；无 Lithe
+  进程。启动仍在 `%APPDATA%\lithe` 新建 window-state.json（170 B）与空
+  logs/crash.log（无 config.json；启动前不存在）→ 已按路径删除该自建目录。
+  正常用户 config.json 未读写。任务 11 步骤 1/4 与 M1 退出标准仍未完成，
+  未改生产代码。

@@ -135,7 +135,7 @@
 ### 6.2 每个里程碑的回归清单（M1 起执行）
 
 - [ ] 冷启动首帧时间不超过预算或较上一里程碑无 >20% 回退。
-- [ ] 空闲 30 秒 CPU 采样为 0%，无持续重绘。
+- [x] 空闲 30 秒 CPU 采样为 0%，无持续重绘。见 §6.21。
 - [ ] 10k 提交仓库：滚动到底部触发续载不超过 2 次卡顿（>50 ms 的主线程任务为 0）。
 - [ ] 2k 文件变更仓库：全选暂存后台执行期间，界面仍可滚动与切换选择。
 - [ ] 打开 20 MB 二进制文件差异：1 帧内给出“二进制/过大”提示，无内存飙升。
@@ -150,8 +150,10 @@
 （2k 文件全选暂存期间的交互）、§6.14（网络失败 Fetch/Pull/Push）、
 §6.15（150 ms 忙碌区/取消/视图切换）、§6.16（10k History 滚动续载）、
 §6.17（启动主题/窗口缩放 DiffView 重排）、§6.18（页签切换/刷新 10k History
-节点分配）、§6.19（冷启动到首帧进程计时）与 §6.20（10k History 真机滚动
-续载帧统计）；各项仍未勾选。
+节点分配）、§6.19（冷启动到首帧进程计时）、§6.20（10k History 真机滚动
+续载帧统计）与 §6.21（真机空闲 30 秒）；**第 2 项已按 §6.21 勾选，其余
+10 项仍未勾选**。
+
 
 ### 6.3 性能问题处理流程
 
@@ -929,3 +931,54 @@ exit0。首次加入该测试后的完整 `go test ./...` 644.872s exit1 仅
   `real-cua11-scroll-{top,load1,load2}.png` 见 parity README。走查后按路径核对
   并停止 PID 6092、删除自建 `%APPDATA%\lithe` 日志（`logs/crash.log` 0 B）；
   临时仓库/帧日志/分析 JSON 也已删除。
+
+### 6.21 真机空闲 30 秒：CPU 时间 0、无新帧（2026-12-31 续，§6.2 第 2 项勾选）
+
+在干净 HEAD `2df81ee` 上 `go tool mygo build` exit0（工具报告构建 26.5s，
+墙钟 27.2s）；产物 `build/windows-amd64/Lithe.exe` 19,348,480 B，mtime
+2026-12-31 08:15:45，`go version -m` 为 `vcs.revision=2df81ee5ea1c55…`、
+`vcs.modified=false`、Go 1.27.3。环境同 §6.19：Windows 11 amd64、i7-1360P。
+本轮全部为真实进程窗口测量，无 CUA 输入、无新增截图。
+
+- **隔离**：新 `%TEMP%\lithe-idle-round36`；两个独立场景各自有
+  `LITHE_CONFIG_DIR` 下的 `config.json`（`theme=light`、`lastRepo` 指向自身），
+  正常用户 `config.json` 未被读写。①新 git 仓库：1 个提交、1 个文件
+  `idle.txt`；②
+  `go run ./tools/benchrepo -dir … -commits 10000 -branches 300 -files 2000
+  -binary-mb 20`（4.8s，`rev-list --count HEAD=10000`、本地分支 ref 301 含
+  main）。启动前 `openRepos` 未写，启动后两份 config 的 `openRepos` 均包含对应
+  仓库路径（确认实际打开了仓库而非停在欢迎页）；`Get-Process` 的
+  MainWindowTitle 为 `Lithe`、Responding=True。
+- **方法**：用 PowerShell `Start-Process` 启动该 exe，继承
+  `MYGO_FRAME_STATS=all`（MyGo 文档：`all` 记录**每一帧**），stderr 重定向到
+  文件；小仓库启动后等 15s 检查（29 帧止于 08:16:24，至基线静置约 33s）；
+  10k 仓库检测到 stderr 连续 6.13s 无新字节后再等 5s（26 帧止于 08:18:31）。
+  随后在同一进程上以 `System.Diagnostics.Stopwatch` 计时约 30.5s，只读
+  `Get-Process.TotalProcessorTime`、`WorkingSet64`、`Responding` 和 stderr
+  字节数/`mygo: frame` 行数；期间无任何交互。未做系统 Performance Counter
+  采样（Get-Process CPU 时间差是进程采样）。`TotalProcessorTime` 与系统计时
+  按 1/64s=15.625 ms 粒度；delta 0 的实际含义是 30.5s 窗口内消耗 <15.625 ms
+  （按单核计 <0.052%），支持“采样 0%”，不是数学绝对零。
+- **结果**：
+
+  | 场景 | 采样墙钟 | CPU 时间（起→终） | CPU 增量 | 帧数（起→终） | stderr 字节 | WorkingSet（起→终） | Responding |
+  |---|---:|---|---:|---|---:|---|---|
+  | 1 文件小仓库 | 30.5197 s | 0.640625→0.640625 s | **0（0%）** | 29→29（**0 新帧**） | 13,827→13,827 | 104,935,424→104,873,984 B | true→true |
+  | 10k 仓库 | 30.5094 s | 0.625→0.625 s | **0（0%）** | 26→26（**0 新帧**） | 12,353→12,353 | 103,727,104→103,731,200 B | true→true |
+
+  两份原始采样存 `%TEMP%\lithe-idle-round36\idle-sample.json` 与
+  `idle-sample-10k.json`，帧日志为同目录 `stderr.log`（13,827 B）和
+  `stderr10k.log`（12,353 B）；测量期间 stderr 字节 delta 0 且帧数 delta 0。
+  同一运行同时满足“30 秒 CPU 采样为 0%”与“无持续重绘”，因此本轮勾选
+  §6.2 第 2 项。
+- **边界**：Windows 11 单机、light 主题、上述两个已打开仓库场景，30s 静置
+  期间无人为交互；不代表 dark/system 主题、动画进行中、其他平台或所有会话
+  状态。`Get-Process` 的 TotalProcessorTime 是已采样到的进程 CPU 时间，
+  `MYGO_FRAME_STATS=all` 有统计开销；未外推到 10k 以外的大仓库或高负载。
+- **清理**：确认 `openRepos` 后优雅关闭自建窗口（小仓库 PID 37772、10k
+  PID 35976；CloseMainWindow 成功并能退出），无 Lithe 进程；删除隔离临时仓库
+  repo/repo10k 和两套 cfg（保留上述日志/JSON）。本轮启动仍在 `%APPDATA%\lithe`
+  新建 `window-state.json`（170 B）、空 `logs/crash.log`（无 config.json，
+  目录创建于 08:16:22，启动前不存在）；已按路径删除该自建目录恢复。未改生产
+  代码。**§6.2 第 2 项已勾，其余 10 项仍未勾；任务 11 步骤 1/4 与 M1 退出标准
+  仍未完成。**

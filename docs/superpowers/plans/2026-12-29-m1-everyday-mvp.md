@@ -3287,3 +3287,36 @@ M1 退出标准仍未完成。
 - **结论不变**：本地 full 仍未 clean，原因**未确认**；不改生产代码、未换 Go
   工具链、不称环境噪声。本轮没有找到能解释两次 `0xc0000374` 与 `0xc0000005`
   的共同根因；当前 §6.2 整张仍不勾，任务 11 步骤 1/4 与 M1 退出标准仍未完成。
+
+### 9.32 R36：真机空闲 30 秒 CPU=0 且全帧日志无新帧，§6.2 第2项首次勾选（2026-12-31 续）
+
+- 干净 HEAD `2df81ee` 重新 `go tool mygo build` exit0（工具报告 26.5s，墙钟
+  27.2s）；`Lithe.exe` 19,348,480 B、mtime 2026-12-31 08:15:45、
+  `go version -m` `vcs.revision=2df81ee5ea1c55…`、`vcs.modified=false`、
+  Go1.27.3；Windows 11 amd64 / i7-1360P。
+- 真实进程 + 隔离 `LITHE_CONFIG_DIR`（`theme=light`、`lastRepo` 指向自身），
+  两场景：①1 提交/1 文件小仓库 `idle.txt`；②`tools/benchrepo` 4.8s 生成的
+  10k 提交/300 分支/2000 文件/20 MiB 二进制仓库（`rev-list --count
+  HEAD=10000`、本地分支 ref 301 含 main）。启动后两 config 的 `openRepos`
+  均含对应路径（确认真窗口已打开仓库），`MainWindowTitle=Lithe`、
+  Responding=True。无 CUA 输入、无新截图。
+- 方法：`Start-Process` 继承 `MYGO_FRAME_STATS=all`（MyGo 文档：`all` 记录
+  每一帧），stderr 重定向；小仓库启动后等 15s 检查（29 帧止于 08:16:24，
+  至基线静置约33s），10k 检测连续6.13s无新字节后再等5s（26 帧止于08:18:31）。
+  用 `Stopwatch` 连续 30.5s
+  只读 `Get-Process.TotalProcessorTime`、WorkingSet64、Responding、stderr
+  字节/`mygo: frame` 行数；期间无交互。结果：小仓库 30.5197s，CPU
+  0.640625→0.640625s（delta 0，0%），帧 29→29，stderr 13,827→13,827 B，
+  WS 104,935,424→104,873,984 B，Responding true；10k 仓库 30.5094s，CPU
+  0.625→0.625s（0%），帧 26→26，stderr 12,353→12,353 B，WS
+  103,727,104→103,731,200 B，Responding true。**同一运行 CPU 采样 0% 且无
+  新帧，按 §6.2 第2项勾选（`docs/performance.md` §6.21）；其余 10 项仍未勾。**
+- 边界：仅 Windows 11 单机、light 主题、上述两个场景、静置 30s 无交互；
+  不外推其他主题/平台/动画/所有状态；CPU 是 Get-Process 进程时间差（非系统
+  performance counter），15.625 ms 粒度下 delta 0 表示窗口内 <15.625 ms
+  （单核 <0.052%）、非数学绝对零，`MYGO_FRAME_STATS=all` 有开销。清理：确认 openRepos
+  后优雅关闭 PID 37772/35976，删除临时 repo/repo10k 与 cfg/cfg10k；保留
+  `%TEMP%\lithe-idle-round36\idle-sample*.json` 和 `stderr*.log`；无 Lithe
+  进程；本轮启动新建的 `%APPDATA%\lithe`（window-state.json 170 B、空
+  logs/crash.log，无 config.json；启动前不存在）已按路径删除；正常用户
+  config.json 未读写；未改生产代码。任务 11 步骤 1/4 与 M1 退出标准仍未完成。
