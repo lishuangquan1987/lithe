@@ -2,7 +2,7 @@
 
 本目录是任务 11 新增的最终视图示意图（2026-12-30）。10 张亮/暗 PNG 由
 `TestWriteParityScreenshots` 在 **`ui.NewTester`（1080×700）** 中根据固定
-临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附十一批真机窗口
+临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附十二批真机窗口
 图：5 张 `real-cua-*.png` 来自 `889fbd3` 构建（1334×867），12 张
 `real-cua2-*.png` 来自 `ce0496b` 构建（1066×693），13 张
 `real-cua3-*.png` 来自 `ad24f9b` 构建、本次 merge 冲突错误文案修复构建及
@@ -17,7 +17,9 @@
 `real-cua10-reset-*.png` 来自 `5435857` 加本轮未提交 History 右键修复的
 构建（1334×867，`vcs.modified=true`；提交文本右键与重置三模式局部证据），
 3 张 `real-cua11-scroll-{top,load1,load2}.png` 来自 `ee5e9d2` 干净构建
-（1334×867；10k History 真机滚动续载帧统计局部证据）。
+（1334×867；10k History 真机滚动续载帧统计局部证据），1 张
+`real-cua12-binary-20mb-round37.png` 来自 `2d43283` 干净构建（1066×693；
+20 MiB 二进制提示、帧序与内存局部补测）。
 它们是 2026-12-30 至 12-31 在本机 Windows 上
 通过 CUA 打开真实 `Lithe.exe`、操作自建临时验收仓库时截取的，均不是合成
 截图。它们只覆盖下文的局部走查，不替代 `docs/performance.md` §6.2 的完整
@@ -55,7 +57,7 @@ $env:LITHE_WRITE_PARITY_SCREENSHOTS='1'; go test -run '^TestWriteParityScreensho
 5 个视图 × 亮/暗 = 10 张图。夹具里的作者、时间、路径、提交信息与差异是
 测试数据，不代表真实用户仓库；Search 图是已加载范围结果，不是 AllHistory
 搜索截图。上表 10 张 tester 图没有单独覆盖 Pull、Merge、GitFlow、Remote、
-Settings、Stash、Tag 等对话框。后文十一批真实 CUA 走查不是这些 tester 图
+Settings、Stash、Tag 等对话框。后文十二批真实 CUA 走查不是这些 tester 图
 的覆盖范围，也没有真机滚动帧、冷启动、内存/CPU 或系统外观切换的完整
 证据。
 
@@ -647,7 +649,7 @@ Search 作者列换行）均已修复并复核关闭；审核确认无阻断。�
 
 ## 仍缺的真机人工项
 
-见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-31 共完成十一次真实
+见 `docs/acceptance/m1/manual-status.md`。截至 2026-12-31 共完成十二次真实
 窗口局部走查：第一轮（`889fbd3`；打开临时仓库 → 文件状态/选中 diff →
 暂存 → 提交 → History 详情 → Search → 创建并检出分支）；第二轮
 （`ce0496b`；hunk 丢弃、stash 创建/只读详情、annotated tag、rebase 冲突
@@ -662,17 +664,19 @@ Feature/Release/Hotfix 全流程）；第六轮（`70f7de8` 构建及 stale 文�
 删除、远端分支删除）；第九轮（`adf5fb1` 构建；本地标签删除、从全部远端
 删除附注标签）；第十轮（`5435857` 加 History 右键修复构建；提交文本右键、
 “重置到该提交”Soft/Mixed/Hard 三模式）；第十一轮（`ee5e9d2` 干净构建；
-10k History 两次 400 条续载的 68 次真机滚动与帧统计）。先前权限
+10k History 两次 400 条续载的 68 次真机滚动与帧统计）；第十二轮（`2d43283`
+重建；20 MiB 二进制提示、帧序与内存局部真机补测）。先前权限
 桥超时的记录保留。
 
-**仍未完成（截至第36轮）**：其它未覆盖的真机操作，以及冷启动到首帧、断网/取消、
-2k 文件暂存期间滚动切换、监听风暴、跨平台监听、启动时系统亮暗切换。第36轮
-已补真机空闲 30 秒的无新帧证据并按 §6.21 勾选 §6.2 第2项（Windows/light
-两个已打开仓库场景的限定口径，见下）；20 MiB 二进制仅第七轮看到降级文案，
-仍缺 1 帧内提示上限/内存时序，整项仍未完整验收。真机 10k History 滚动已有
-§6.20（捕获窗口帧日志无 >50 ms；最大 8.7 ms、4 帧 >8 ms），但未达到 §1 的
-≤8 ms 且未滚完全部 10000 行。`docs/performance.md` §6.2 其余 10 项与 M1
-退出标准因此仍未达成，任务 11 步骤 1、4 保持未勾。
+**仍未完成（截至第37轮）**：其它未覆盖的真机操作，以及冷启动到首帧、
+断网/取消、2k 文件暂存期间滚动切换、监听风暴、跨平台监听、启动时系统亮暗
+切换。§6.2 目前勾选第2项（§6.21，真机 Windows/light 限定）、第8/9项
+（§6.23，自动化测试级，非真机）；其余 8 项仍未勾。20 MiB 二进制（§6.22）
+真机看到降级文案，但提示在第二绘制帧、内存 100ms 峰值 +9.84 MB（5.9%）
+无法证明“无内存飙升”，第5项仍未勾。真机 10k History 滚动已有 §6.20（捕获
+窗口帧日志无 >50 ms；最大 8.7 ms、4 帧 >8 ms），但未达到 §1 的 ≤8 ms 且未
+滚完全部 10000 行。`docs/performance.md` §6.2 其余 8 项与 M1 退出标准因此
+仍未达成，任务 11 步骤 1、4 保持未勾。
 
 ## 2026-12-31 续：真机空闲 30 秒（第36轮，非 CUA 输入）
 
@@ -689,3 +693,28 @@ Feature/Release/Hotfix 全流程）；第六轮（`70f7de8` 构建及 stale 文�
   `%TEMP%\lithe-idle-round36` 的采样 JSON 与帧日志；本轮启动新建的
   `%APPDATA%\lithe`（window-state.json 170 B、空 logs/crash.log，无
   config.json）也已删除，正常 config.json 未读写。
+
+## 2026-12-31 续：20 MiB 二进制局部真机与第8/9项测试级补充（第37轮）
+
+- 干净 HEAD `2d43283` 重建（`go tool mygo build` exit0，22.6s；`Lithe.exe`
+  19,348,480 B、mtime 08:52:54、`vcs.revision=2d43283…`、`vcs.modified=false`）。
+  `benchrepo` 5.1s 生成 10k/300 分支/2000 文件/20 MiB 仓库（`big.bin`
+  20,971,520 B），隔离 light 配置、`MYGO_FRAME_STATS=all`。
+- CUA 通过 UIA `SelectionItem.Select` 选 `? big.bin`（非系统输入）后，窗口显示
+  `二进制文件不可预览 · 20.0 MB`，新截图即 `real-cua12-binary-20mb-round37.png`。
+  但帧序显示首次选择 frame21 仅选择反馈（0 shaped/0 text layouts），frame22
+  才 8 shaped 提示；重置到非二进制文件后重选，frame27 同样 0 shaped、frame28
+  才 8 shaped。**§6.2 第5项字面“1 帧内给出提示”不成立，仍不勾**（§6.22）；
+  100ms 内存采样峰值 WS +9.84 MB/5.9%，不能证明“无飙升”。
+- 第9项按自动化测试级（`ui.NewTester` 状态驱动，非真机/非实际点击）勾选：
+  `TestHistoryRapidFiveSelectionShowsOnlyFinalDetail` 6 提交做满 b→c→d→e→f
+  5 次切换并放行旧挂起结果，20 帧后旧内容不出现、所有 diff 请求/选中文件只
+  指向 f；`-count=10` PASS 2.605s、`-race` PASS 2.908s。
+- 第8项补测试级断言：`watch_test.go` 的伪时钟切换测试新增 Switch(2) 后及
+  new gen Complete(2) 后旧 `Event(1)` 断言，新增 app 层旧 onChange guard 测试
+  （gen1 callback 在 repoGen=2、scheduler 尚未切代时 post，30s 后
+  refreshRev 不变）；`-count=10` PASS 0.312s、`-race` PASS 2.545s、vet exit0；
+  **第8项按 scheduler+app 自动化测试级勾选，非真机**（§6.23）。
+- 清理：关闭 PID 31624、无 Lithe 进程；temp repo/cfg 删除，自建
+  `%APPDATA%\lithe` window-state/logs 已删；保留 `%TEMP%\lithe-binary-round37`
+  的 stderr、mem-series CSV、action 时间、测试日志。未改生产代码。

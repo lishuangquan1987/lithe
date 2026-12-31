@@ -141,8 +141,8 @@
 - [ ] 打开 20 MB 二进制文件差异：1 帧内给出“二进制/过大”提示，无内存飙升。
 - [ ] 网络断开时 Fetch/Pull/Push：≤ 超时时间内返回，错误详情清晰，UI 可继续操作。
 - [ ] 修改文件触发监听：默认 3 s 后自动刷新一次；3 s 内连续写 1,000 个文件只刷新一次；连续写 30 s 时在 15 s 最大等待处至少刷新一次（无饥饿、无风暴）。
-- [ ] 切换仓库：立即刷新新仓库一次；旧仓库残留的事件与计时器不再触发任何刷新。
-- [ ] 连续快速切换 5 个提交：只显示最后选中提交的详情与差异（无过期结果覆盖）。
+- [x] 切换仓库：立即刷新新仓库一次；旧仓库残留的事件与计时器不再触发任何刷新。见 §6.23（自动化测试级）。
+- [x] 连续快速切换 5 个提交：只显示最后选中提交的详情与差异（无过期结果覆盖）。见 §6.23（自动化测试级）。
 - [ ] 点击写操作 1 帧内出现反馈（按钮置灰/行内 spinner）；网络操作 ≥ 150 ms 必现顶栏任务名与取消按钮；操作期间列表仍可滚动、切换视图，无阻塞式进度弹窗。
 - [ ] 启动时应用浅色/深色主题、窗口缩放：无布局抖动，DiffView 正常重排。
 
@@ -151,8 +151,9 @@
 §6.15（150 ms 忙碌区/取消/视图切换）、§6.16（10k History 滚动续载）、
 §6.17（启动主题/窗口缩放 DiffView 重排）、§6.18（页签切换/刷新 10k History
 节点分配）、§6.19（冷启动到首帧进程计时）、§6.20（10k History 真机滚动
-续载帧统计）与 §6.21（真机空闲 30 秒）；**第 2 项已按 §6.21 勾选，其余
-10 项仍未勾选**。
+续载帧统计）、§6.21（真机空闲 30 秒）、§6.22（20 MiB 二进制局部真机，第5项
+仍未勾）与 §6.23（第8/9项自动化测试级）；**第2项（§6.21）、第8/9项（§6.23，
+测试级）已勾，其余 8 项仍未勾**。
 
 
 ### 6.3 性能问题处理流程
@@ -980,5 +981,82 @@ exit0。首次加入该测试后的完整 `go test ./...` 644.872s exit1 仅
   repo/repo10k 和两套 cfg（保留上述日志/JSON）。本轮启动仍在 `%APPDATA%\lithe`
   新建 `window-state.json`（170 B）、空 `logs/crash.log`（无 config.json，
   目录创建于 08:16:22，启动前不存在）；已按路径删除该自建目录恢复。未改生产
-  代码。**§6.2 第 2 项已勾，其余 10 项仍未勾；任务 11 步骤 1/4 与 M1 退出标准
-  仍未完成。**
+  代码。**本轮（R36）首次把 §6.2 第 2 项勾选；截至 §6.23，第 8/9 项亦按测试级
+  勾选，其余 8 项未勾；任务 11 步骤 1/4 与 M1 退出标准仍未完成。**
+
+### 6.22 20 MiB 二进制文件真机补测：提示在第二绘制帧，仍不勾 §6.2 第 5 项（2026-12-31 续）
+
+- 干净 HEAD `2d43283` 上 `go tool mygo build` exit0（22.6s）；`Lithe.exe`
+  19,348,480 B、mtime 2026-12-31 08:52:54、`go version -m`
+  `vcs.revision=2d43283e…`、`vcs.modified=false`。`tools/benchrepo` 5.1s
+  新建隔离仓库：10000 提交、301 分支 ref、2000 文件、20 MiB 未跟踪
+  `big.bin`（20,971,520 B）；`LITHE_CONFIG_DIR` 指向隔离 cfg（light），
+  `MYGO_FRAME_STATS=all`，stderr 重定向。真实窗口主标题 `Lithe`、Responding
+  true；启动后树中出现 `? big.bin`，`openRepos`/截图确认。
+- **CUA 操作**：通过手读 tree 找到 `ListItem "? big.bin"`，调用
+  `SelectionItem.Select`（`foregroundChanged:false`，232ms 含 UIA 往返，
+  不是帧耗时）。先从未选中状态首次选择：选择前 frame20 止于 08:53:53；
+  选择后 frame21（4.8ms，layout 30 measured/25 arranged/**0 shaped**，
+  **0 text layouts**）、frame22（2.1ms，**8 shaped**、11 text layouts）、
+  frame23（0.8ms 小重绘）。随后 UIA 树显示
+  `Text "二进制文件不可预览 · 20.0 MB"`。
+- 为复核并采样内存，再选 `? changed/file 0000 中文.txt`（树显示“未跟踪
+  文件只能整文件暂存”，恢复非二进制状态）→ 等约 2s、frame26 止于
+  08:56:51 → 第二次选择 big.bin。新增 frame27（4.1ms，**0 shaped/0 text
+  layouts**）→ frame28（1.6ms，**8 shaped/1 text layout**）→ frame29
+  （0.7ms）；树再显示同一文案。**两次都是选择反馈首帧无提示文字、下一帧
+  才 shaped 提示**。按 §6.2 第5项字面“1 帧内给出提示”不成立（§1 的
+  “选择响应 ≤1帧、详情可异步”不应当成该具体项的替代）；**第5项保持 [ ]**。
+- **内存约 100ms 采样**（实际样本间隔 105–227ms、中位 111ms；217 样本/216
+  间隔；脚本读 `Get-Process` 的 WorkingSet/Private/TotalProcessorTime，Window
+  25s；从重置后开始，action epoch 标记 `action-epoch-ms.txt`）：选择前 76 个
+  样本基线 WS 167,034,880–168,419,328 B
+  （均值 167,080,798），private 181,620,736–183,005,184 B；选择后峰值 WS
+  176,877,568 B（action+1,635ms 首次达到、持续至约 +2.2s，较基线 min
+  **+9,840,688 B，+5.9%**）、
+  private 192,458,752 B（+10,838,016 B，+6.0%）；action+16.1s WS 回落到
+  171,642,880 B、private 186,277,888 B。观测到 <20 MiB 量级的增长，但约
+  100ms 采样较粗、期间 UIA 读整棵树本身可能分配，**不能据此宣布“无内存
+  飙升”**；也没有据此勾第5项。
+- **证物**：新截图 [real-cua12-binary-20mb-round37.png](<acceptance/parity/real-cua12-binary-20mb-round37.png>)
+  （1066×693、85,105 B；clean 构建上选中 big.bin 后右 pane 文案）。
+  同目录保留 `stderr.log`（13,699 B、29 帧）、`mem-series.csv`（217 样本）、
+  `action-epoch-ms.txt`。清理：优雅关闭自建 PID 31624（CloseMainWindow
+  成功）、无 Lithe 进程；删除临时 repo/cfg；`%APPDATA%\lithe` 的本轮自建
+  window-state.json（170B）+ 空 logs/crash.log 已按路径删除（无 config.json）。
+  未改生产代码。**§6.22 只作第5项局部证据，不改其 [ ]。**
+
+### 6.23 R37 第 8/9 项按自动化测试级勾选：直接确定性测试 + 旧 gen Event 断言（2026-12-31 续）
+
+本轮把 §6.2 第 8、9 项标为 [x]，范围是 **自动化测试级（ui.NewTester/
+假时钟；非真机、非实际点击）**，不是把测试写成真机通过。
+
+- **第9项（连续快速切换5个提交）**：`ui_history_test.go::TestHistoryRapidFiveSelectionShowsOnlyFinalDetail`
+  用 6 提交 a–f 与稳定 shell；对 b–e 做了 4 次
+  `selectedCommit.Set + tt.Frame` 并让前四个 `loadCommitDetail` 真实挂起且
+  忽略 ctx 取消，第 5 次选 f（即完整 5 次切换）后才放行旧成功结果，再等
+  旧结果全返回并渲染 20 帧。断言最终标题/文件仍在、旧 5 个标题/文件不
+  出现、之后所有 `loadFileDiff` 请求都只指向 f、`selectedDetFile` 为 f。
+  边界：ui.NewTester 状态驱动、不是实际点击；没有直接断言最终差异文本
+  像素（只断言最终 diff 请求与选中状态）——按测试级口径计为满足“结果
+  不覆盖”。本轮当前 HEAD 重跑：`-run '^TestHistoryRapidFiveSelectionShowsOnlyFinalDetail$'
+  -count=10 -v` PASS 2.605s（10 次），`-race` PASS 2.908s；日志
+  `%TEMP%\lithe-binary-round37\historyrapid-count10-round37.txt` /
+  `...race-round37.txt`。
+- **第8项（切换仓库）**：既有 `watch_test.go::TestRefreshSchedulerSwitchDropsOldGeneration`
+  验证 Switch(2) 立刻 reasonSwitch 刷新、旧 timer/迟到 Complete(1) 不触发，
+  但此前**没有在 Switch(2) 后调用旧 gen Event(1)**，所以没测“旧仓库残留
+  事件”。本轮在 `watch_test.go` 仅加测试断言（不改生产代码）：Switch(2)
+  后调用 `p.s.Event(1)` 断言 `pending()==0`；新 gen `Complete(2)` 后再调用
+  旧 `p.s.Event(1)` 再推进 3s，仍不刷新。并新增
+  `TestAppOldWatcherChangeAfterRepoSwitchDoesNotRefresh`：捕获 gen1 watcher
+  的旧 onChange，在 repoGen 已置 2（scheduler 尚未切代）时 post，经 app
+  guard（app.go:724-727）丢弃；q.drain 后假时钟 30s，refreshRev 不变且无
+  pending timer；最后 stopWatcher。验证：两条测试 `-count=10` PASS 0.312s
+  （新 app 测试单独 `-count=10` PASS 1.119s）、`-race` PASS 2.545s、
+  gofmt、`go tool mygo vet .` exit0。
+- **范围边界**：第8项是 scheduler 假时钟 + app onChange guard 的自动化
+  测试级证据，未做真实时钟/真窗口切换；第8/9项均非真机、无实际鼠标/
+  键盘点击。§6.13/6.12 旧记录仍按当时状态保留；R37 按当前口径重开
+  这两项。**§6.2 现勾第2（真机 Windows/light 限定）、第8、第9（自动化
+  测试级），其余 8 项未勾；任务 11 步骤 1/4 与 M1 退出标准仍未完成。**

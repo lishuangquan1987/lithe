@@ -943,3 +943,42 @@
   logs/crash.log（无 config.json；启动前不存在）→ 已按路径删除该自建目录。
   正常用户 config.json 未读写。任务 11 步骤 1/4 与 M1 退出标准仍未完成，
   未改生产代码。
+
+## 2026-12-31 续：第37轮 — 20 MiB 二进制局部真机与第8/9项测试级勾选
+
+- 干净 HEAD `2d43283` 重建：`go tool mygo build` exit0（22.6s），`Lithe.exe`
+  19,348,480 B、mtime 08:52:54、`vcs.revision=2d43283…`、`vcs.modified=false`。
+  `tools/benchrepo` 5.1s 生成隔离仓库 10000 提交/301 refs/2000 文件/
+  20 MiB `big.bin`（20,971,520 B）；隔离 `LITHE_CONFIG_DIR` light，
+  `MYGO_FRAME_STATS=all`。真窗口主标题 `Lithe`；UIA 树确认选中 big.bin 后
+  右 pane 为“二进制文件不可预览 · 20.0 MB”（新截图
+  `docs/acceptance/parity/real-cua12-binary-20mb-round37.png`，1066×693）。
+- **第5项仍不勾**：CUA `SelectionItem.Select`（背景，`foregroundChanged:false`）
+  后，从干净重置非二进制再选：frame27 为4.1ms（0 shaped/0 text layouts，仅
+  选择反馈）→frame28 1.6ms（8 shaped/1 text layout，提示文案）→frame29
+  0.7ms；首次选择同样 frame21 无 shaped、frame22 才 shaped。提示不在点击
+  后首绘制帧，不能写“1 帧内给出提示”（§1 的“选择响应≤1帧”不能代替该具体
+  项）。约100ms内存序列（实际间隔105–227ms/中位111ms）：选择前 WS
+  167.03MB；选择后在 +1.635s 首次达到峰值平台176.88MB（持续约至+2.2s；
+  +9.84MB/5.9%）、private 181.62→192.46MB；+16.1s 回落 WS171.64MB。
+  不是20MB量级增长，但采样粗、UIA读树可能分配，**不能宣布“无内存飙升”**；
+  §6.2 第5项保持 `[ ]`（§6.22）。
+- **第9项按自动化测试级勾选**：`TestHistoryRapidFiveSelectionShowsOnlyFinalDetail`
+  6提交做满 a→b→c→d→e→f 的5次切换，前四个旧请求真实挂起且忽略ctx，f显示
+  后放行旧成功结果再20帧：最终标题/文件仍在、旧内容全不出现，之后 diff
+  请求与 selectedDetFile 只对 f。本轮 `-count=10` PASS 2.605s、`-race`
+  PASS 2.908s。范围：ui.NewTester 状态驱动，非真机/非实际点击；测试不直接
+  断言最终差异文本本身（断言最终 diff request/选中状态），明示边界。
+- **第8项按 scheduler+app 自动化测试级勾选**：`watch_test.go` 给
+  `TestRefreshSchedulerSwitchDropsOldGeneration` 补 Switch(2) 后的旧
+  `p.s.Event(1)` 断言（立即 pending==0；新gen Complete(2) 后旧 Event 仍不
+  刷新），并新增 `TestAppOldWatcherChangeAfterRepoSwitchDoesNotRefresh`
+  覆盖 repoGen 已变、scheduler 尚未切代时旧 onChange 被 app guard 丢弃
+  （30s假时钟后 refreshRev不变、无计时器）。两条 `-count=10` PASS0.312s，
+  `-race` PASS2.545s，gofmt、`go tool mygo vet .` exit0。仅测试代码变更，
+  无生产代码改动；非真机/非真实时钟。**§6.2 现勾第2、8、9项，其余8项未勾**。
+- 清理：优雅关闭自建 PID 31624（CloseMainWindow成功）→无 Lithe进程；删除
+  临时 repo/cfg；本轮启动自建 `%APPDATA%\lithe`（window-state.json170B、
+  空logs/crash.log、无config.json）已按路径删除。保留
+  `%TEMP%\lithe-binary-round37` 的 stderr.log、mem-series.csv、
+  action-epoch-ms.txt、测试日志。任务11步骤1/4与M1退出标准仍未完成。

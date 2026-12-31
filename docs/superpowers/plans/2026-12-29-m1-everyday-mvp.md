@@ -3310,7 +3310,8 @@ M1 退出标准仍未完成。
   WS 104,935,424→104,873,984 B，Responding true；10k 仓库 30.5094s，CPU
   0.625→0.625s（0%），帧 26→26，stderr 12,353→12,353 B，WS
   103,727,104→103,731,200 B，Responding true。**同一运行 CPU 采样 0% 且无
-  新帧，按 §6.2 第2项勾选（`docs/performance.md` §6.21）；其余 10 项仍未勾。**
+  新帧，按 §6.2 第2项勾选（`docs/performance.md` §6.21）；当轮其余 10 项仍未
+  勾（R37 见 §9.33）。**
 - 边界：仅 Windows 11 单机、light 主题、上述两个场景、静置 30s 无交互；
   不外推其他主题/平台/动画/所有状态；CPU 是 Get-Process 进程时间差（非系统
   performance counter），15.625 ms 粒度下 delta 0 表示窗口内 <15.625 ms
@@ -3320,3 +3321,50 @@ M1 退出标准仍未完成。
   进程；本轮启动新建的 `%APPDATA%\lithe`（window-state.json 170 B、空
   logs/crash.log，无 config.json；启动前不存在）已按路径删除；正常用户
   config.json 未读写；未改生产代码。任务 11 步骤 1/4 与 M1 退出标准仍未完成。
+
+### 9.33 R37：20 MiB 二进制局部真机（第5项仍不勾）；第8/9项按自动化测试级勾选，并获修改后本地 full clean（2026-12-31 续）
+
+- **干净构建**：HEAD `2d43283` 上 `go tool mygo build` exit0（22.6s）；
+  `Lithe.exe` 19,348,480 B、mtime 08:52:54、`vcs.revision=2d43283e…`、
+  `vcs.modified=false`。`tools/benchrepo` 5.1s 生成隔离仓库 10000 提交/
+  301 分支 ref/2000 文件/20 MiB `big.bin`（20,971,520 B）；隔离
+  `LITHE_CONFIG_DIR`（light）、`MYGO_FRAME_STATS=all`。真窗口标题 `Lithe`，
+  树中 `? big.bin`；UIA `SelectionItem.Select`（background，
+  `foregroundChanged:false`）后台选择。
+- **第5项——仍不勾**：从未选状态首次选：frame21（4.8ms，0 shaped/0 text
+  layouts，仅选择反馈）→ frame22（2.1ms，8 shaped/11 text layouts）→frame23
+  小重绘，随后树显示“二进制文件不可预览 · 20.0 MB”。重置选非二进制文本
+  文件后再选：frame27（4.1ms，0 shaped/0 text layouts）→frame28（1.6ms，
+  8 shaped/1 text layout）→frame29。两次都是下一个绘制帧才 shaped 提示；
+  §6.2 第5项字面“1 帧内给出提示”不成立（§1“选择响应≤1帧、详情可异步”
+  不能替代该具体项）。约100ms采样（实际间隔105–227ms、中位111ms；217样本/
+  216间隔）：选择前 WS167,034,880–168,419,328 B（76 样本均值167,080,798）；
+  选择后 +1,635ms 首次达峰值平台176,877,568 B（持续约至+2.2s；较基线min
+  +9,840,688B，+5.9%），private 181,620,736→192,458,752（+6.0%）；+16.1s
+  WS 回落171,642,880 B。不是20MB量级增长，但约100ms粗采样且 UIA读树本身可能
+  分配，不能宣称“无内存飙升”。详见 `docs/performance.md` §6.22；新截图
+  `docs/acceptance/parity/real-cua12-binary-20mb-round37.png`（1066×693）。
+  优雅关闭 PID31624，删除临时 repo/cfg 与本轮自建 `%APPDATA%\lithe`
+  window-state/空日志，无 Lithe进程；保留 `%TEMP%\lithe-binary-round37` 的
+  stderr.log、mem-series.csv、action-epoch-ms.txt 与测试日志。
+- **第9项按自动化测试级勾选（§6.23）**：`TestHistoryRapidFiveSelectionShowsOnlyFinalDetail`
+  6 提交做满 a→b→c→d→e→f 的 5 次切换，前四个旧 detail 请求真实挂起且
+  忽略ctx，f显示后放行旧成功结果并20帧：旧内容不出现，之后 diff 请求/
+  selectedDetFile 只指向 f。本轮 `-count=10` PASS2.605s、`-race` PASS2.908s。
+  边界：ui.NewTester 状态驱动、非真机/非实际点击；未直接断言最终差异文本。
+- **第8项按 scheduler+app 自动化测试级勾选（§6.23）**：发现既有测试没有
+  Switch(2) 之后的旧 `Event(1)`；在 `watch_test.go` 仅加测试：Switch(2)后旧
+  Event 断言 pending==0，新 gen Complete(2) 后旧 Event 再推进3s仍不刷新；
+  新增 `TestAppOldWatcherChangeAfterRepoSwitchDoesNotRefresh`：旧 gen1 onChange
+  在 repoGen已置2、scheduler尚未切代时 post，经 app guard丢弃，30s假时钟后
+  refreshRev不变且无计时器。两条 `-count=10` PASS0.312s、`-race` PASS2.545s、
+  gofmt/`go tool mygo vet .` exit0。**仅测试代码改动，无生产代码改动**；
+  非真机、非真实时钟。
+- **修改后完整测试**：`go test -json -count=1 -timeout 30m ./...` 09:06:36→
+  09:14:53 **497.189s exit0**；644 条 test pass（另 1 条 package pass）、0 fail、无 DATA RACE/
+  R6016/panic/0xc000…关键词。日志 `%TEMP%\lithe-full-round37.json` 528,575 B；
+  三个新/改测试在 full 中 pass：History0.22s、Scheduler0s、App0.01s。
+  这仅说明本轮加断言后的本地 full 一次 clean；R33/R34 的未归因
+  `0xc0000374`/`0xc0000005` 历史记录保留，不能说根因已解。
+- **状态**：§6.2 现勾第2项（§6.21 真机 Windows/light 限定）与第8、9项（§6.23
+  自动化测试级，非真机），其余8项未勾；任务11步骤1/4与M1退出标准仍未完成。

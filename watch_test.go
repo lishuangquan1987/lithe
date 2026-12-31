@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -196,6 +197,10 @@ func TestRefreshSchedulerSwitchDropsOldGeneration(t *testing.T) {
 	if len(p.refreshes) != 2 || p.refreshes[1] != reasonSwitch {
 		t.Fatalf("Switch(2) refreshes = %v, want immediate switch", p.refreshes)
 	}
+	p.s.Event(1) // an old watcher event delivered after the switch must be ignored
+	if p.clock.pending() != 0 {
+		t.Fatalf("old generation event armed %d timers", p.clock.pending())
+	}
 	p.s.Complete(1) // late completion of the old generation
 	if !p.s.inFlight {
 		t.Fatal("late Complete(1) cleared gen 2's in-flight state")
@@ -205,10 +210,50 @@ func TestRefreshSchedulerSwitchDropsOldGeneration(t *testing.T) {
 		t.Fatalf("old timer or late Complete triggered a refresh: %v", p.refreshes)
 	}
 	p.complete(2)
+	p.s.Event(1) // an old-generation event after the new refresh finished is also stale
 	p.clock.Advance(3 * time.Second)
 	if len(p.refreshes) != 2 {
 		t.Fatalf("generation 2 refreshed without new events: %v", p.refreshes)
 	}
+}
+
+func TestAppOldWatcherChangeAfterRepoSwitchDoesNotRefresh(t *testing.T) {
+	cfg := appTestConfig()
+	cfg.Watch = WatchConfig{DebounceMs: 3000, MaxWaitMs: 15000}
+	a, clock, q := newAppTestEnv(t, cfg)
+	rr := fakeRepo(t.TempDir())
+	a.repoInfo.Set(rr)
+	a.repoPath.Set(rr.Root)
+	a.repoGen.Set(1)
+	a.scheduler.Switch(1)
+	a.scheduler.Complete(1)
+	before := a.refreshRev.Peek()
+
+	changes := make(chan func(), 1)
+	a.hooks.startWatcher = func(_ context.Context, _ RepoInfo, _ int, onChange func(), _ func(error)) (<-chan struct{}, func(), error) {
+		changes <- onChange
+		return make(chan struct{}), func() {}, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go a.startWatcher(ctx, 1, rr, a.beginWatcherStart())
+	oldChange := <-changes
+	q.drain()
+
+	// A switch sets repoGen before the scheduler's generation changes; an old
+	// watcher callback posted in that window must not trigger a refresh.
+	a.repoGen.Set(2)
+	oldChange()
+	q.drain()
+	clock.Advance(30 * time.Second)
+	q.drain()
+	if a.refreshRev.Peek() != before {
+		t.Fatalf("old watcher event refreshed after repo switch: before=%d after=%d", before, a.refreshRev.Peek())
+	}
+	if clock.pending() != 0 {
+		t.Fatalf("old watcher event armed %d timers", clock.pending())
+	}
+	a.stopWatcher()
 }
 
 func TestRefreshSchedulerHiddenAndDebounceZero(t *testing.T) {
