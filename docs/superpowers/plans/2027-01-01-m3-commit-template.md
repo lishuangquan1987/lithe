@@ -155,9 +155,11 @@ go tool mygo vet .
 历史+可用模板菜单视觉；生成后删临时文件），人工查看；`CHANGELOG.md` 顶部新增条目。
 本计划勾步骤并追加实施/验证结果。
 
-- [ ] **步骤 7：全量验证与交付**
+- [x] **步骤 7：全量验证与交付**
 
-完整 `go test -json -count=1 -timeout 30m ./...` 日志 `%TEMP%\lithe-full-round47.json`，
+完整 `go test -json -count=1 -timeout 30m ./...` 修后日志
+`%TEMP%\lithe-full-round47-retry{,2,3,4}.json`（修前首版为
+`%TEMP%\lithe-full-round47.json`），
 记录起止、包耗时、pass/fail/skip、新测试结果、R6016/race/挂起；`go tool mygo vet .`、
 `gofmt -l`、`git diff --check`；核对工作树仅本轮文件、无 Lithe/APPDATA 残留。
 把 diff/验证/文档/边界发独立审核者，处理意见，确认后 `git add` 全部并提交
@@ -231,5 +233,11 @@ go tool mygo vet .
 - **push/CI**：R46 `5bce504` 已成功 push（origin 同步）。run72 attempt1 的
   Ubuntu/Windows success，macOS queued 约15分钟后 cancelled；经 API
   rerun-failed-jobs→attempt2 **completed/success**（macOS 18:43:02Z→18:45:59Z
-  success，Ubuntu/Windows保留attempt1 success；run72 整体 success）。R47 修后
-  待提交/push/CI；实际结果待回填，不假称通过。
+  success，Ubuntu/Windows保留attempt1 success；run72 整体 success）。
+- **R47 提交/push/CI 闭环**：独立审核最终确认三项阻断修复正确，允许按“修后本地
+  full 四轮未clean、逐项隔离PASS”的放宽授权流程例外提交并让 CI 验证（不等于
+  full 通过/根因已解/全绿；修后 full 四轮未clean记录保留）。提交
+  `9f3583d`（12文件，`feat(commit): apply repository commit template from
+  options`），push 成功（HEAD=origin）。CI **run 53030824378**（`9f3583d`，
+  attempt1）`completed/success`：Ubuntu（含race）20:09:04Z→20:11:48Z success、
+  macOS 20:09:04Z→20:11:31Z success、Windows 20:09:04Z→20:14:29Z success。
