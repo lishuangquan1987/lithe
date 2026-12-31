@@ -143,7 +143,7 @@
 - [x] 修改文件触发监听：默认 3 s 后自动刷新一次；3 s 内连续写 1,000 个文件只刷新一次；连续写 30 s 时在 15 s 最大等待处至少刷新一次（无饥饿、无风暴）。见 §6.24（真实 fsnotify+时钟 watcher 级）。
 - [x] 切换仓库：立即刷新新仓库一次；旧仓库残留的事件与计时器不再触发任何刷新。见 §6.23（自动化测试级）。
 - [x] 连续快速切换 5 个提交：只显示最后选中提交的详情与差异（无过期结果覆盖）。见 §6.23（自动化测试级）。
-- [ ] 点击写操作 1 帧内出现反馈（按钮置灰/行内 spinner）；网络操作 ≥ 150 ms 必现顶栏任务名与取消按钮；操作期间列表仍可滚动、切换视图，无阻塞式进度弹窗。
+- [x] 点击写操作 1 帧内出现反馈（按钮置灰/行内 spinner）；网络操作 ≥ 150 ms 必现顶栏任务名与取消按钮；操作期间列表仍可滚动、切换视图，无阻塞式进度弹窗。见 §6.25（自动化测试级，组合证据）。
 - [ ] 启动时应用浅色/深色主题、窗口缩放：无布局抖动，DiffView 正常重排。
 
 最新局部证据见 §6.11（真实监听）、§6.12（History 快速切换）、§6.13
@@ -152,9 +152,10 @@
 §6.17（启动主题/窗口缩放 DiffView 重排）、§6.18（页签切换/刷新 10k History
 节点分配）、§6.19（冷启动到首帧进程计时）、§6.20（10k History 真机滚动
 续载帧统计）、§6.21（真机空闲 30 秒）、§6.22（20 MiB 二进制局部真机，第5项
-仍未勾）、§6.23（第8/9项自动化测试级）与 §6.24（第4/6/7项自动化/真实时钟
-级）；**第2、4、6、7、8、9项已勾（第2为真机；第4自动化UI；第6 loopback；
-第7真实时钟watcher；第8/9自动化测试级），其余5项仍未勾**。
+仍未勾）、§6.23（第8/9项自动化测试级）、§6.24（第4/6/7项自动化/真实时钟
+级）与 §6.25（第10项自动化测试级组合证据）；**第2、4、6、7、8、9、10项
+已勾（第2为真机；第4自动化UI；第6 loopback；第7真实时钟watcher；第8/9/10
+自动化测试级），其余4项仍未勾**。
 
 
 ### 6.3 性能问题处理流程
@@ -1107,5 +1108,72 @@ HEAD `d9140e8`。本轮只重跑/记录既有默认或 env-gated 测试，未改
   重排，未量化逐帧中间状态“无布局抖动”。二者本项均不勾。第1（一次
   323.5>300ms）、第3（4帧>8ms且未滚到底）、第5（提示在第二绘制帧）
   仍不勾。
-- **当前状态**：§6.2 勾第2、4、6、7、8、9项，其余 5 项未勾；任务11步骤
-  1/4 与 M1 退出标准仍未完成。
+- **R38 当时状态**：§6.2 勾第2、4、6、7、8、9项，其余 5 项未勾；任务11步骤
+  1/4 与 M1 退出标准仍未完成；R39 见 §6.25。
+
+### 6.25 R39 第10项按自动化测试级勾选：点击反馈组合证据 + busy 中滚动/无阻塞 dialog/继续输入（2026-12-31 续）
+
+HEAD `3c771bd`。**只改测试 `ui_busy_acceptance_test.go`（+48/−1），未改生产
+代码**。第10项采用 reviewer 同意的组合路线：§6.13 的真实写控件点击/真实
+Stage 交互，加上本轮扩强的 §6.15 阈值/取消/视图切换与显式无阻塞 dialog、
+滚动列表、继续输入断言。**全部是 `ui.NewTester` 自动化测试级，非真机，也
+非真实鼠标键盘输入；不是一个真实对话框点击的端到端测试。**
+
+- **真实点击与真实 Stage 交互（已有 §6.13 的复用证据）**：真实 2000 未跟踪
+  文件 repo + 真实 `loadMeta` + 生产 Stage；`Click("暂存所有")` 发起生产
+  `runWrite`，即出现 busy=1、写控件 disabled（点击后反馈）。gate 中滚动
+  3000 行/ClickAt 选行/KeyDown 移选 busy 均保持 1；release 后 202.8745ms
+  时真实 Stage 执行中 KeyDown 仍把选择 0109→0110（busy after=1），最终
+  2000 paths staged。该证据来自本轮之前已有的
+  `TestLargeWorkcopyStageAllKeepsListInteractive`（env-gated）。
+- **本轮扩强的 §6.15** `TestShellBusyAreaThresholdCancelAndViewSwitch`：在
+  fixture 中追加 80 条未暂存（共 82 条 changes）并等待列表显示
+  `file-0000.txt`；`runWrite("fetch", "获取中…", true, ...)` 后一帧
+  busyCount=1/“获取”disabled、149ms 前无忙碌区、150ms 后出现任务名与可用
+  “取消”。在 busy 可见后新增直接断言：
+  - `a.errorDialogOpen.Peek()==false`，且 `tt.AccessByRole(ui.RoleDialog, "")`
+    不存在：操作期间没有阻塞式 dialog/overlay；
+  - `Find("file-0000.txt")` 后在该行处 `Scroll(..., 0, 3000)` 并 `Frame`：
+    旧首行消失或 Y 上移（`after.Y < rect.Y-1`），且在窗口内（`r.Y >=
+    rect.Y+rect.H && r.Y < 650`）找到一个后续 `file-00xx.txt` 新行；滚动后
+    `busyCount` 仍为 1；
+  - busy 中 `Focus("提交信息")` 成功，`Type("draft")` 后
+    `a.commitMessage.Peek()=="draft"`：列表滚动/输入没有被阻塞。
+  - 随后仍保留原断言：Cmd+2→History 任务/取消仍在、Cmd+1→Working Copy
+    busyCount 仍 1；点“取消”→ctx.Done→“正在取消…”→放行后 busyCount=0、
+    无 error dialog、`lastNotice="已取消"`，本地写 150ms 后“提交中…”无取消。
+- **定向验证（当前 HEAD）**：单跑 **PASS 0.05s**（包 1.138s）；`-count=10`
+  **PASS 0.544s**；`-race` **PASS 2.783s**、0 DATA RACE；gofmt、`git diff
+  --check`、`go tool mygo vet .` exit0。日志
+  `%TEMP%\lithe-r39-evidence\busy-expanded-count10.txt`、
+  `...\busy-expanded-race.txt`。
+- **完整测试两次均未 clean**：`go test -json -count=1 -timeout 30m ./...`
+  10:02:46→10:13:18 **631.297s exit1**，643 条 test pass、1 条 test fail、
+  6 条 skip、无 DATA RACE（日志 `%TEMP%\lithe-full-round39.json`，528,942 B）。
+  唯一失败 `TestGitFlowInitStartFinishRealGit`：`ui_gitflow_test.go:109:
+  release branch still exists: "runtime error R6016\r\n- not enough space for
+  thread data"`（测试 15.94s）；本轮新增/反向测试
+  `TestShellBusyAreaThresholdCancelAndViewSwitch` 在该 full 中 PASS 0.06s。
+  该失败测试与本轮仅测试改动无关，输出形态与历史未归因 Windows R6016
+  记录一致。隔离 `-count=1` **PASS 17.42s**（包 17.808s），`-count=3`
+  三次 **PASS 16.61/15.18/14.92s**（包 47.026s），日志
+  `...\gitflow-isolated-r39.txt`、`...\gitflow-isolated-count3-r39.txt`。
+  **不能把首次 full 说成 clean，也不宣称 R6016 根因已解。**
+- **第二次完整重试仍未 clean**：10:14:59→10:26:41 **702.408s exit1**，同样
+  643 条 test pass、1 条 test fail、6 条 skip、无 DATA RACE（日志
+  `%TEMP%\lithe-full-round39-retry.json`，528,821 B）。唯一失败
+  `TestLoadHistoryScopesAndRealGitFilter`：`history_parity_test.go:117: git
+  [branch remote-seed]: exit status 0xffffffff`（2.95s）；该次 full 输出无
+  R6016 关键字；历史文档中同类 git 子进程 `0xffffffff` 属 Windows 未归因
+  故障形态。本轮 busy 测试在该 full 中 PASS 0.09s。隔离单跑 **PASS 18.30s**
+  （包 18.933s），隔离 `-count=3` 三次 **PASS 23.31/20.67/16.31s**（包
+  60.906s），日志 `...\historyscope-isolated-r39.txt`、
+  `...\historyscope-isolated-count3-r39.txt`。**两次 full 均未 clean；不
+  把失败称为环境噪声，也不宣称历史 R6016/子进程异常根因已解。**
+- **范围边界**：第10项的“点击→首帧反馈”和“真实 Stage 中滚动/切换”由 §6.13
+  的真实 repo/Stage 自动化测试提供，本轮 §6.15 补显式无 dialog/滚动/输入
+  断言；是跨测试的组合证据，不是单个真机端到端用例，也没有真机帧耗时或
+  真实鼠标事件。第11项（无逐帧布局抖动证据）、第1（一次 323.5>300ms）、
+  第3（4帧>8ms且未滚到底）、第5（提示在第二绘制帧）仍不勾。
+- **状态**：§6.2 勾第2、4、6、7、8、9、10项（共7/11）；余第1、3、5、11项；
+  任务11步骤1/4 与 M1 退出标准仍未完成。

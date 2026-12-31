@@ -738,5 +738,36 @@ Feature/Release/Hotfix 全流程）；第六轮（`70f7de8` 构建及 stale 文�
   2 refresh、offset15.003/30.023s）；log `...\real-watch-r38.txt`。3s/15s=
   config默认；onRefresh后20ms模拟Complete；未测refresh后真实git/UI、无macOS；
   env-gated(full skip)。
-- 第10/11/1/3/5项仍[ ]（缺口见§6.24）；§6.2 现勾第2、4、6、7、8、9项，其余
-  5项未勾；任务11步骤1/4与M1退出标准仍未完成。
+- 第10/11/1/3/5项仍[ ]（缺口见§6.24）；R38 当时 §6.2 勾第2、4、6、7、8、9
+  项，其余5项未勾；任务11步骤1/4与M1退出标准仍未完成；R39见下节。
+
+## 2026-12-31 续：R39 第10项按自动化测试级组合证据勾选（无新截图）
+
+- HEAD `3c771bd`；只改测试 `ui_busy_acceptance_test.go`（+48/−1），未改
+  生产代码，无新截图。采用 reviewer 同意的 §6.13 真实点击/真实 Stage +
+  本轮扩强 §6.15 的组合证据；均 `ui.NewTester` 自动化测试级，非真机/非
+  真实鼠标键盘，不是单个真实对话框点击的端到端测试。
+- 本轮 §6.15 `TestShellBusyAreaThresholdCancelAndViewSwitch` 的 fixture
+  追加80条未暂存（共82条）并等待 `file-0000.txt`；150ms busy可见后断言
+  `errorDialogOpen==false` 且无 `RoleDialog`、`Scroll(...,0,3000)` 后旧首行
+  消失/上移且窗口内出现后续 `file-00xx.txt`、busyCount仍1；随后
+  `Focus("提交信息")`→`Type("draft")`→`commitMessage=="draft"`。原阈值、
+  取消/“正在取消…”/清理、Cmd+2/1视图切换与本地写无取消断言保留。
+- 复用 §6.13：真实2000文件repo中 `Click("暂存所有")`→busy1/disabled，gate
+  中scroll3000行/ClickAt/KeyDown；release后202.8745ms真实Stage执行中
+  KeyDown 0109→0110（busy1），最终2000 staged（自动化UI级，非帧耗时）。
+- 验证：单跑 PASS0.05s（包1.138s）、`-count=10` PASS0.544s、`-race`
+  PASS2.783s/0 DATA RACE、vet exit0；日志
+  `%TEMP%\lithe-r39-evidence\busy-expanded-{count10,race}.txt`。两次full
+  均未clean：首次 **631.297s exit1**，643 pass/1 fail/6 skip、无DATA RACE；唯一失败
+  `TestGitFlowInitStartFinishRealGit` 为历史形态 Windows R6016
+  （`release branch still exists: "runtime error R6016..."`），本轮busy测试
+  在full中PASS0.06s；隔离单跑PASS17.42s、`-count=3` 16.61/15.18/14.92s。
+  第二次 **702.408s exit1**（10:14:59→10:26:41），仍643 pass/1 fail/6 skip、
+  无DATA RACE；唯一失败 `TestLoadHistoryScopesAndRealGitFilter`（
+  `history_parity_test.go:117: git [branch remote-seed]: exit status
+  0xffffffff`，2.95s，无R6016关键字），busy测试在full中PASS0.09s；隔离
+  单跑PASS18.30s（包18.933s）、`-count=3` 23.31/20.67/16.31s（包60.906s）。
+  两次full均未clean，不称环境噪声，不宣称R6016/子进程异常根因已解。
+- §6.2 现勾第2、4、6、7、8、9、10项（共7/11）；余第1、3、5、11项，任务11
+  步骤1/4与M1退出标准仍未完成。

@@ -3403,5 +3403,52 @@ HEAD `d9140e8`。本轮只重跑并记录既有默认或 env-gated 测试，**�
   阻塞dialog三点直接断言；第11项（§6.17）未量化逐帧“无布局抖动”。第1
   （一次323.5>300ms）、第3（4帧>8ms且未滚到底）、第5（提示在第二绘制帧）
   仍不勾。
-- **状态**：§6.2 勾第2、4、6、7、8、9项，其余5项未勾；任务11步骤1/4与
-  M1退出标准仍未完成。
+- **R38当时状态**：§6.2 勾第2、4、6、7、8、9项，其余5项未勾；任务11步骤1/4与
+  M1退出标准仍未完成；R39见§9.35。
+
+### 9.35 R39：扩强第10项 busy 交互断言并按自动化测试级组合证据勾选，§6.2 7/11（2026-12-31 续）
+
+HEAD `3c771bd`。**只改测试 `ui_busy_acceptance_test.go`（+48/−1），未改生产
+代码**；第10项取 reviewer 同意的组合路线，全部为 `ui.NewTester` 自动化
+测试级，非真机/非真实鼠标键盘，非单个真实对话框点击的端到端测试。
+
+- **本轮扩强的 §6.15** `TestShellBusyAreaThresholdCancelAndViewSwitch`：
+  fixture 追加80条未暂存（共82条changes）并等 `file-0000.txt`；busy可见
+  （150ms）后新增断言：`a.errorDialogOpen==false` 且
+  `tt.AccessByRole(ui.RoleDialog,"")` 不存在；`Find("file-0000.txt")` 处
+  `Scroll(...,0,3000)`→旧首行消失或Y上移，并在窗口内找到后续
+  `file-00xx.txt` 新行、滚动后busyCount仍1；`Focus("提交信息")`→
+  `Type("draft")`→`commitMessage=="draft"`。原有1帧busy/disabled、149/150ms
+  阈值、任务名/取消、Cmd+2/1切视图、取消→ctx.Done→“正在取消…”→清理/
+  “已取消”、本地写无取消断言保留。
+- **复用 §6.13 的真实点击/真实Stage交互**：真实2000文件repo+loadMeta；
+  `Click("暂存所有")`后busy=1/disabled；gate中scroll3000行/ClickAt/
+  KeyDown；release后202.8745ms真实Stage执行中KeyDown 0109→0110，最终
+  2000 staged（env-gated，无窗口Tester，非帧耗时）。组合上本轮断言即覆盖
+  点击后反馈、busy中滚动/切视图、无阻塞dialog/可继续输入；不能称真机。
+- **验证**：单跑 **PASS0.05s**（包1.138s）；`-count=10` **PASS0.544s**；
+  `-race` **PASS2.783s**、0 DATA RACE；gofmt、`git diff --check`、
+  `go tool mygo vet .` exit0。日志
+  `%TEMP%\lithe-r39-evidence\busy-expanded-count10.txt`、
+  `...\busy-expanded-race.txt`。
+- **首次full未clean**：10:02:46→10:13:18 **631.297s exit1**，643 test pass、
+  1 test fail、6 skip、无DATA RACE（`%TEMP%\lithe-full-round39.json`，
+  528,942B）。唯一失败 `TestGitFlowInitStartFinishRealGit`：
+  `ui_gitflow_test.go:109: release branch still exists: "runtime error
+  R6016\r\n- not enough space for thread data"`（15.94s）；本轮busy测试在
+  full中PASS0.06s。该失败与本次测试改动无关，形态同历史Windows R6016
+  未归因记录。隔离单跑 **PASS17.42s**（包17.808s）；隔离 `-count=3`
+  **PASS16.61/15.18/14.92s**（包47.026s），log
+  `...\gitflow-isolated-r39.txt`、`...\gitflow-isolated-count3-r39.txt`。
+  **首次full不能称clean，也不宣称R6016根因已解。**
+- **第二次full重试仍未clean**：10:14:59→10:26:41 **702.408s exit1**，643
+  pass/1 fail/6 skip、无DATA RACE（`%TEMP%\lithe-full-round39-retry.json`，
+  528,821B）。唯一失败 `TestLoadHistoryScopesAndRealGitFilter`：
+  `history_parity_test.go:117: git [branch remote-seed]: exit status
+  0xffffffff`（2.95s，无R6016关键字；同历史Windows子进程异常形态）；本轮
+  busy测试在full中PASS0.09s。隔离单跑 **PASS18.30s**（包18.933s），隔离
+  `-count=3` **PASS23.31/20.67/16.31s**（包60.906s），log
+  `...\historyscope-isolated-r39.txt`、`...\historyscope-isolated-count3-r39.txt`。
+  **两次full均未clean，不称为环境噪声，不宣称历史异常根因已解。**
+- **状态**：§6.2勾第2、4、6、7、8、9、10项（共7/11）；余第1、3、5、11项
+  （第11项仍无逐帧布局抖动证据）；任务11步骤1/4与M1退出标准仍未完成。

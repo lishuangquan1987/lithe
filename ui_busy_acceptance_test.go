@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -9,10 +10,18 @@ import (
 )
 
 func TestShellBusyAreaThresholdCancelAndViewSwitch(t *testing.T) {
-	a, clock := newShellFixture(t, shellTestMeta())
+	meta := shellTestMeta()
+	for i := 0; i < 80; i++ {
+		name := fmt.Sprintf("file-%04d.txt", i)
+		meta.Changes = append(meta.Changes, Change{
+			Group: GroupUnstaged, Status: 'M', Path: "bulk/" + name, Key: "u\x00bulk/" + name,
+		})
+	}
+	a, clock := newShellFixture(t, meta)
 	tt := ui.NewTester(a.view, 1080, 700)
 	t.Cleanup(tt.Close)
 	waitTesterUntil(t, tt, "shell loaded", func() bool { return a.sidebarPick.Peek() == "working" })
+	waitTesterUntil(t, tt, "bulk file list loaded", func() bool { return tt.HasText("file-0000.txt") })
 
 	started := make(chan struct{})
 	cancellationSeen := make(chan struct{})
@@ -52,6 +61,44 @@ func TestShellBusyAreaThresholdCancelAndViewSwitch(t *testing.T) {
 	cancel, ok := tt.AccessByRole(ui.RoleButton, "取消")
 	if !ok || cancel.Disabled {
 		t.Fatalf("network cancel button at 150 ms: ok=%v info=%+v", ok, cancel)
+	}
+	if a.errorDialogOpen.Peek() {
+		t.Fatal("blocking error dialog present while network fetch is busy")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleDialog, ""); ok {
+		t.Fatal("blocking dialog role present while network fetch is busy")
+	}
+	rect, ok := tt.Find("file-0000.txt")
+	if !ok {
+		t.Fatalf("first bulk file not visible while busy: %q", tt.Texts())
+	}
+	tt.Scroll(ui.Point{X: rect.X + 20, Y: rect.Y + rect.H/2}, 0, 3000)
+	tt.Frame()
+	if after, ok := tt.Find("file-0000.txt"); ok && after.Y >= rect.Y-1 {
+		t.Fatalf("workcopy list did not scroll while network fetch busy: before=%+v after=%+v", rect, after)
+	}
+	revealed := ""
+	for i := 1; i < 80; i++ {
+		name := fmt.Sprintf("file-%04d.txt", i)
+		r, ok := tt.Find(name)
+		if ok && r.Y >= rect.Y+rect.H && r.Y < 650 {
+			revealed = name
+			break
+		}
+	}
+	if revealed == "" {
+		t.Fatalf("scrolling while busy revealed no subsequent file: %q", tt.Texts())
+	}
+	if a.busyCount.Peek() != 1 {
+		t.Fatalf("busyCount=%d after scrolling, want network fetch still busy", a.busyCount.Peek())
+	}
+	if err := tt.Focus("提交信息"); err != nil {
+		t.Fatalf("focus commit message while busy: %v", err)
+	}
+	tt.Type("draft")
+	tt.Frame()
+	if got := a.commitMessage.Peek(); got != "draft" {
+		t.Fatalf("commit message input while busy = %q, want draft", got)
 	}
 
 	tt.Key(ui.Cmd, ui.Key2)
