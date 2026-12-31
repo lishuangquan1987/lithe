@@ -137,10 +137,10 @@
 - [ ] 冷启动首帧时间不超过预算或较上一里程碑无 >20% 回退。
 - [x] 空闲 30 秒 CPU 采样为 0%，无持续重绘。见 §6.21。
 - [ ] 10k 提交仓库：滚动到底部触发续载不超过 2 次卡顿（>50 ms 的主线程任务为 0）。
-- [ ] 2k 文件变更仓库：全选暂存后台执行期间，界面仍可滚动与切换选择。
+- [x] 2k 文件变更仓库：全选暂存后台执行期间，界面仍可滚动与切换选择。见 §6.24（自动化 UI 级，真实 repo+Stage）。
 - [ ] 打开 20 MB 二进制文件差异：1 帧内给出“二进制/过大”提示，无内存飙升。
-- [ ] 网络断开时 Fetch/Pull/Push：≤ 超时时间内返回，错误详情清晰，UI 可继续操作。
-- [ ] 修改文件触发监听：默认 3 s 后自动刷新一次；3 s 内连续写 1,000 个文件只刷新一次；连续写 30 s 时在 15 s 最大等待处至少刷新一次（无饥饿、无风暴）。
+- [x] 网络断开时 Fetch/Pull/Push：≤ 超时时间内返回，错误详情清晰，UI 可继续操作。见 §6.24（loopback 真实连接失败级）。
+- [x] 修改文件触发监听：默认 3 s 后自动刷新一次；3 s 内连续写 1,000 个文件只刷新一次；连续写 30 s 时在 15 s 最大等待处至少刷新一次（无饥饿、无风暴）。见 §6.24（真实 fsnotify+时钟 watcher 级）。
 - [x] 切换仓库：立即刷新新仓库一次；旧仓库残留的事件与计时器不再触发任何刷新。见 §6.23（自动化测试级）。
 - [x] 连续快速切换 5 个提交：只显示最后选中提交的详情与差异（无过期结果覆盖）。见 §6.23（自动化测试级）。
 - [ ] 点击写操作 1 帧内出现反馈（按钮置灰/行内 spinner）；网络操作 ≥ 150 ms 必现顶栏任务名与取消按钮；操作期间列表仍可滚动、切换视图，无阻塞式进度弹窗。
@@ -152,8 +152,9 @@
 §6.17（启动主题/窗口缩放 DiffView 重排）、§6.18（页签切换/刷新 10k History
 节点分配）、§6.19（冷启动到首帧进程计时）、§6.20（10k History 真机滚动
 续载帧统计）、§6.21（真机空闲 30 秒）、§6.22（20 MiB 二进制局部真机，第5项
-仍未勾）与 §6.23（第8/9项自动化测试级）；**第2项（§6.21）、第8/9项（§6.23，
-测试级）已勾，其余 8 项仍未勾**。
+仍未勾）、§6.23（第8/9项自动化测试级）与 §6.24（第4/6/7项自动化/真实时钟
+级）；**第2、4、6、7、8、9项已勾（第2为真机；第4自动化UI；第6 loopback；
+第7真实时钟watcher；第8/9自动化测试级），其余5项仍未勾**。
 
 
 ### 6.3 性能问题处理流程
@@ -1058,5 +1059,53 @@ exit0。首次加入该测试后的完整 `go test ./...` 644.872s exit1 仅
 - **范围边界**：第8项是 scheduler 假时钟 + app onChange guard 的自动化
   测试级证据，未做真实时钟/真窗口切换；第8/9项均非真机、无实际鼠标/
   键盘点击。§6.13/6.12 旧记录仍按当时状态保留；R37 按当前口径重开
-  这两项。**§6.2 现勾第2（真机 Windows/light 限定）、第8、第9（自动化
-  测试级），其余 8 项未勾；任务 11 步骤 1/4 与 M1 退出标准仍未完成。**
+  这两项。**R37 当时 §6.2 勾第2（真机 Windows/light 限定）、第8、第9
+  （自动化测试级），其余 8 项未勾；R38 见 §6.24，任务 11 步骤 1/4 与 M1
+  退出标准仍未完成。**
+
+### 6.24 R38 第4/6/7项按证据级别勾选：2k全选暂存、loopback连接失败、真实时钟监听（2026-12-31 续）
+
+HEAD `d9140e8`。本轮只重跑/记录既有默认或 env-gated 测试，未改测试/生产
+代码；以下三项分别按明确级别勾选，均非真机/非实际鼠标键盘输入。
+
+- **第4项（2k文件全选暂存中仍可滚动与切换选择）—自动化 UI 级，真实 repo+真实
+  Stage**：在 `LITHE_LARGE_STAGE_TEST=1` 下重跑当前 HEAD 的
+  `ui_workcopy_large_test.go::TestLargeWorkcopyStageAllKeepsListInteractive`：
+  **PASS 24.47s**（包24.858s）。日志
+  `%TEMP%\lithe-r38-evidence\large-stage-r38.txt`：2000 未跟踪文件（真实
+  loadMeta）+ ui.NewTester；`Click("暂存所有")` 后 busy=1 disabled，gate
+  期间滚 3000 行/ClickAt选择/KeyDown移选后 busy 仍1；release 后
+  **202.8745ms**（真实 Stage 执行中）`KeyDown` 将选择从 0109→0110
+  （busy after=1），最终全部 2000 paths staged、无错误。边界：无窗口
+  ui.NewTester，不是真机滚动帧/帧耗时；测试 env-gated，默认 full 会 skip，
+  本轮已显式重跑。
+- **第6项（网络断开 Fetch/Pull/Push）—loopback 真实连接失败级**：重跑当前
+  HEAD 默认 `ui_network_failure_test.go::TestRemoteNetworkFailureKeepsUiResponsive`
+  （真实 git，远端指向刚关闭的 127.0.0.1 端口，真实错误路径）：**PASS 17.39s**
+  （包17.754s；fetch 2.4007991s、pull 2.7659757s、push 2.3984332s）；三操作
+  的弹窗错误详情和可切换 History/Working Copy、清 busy/工具栏恢复均按
+  §6.14 断言，在约120s deadline 内返回；日志
+  `%TEMP%\lithe-r38-evidence\network-failure-r38.txt`。边界：**loopback
+  连接拒绝，不是物理断网/丢包黑洞，未验证拖到120s截止或真实网卡断开**；
+  按此范围勾，不宣称真机断网。
+- **第7项（修改文件触发监听/节流/最大等待）—真实 fsnotify+真实时钟 watcher
+  级**：在 `LITHE_REAL_WATCH_TEST=1` 下重跑当前 HEAD：
+  `TestRealWatchBurstCoalescesToSingleDebouncedRefresh` **PASS 7.46s**：16并发
+  writer在 **1.6659786s** 内写1000文件→fsnotify callbacks 2000、
+  `reasonWatch` refresh **1次**、距最后事件 **3.0005904s**；
+  `TestRealWatchContinuousWritesRefreshAtMaxWait` **PASS 34.98s**：61次
+  500ms写跨 **30.00279s**→callbacks 122、refresh **2次**、offset
+  **15.003s / 30.023s**；包 ok 42.832s。日志
+  `%TEMP%\lithe-r38-evidence\real-watch-r38.txt`。使用生产
+  startRepoWatcher（真实 fsnotify）+ newRefreshScheduler(realSchedulerClock,
+  3s/15s)（与config默认一致）；onRefresh后20ms模拟Complete。边界：未跑
+  refresh完成后真实git/UI耗时；无macOS（此前同测 Windows+WSL2 见§6.11）；
+  env-gated（默认full skip）；本轮仅重跑Windows实钟。
+- **仍留 [ ] 的第10、11项**：第10项已有 §6.15 的 runWrite/假时钟阈值/取消/
+  视图切换测试，但 reviewer 指出仍缺“真实点击后首帧反馈”“busy中滚动列表”
+  “显式无阻塞级dialog”三点直接断言；第11项 §6.17 只有主题稳态/缩放稳态
+  重排，未量化逐帧中间状态“无布局抖动”。二者本项均不勾。第1（一次
+  323.5>300ms）、第3（4帧>8ms且未滚到底）、第5（提示在第二绘制帧）
+  仍不勾。
+- **当前状态**：§6.2 勾第2、4、6、7、8、9项，其余 5 项未勾；任务11步骤
+  1/4 与 M1 退出标准仍未完成。

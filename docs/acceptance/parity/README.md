@@ -668,15 +668,13 @@ Feature/Release/Hotfix 全流程）；第六轮（`70f7de8` 构建及 stale 文�
 重建；20 MiB 二进制提示、帧序与内存局部真机补测）。先前权限
 桥超时的记录保留。
 
-**仍未完成（截至第37轮）**：其它未覆盖的真机操作，以及冷启动到首帧、
-断网/取消、2k 文件暂存期间滚动切换、监听风暴、跨平台监听、启动时系统亮暗
-切换。§6.2 目前勾选第2项（§6.21，真机 Windows/light 限定）、第8/9项
-（§6.23，自动化测试级，非真机）；其余 8 项仍未勾。20 MiB 二进制（§6.22）
-真机看到降级文案，但提示在第二绘制帧、内存 100ms 峰值 +9.84 MB（5.9%）
-无法证明“无内存飙升”，第5项仍未勾。真机 10k History 滚动已有 §6.20（捕获
-窗口帧日志无 >50 ms；最大 8.7 ms、4 帧 >8 ms），但未达到 §1 的 ≤8 ms 且未
-滚完全部 10000 行。`docs/performance.md` §6.2 其余 8 项与 M1 退出标准因此
-仍未达成，任务 11 步骤 1、4 保持未勾。
+**仍未完成（截至第38轮）**：其它未覆盖的真机操作与5个§6.2项：第1项冷启动
+（一次323.5ms>300）、第3项10k滚动（4帧>8ms、未滚到底）、第5项20MiB提示/
+内存（§6.22，提示在第二绘制帧）、第10项忙碌反馈的三处缺口、第11项缩放
+无布局抖动未量化。已勾：第2（§6.21，真机Windows/light限定）；第4（§6.24，
+自动化UI级，真实repo+Stage）；第6（§6.24，loopback真实连接失败级）；
+第7（§6.24，真实fsnotify+时钟watcher级）；第8/9（§6.23，自动化测试级）。
+`docs/performance.md` §6.2 与 M1 退出标准仍未完全达成，任务11步骤1、4保持未勾。
 
 ## 2026-12-31 续：真机空闲 30 秒（第36轮，非 CUA 输入）
 
@@ -718,3 +716,27 @@ Feature/Release/Hotfix 全流程）；第六轮（`70f7de8` 构建及 stale 文�
 - 清理：关闭 PID 31624、无 Lithe 进程；temp repo/cfg 删除，自建
   `%APPDATA%\lithe` window-state/logs 已删；保留 `%TEMP%\lithe-binary-round37`
   的 stderr、mem-series CSV、action 时间、测试日志。未改生产代码。
+
+## 2026-12-31 续：R38 按明确级别补勾第4/6/7项（无新截图）
+
+- HEAD `d9140e8`；只重跑/记录，未改测试或生产代码；无新截图。证据均非真机/
+  非鼠标键盘输入。
+- **第4项（自动化UI级，真实repo+Stage）**：`LITHE_LARGE_STAGE_TEST=1`
+  `TestLargeWorkcopyStageAllKeepsListInteractive` PASS24.47s；2000文件、
+  真实loadMeta；点击暂存所有后busy1/disabled，gate中滚3000行/选行/移选、
+  release后202.8745ms真实Stage执行中仍可KeyDown(0109→0110,busy1)，最终
+  2000 staged。日志 `%TEMP%\lithe-r38-evidence\large-stage-r38.txt`；
+  env-gated默认full skip，无窗口Tester（非真机帧耗时）。
+- **第6项（loopback真实连接失败级）**：默认
+  `TestRemoteNetworkFailureKeepsUiResponsive` PASS17.39s；fetch2.4008s、
+  pull2.7660s、push2.3984s 经已关闭127.0.0.1 port+真实git；错误详情/清理/
+  可切换History/Working Copy按§6.14断言；log `...\network-failure-r38.txt`。
+  边界：非物理断网/黑洞/未等满120s，不称真机断网。
+- **第7项（真实fsnotify+时钟watcher级）**：`LITHE_REAL_WATCH_TEST=1`
+  `TestRealWatch` PASS42.832s：burst7.46s（1000文件1.6659786s→2000callbacks、
+  1 refresh、delay3.0005904s）；continuous34.98s（61写30.00279s→122callbacks、
+  2 refresh、offset15.003/30.023s）；log `...\real-watch-r38.txt`。3s/15s=
+  config默认；onRefresh后20ms模拟Complete；未测refresh后真实git/UI、无macOS；
+  env-gated(full skip)。
+- 第10/11/1/3/5项仍[ ]（缺口见§6.24）；§6.2 现勾第2、4、6、7、8、9项，其余
+  5项未勾；任务11步骤1/4与M1退出标准仍未完成。

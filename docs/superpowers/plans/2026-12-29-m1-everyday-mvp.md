@@ -3366,5 +3366,42 @@ M1 退出标准仍未完成。
   三个新/改测试在 full 中 pass：History0.22s、Scheduler0s、App0.01s。
   这仅说明本轮加断言后的本地 full 一次 clean；R33/R34 的未归因
   `0xc0000374`/`0xc0000005` 历史记录保留，不能说根因已解。
-- **状态**：§6.2 现勾第2项（§6.21 真机 Windows/light 限定）与第8、9项（§6.23
-  自动化测试级，非真机），其余8项未勾；任务11步骤1/4与M1退出标准仍未完成。
+- **状态**：R37 当时 §6.2 勾第2项（§6.21 真机 Windows/light 限定）与第8、9项
+  （§6.23 自动化测试级，非真机），其余8项未勾（R38 见 §9.34）；任务11步骤
+  1/4与M1退出标准仍未完成。
+
+### 9.34 R38：按明确证据级别补勾第4/6/7项，§6.2 6/11（2026-12-31 续）
+
+HEAD `d9140e8`。本轮只重跑并记录既有默认或 env-gated 测试，**未改测试/生产
+代码**；新增 3 项勾选分别按明示级别，均非真机/非实际鼠标键盘输入。
+
+- **#4 2k全选暂存中滚动/切换选择（自动化UI级，真实repo+真实Stage）**：
+  `LITHE_LARGE_STAGE_TEST=1 go test -run '^TestLargeWorkcopyStageAllKeepsListInteractive$'
+  -v -count=1 -timeout 5m .` → **PASS 24.47s**（包24.858s），log
+  `%TEMP%\lithe-r38-evidence\large-stage-r38.txt`。真实2000未跟踪文件 repo
+  +真实loadMeta+ui.NewTester；Click“暂存所有” busy=1禁用，gate中滚3000行、
+  ClickAt选行、KeyDown移选 busy仍1；release后**202.8745ms**实际Stage执行中
+  KeyDown 把选择0109→0110（busy after=1），最终2000 paths staged。边界：
+  无窗口Tester、非真机滚动帧/帧耗时；env-gated（默认full skip，本轮显式重跑）。
+- **#6 网络断开Fetch/Pull/Push（loopback真实连接失败级）**：当前HEAD默认
+  `TestRemoteNetworkFailureKeepsUiResponsive` → **PASS 17.39s**（包17.754s；
+  fetch 2.4007991s、pull 2.7659757s、push 2.3984332s），log
+  `%TEMP%\lithe-r38-evidence\network-failure-r38.txt`。真实git连关闭
+  127.0.0.1端口，三个op弹窗错误 detail、busy clean、可切History/Working
+  Copy按§6.14断言，在约120s deadline内返回。**边界：loopback连接拒绝，
+  不是物理断网/黑洞，不等满120s，不能称真机断网**。
+- **#7 文件监听（真实fsnotify+真实时钟watcher级）**：
+  `LITHE_REAL_WATCH_TEST=1 go test -run '^TestRealWatch' -v -count=1 -timeout 2m .`
+  → burst **PASS7.46s**（16 writers写1000文件1.6659786s→2000 callbacks、
+  reasonWatch refresh1次、最后事件后3.0005904s）；continuous **PASS34.98s**
+  （61次500ms写跨30.00279s→122 callbacks、refresh2次、offset15.003s/30.023s）；
+  包42.832s。log `%TEMP%\lithe-r38-evidence\real-watch-r38.txt`。生产
+  startRepoWatcher（真实fsnotify）+realSchedulerClock的3s/15s与默认配置一致；
+  onRefresh后20ms模拟Complete。边界：未跑refresh后真实git/UI耗时，无macOS
+  （前轮已Win+WSL2）；env-gated默认full skip，本轮只重跑Windows实钟。
+- **仍[ ]**：第10项（§6.15）缺真实点击后首帧反馈、busy中滚动列表、显式无
+  阻塞dialog三点直接断言；第11项（§6.17）未量化逐帧“无布局抖动”。第1
+  （一次323.5>300ms）、第3（4帧>8ms且未滚到底）、第5（提示在第二绘制帧）
+  仍不勾。
+- **状态**：§6.2 勾第2、4、6、7、8、9项，其余5项未勾；任务11步骤1/4与
+  M1退出标准仍未完成。

@@ -976,9 +976,40 @@
   覆盖 repoGen 已变、scheduler 尚未切代时旧 onChange 被 app guard 丢弃
   （30s假时钟后 refreshRev不变、无计时器）。两条 `-count=10` PASS0.312s，
   `-race` PASS2.545s，gofmt、`go tool mygo vet .` exit0。仅测试代码变更，
-  无生产代码改动；非真机/非真实时钟。**§6.2 现勾第2、8、9项，其余8项未勾**。
+  无生产代码改动；非真机/非真实时钟。**R37 当时 §6.2 勾第2、8、9项，其余8项
+  未勾；R38 见下节。**
 - 清理：优雅关闭自建 PID 31624（CloseMainWindow成功）→无 Lithe进程；删除
   临时 repo/cfg；本轮启动自建 `%APPDATA%\lithe`（window-state.json170B、
   空logs/crash.log、无config.json）已按路径删除。保留
   `%TEMP%\lithe-binary-round37` 的 stderr.log、mem-series.csv、
   action-epoch-ms.txt、测试日志。任务11步骤1/4与M1退出标准仍未完成。
+
+## 2026-12-31 续：第38轮 — 按明确级别补勾 §6.2 第4/6/7项
+
+- HEAD `d9140e8`，本轮只重跑/记录，**未改测试或生产代码**。三项均非真机/
+  非实际鼠标键盘输入：第4项自动化UI级（真实repo+真实Stage）、第6项
+  loopback真实连接失败级、第7项真实fsnotify+真实时钟watcher级。
+- **#4**：`LITHE_LARGE_STAGE_TEST=1` 下
+  `TestLargeWorkcopyStageAllKeepsListInteractive` PASS **24.47s**（包24.858s；
+  log `%TEMP%\lithe-r38-evidence\large-stage-r38.txt`）。2000未跟踪文件、
+  真实loadMeta；点击“暂存所有”后 busy=1/disabled，gate中滚动3000行/
+  ClickAt选择/KeyDown移选 busy 仍1；release后 **202.8745ms** 真实Stage
+  执行中 KeyDown 0109→0110（busy after=1），最终2000 staged。边界：
+  ui.NewTester无窗口、非真机滚动帧；env-gated默认full skip。
+- **#6**：默认 `TestRemoteNetworkFailureKeepsUiResponsive` PASS **17.39s**
+  （包17.754s；fetch 2.4007991s、pull 2.7659757s、push 2.3984332s；log
+  `%TEMP%\lithe-r38-evidence\network-failure-r38.txt`）。真实git连关闭
+  127.0.0.1端口，弹窗错误详情、busy清理、可切History/Working Copy按§6.14
+  断言。边界：loopback连接失败、非物理断网/黑洞、不等满120s，不能称真机断网。
+- **#7**：`LITHE_REAL_WATCH_TEST=1` 下 `TestRealWatch` 两测试：burst PASS7.46s
+  （16 writers 1000文件1.6659786s→2000callbacks、1 refresh、最后事件后
+  3.0005904s）；continuous PASS34.98s（61×500ms写30.00279s→122callbacks、
+  2 refresh、offsets15.003s/30.023s）；包42.832s；log
+  `%TEMP%\lithe-r38-evidence\real-watch-r38.txt`。真实fsnotify+real clock，
+  3s/15s=config默认；onRefresh后20ms模拟Complete。边界：没有refresh后真实
+  git/UI耗时、无macOS（Win+WSL2前轮已跑）；env-gated（full skip）。
+- **仍[ ]**：第1（一次323.5ms>300）、第3（4帧>8ms且未滚到底）、第5（20MiB
+  提示在第二绘制帧）、第10（§6.15缺真实点击后首帧/ busy中滚动/显式无阻塞
+  dialog）、第11（未量化逐帧无布局抖动）。**§6.2 现勾第2、4、6、7、8、9项
+  （2真机限定；4/6/7/8/9自动化或真实时钟级），其余5项未勾；任务11步骤
+  1/4与M1退出标准仍未完成。**
