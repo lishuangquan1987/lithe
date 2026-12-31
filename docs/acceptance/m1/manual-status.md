@@ -1183,3 +1183,28 @@
   另一范围补证，不覆盖旧真机结果/不宣称真机全量≤8ms。
 - **状态**：§6.2勾第2、3、4、6、7、8、9、10、11项（共9/11）；余第1、5项；
   任务11步骤1/4与M1退出标准仍未完成。
+
+## 2026-12-31 续：第43轮 — 重启恢复仓库与布局的自动化持久化闭环
+
+- 新增默认测试`restart_persistence_test.go::TestRestartRestoresRepoAndLayoutFromSavedConfig`
+  （未改生产代码）：用真实`saveConfigAtomic`写临时`config.json`（theme dark、
+  diffLayout unified、SidebarWidth300、HistorySplit0.6、WorkcopySplit0.5、
+  LastRepo/RecentRepos=临时根）→`loadConfigAt`真实重载→`newAppTestEnv`新app
+  →`startupOpen`+fake openRepo hook恢复仓库。断言reload notice none、配置字段
+  保持；新app布局信号300/60/50/unified；q.waitFor后repoPath==根、repoGen==1、
+  recentRepos==[根]；恢复后布局信号仍300/60/50/unified。补强M1退出条款
+  “关闭重开恢复仓库与布局”的**配置持久化→新app启动**自动化闭环（原由
+  TestStartupRestoreSuccess与TestSplitUnits/TestSplitPersistence分散覆盖）。
+- **边界**：临时路径非真实git仓库（fake openRepo返回fakeRepo）；手动调用
+  生产startupOpen，未构造view/watchStartup、不证自动启动入口；没有真实
+  关窗/重开进程、无UI.Tester窗口/像素、非真机CUA。只证配置读写与启动恢复
+  接线/布局信号，不证整个真实流程、无卡顿或§6.2其余项。
+- **验证**：单跑PASS0.03s（包2.019s）；count10全PASS（包0.703s）；race
+  PASS5.086s无WARNING；gofmt/diffcheck/vet exit0。log
+  `%TEMP%\lithe-r43-evidence\restart-persistence-{count1,count10,race}.txt`。
+- **完整测试本轮clean**：15:53:12→16:09:08 包耗时**956.375s exit0**，
+  **646 test pass/0 fail/6 skip/1 package pass**、无DATA RACE/R6016/panic
+  （`%TEMP%\lithe-full-round43.json`，538,006B）。646含本轮新增测试PASS
+  0.03s及上轮R6016失败的TestRebaseConflictAbortAndSkip本轮PASS（上轮不计
+  pass），无测试丢失。此clean仅本轮结果，不抹去R40/R42此前未clean记录。
+- **状态**：§6.2仍9/11（余1/5）；任务11步骤1/4与M1退出标准整体仍未完成。
