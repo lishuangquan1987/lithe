@@ -3505,5 +3505,41 @@ HEAD `3c771bd`。**只改测试 `ui_busy_acceptance_test.go`（+48/−1），未
 - **范围边界**：无窗口Tester；仅DiffView Old/New完整几何+AccessAll非负，
   宽度扫未称X锚定、高度扫已断言X/Y，主题仅WORKSPACE单锚点；不能称全窗口
   所有控件无抖动、首帧无抖动、真实鼠标拖动逐帧平滑、DPI或像素级。
-- **状态**：§6.2勾第2、4、6、7、8、9、10、11项（共8/11）；余第1、3、5项；
-  任务11步骤1/4与M1退出标准仍未完成。
+- **R40当时状态**：§6.2勾第2、4、6、7、8、9、10、11项（共8/11）；余第1、3、
+  5项；任务11步骤1/4与M1退出标准仍未完成；R41见§9.37。
+
+### 9.37 R41 冷启动同方法复测 21/21 >300ms，第1项仍不勾（2026-12-31 续）
+
+本轮**未改生产/测试代码**，只做真实进程复测。干净`go tool mygo build`
+exit0，`Lithe.exe` 19,348,480B mtime14:36:38、`vcs.revision=32019d2…`、
+`vcs.modified=false`。自旧冷启动基线`ba805f9`起唯一生产差异为
+`ui_history.go`的PopoverMenu/Unselectable变更；本轮无同负载基线，**不据此
+归因回归**。
+
+- **方法**：仓库外临时Go探针（仅标准库、未入库）`exec.Command`启动exe，置
+  `MYGO_FRAME_STATS=all`+隔离`LITHE_CONFIG_DIR`（light、lastRepo指向场景、
+  openRepos空）；`cmd.Start()`前取起点，首条含`mygo: frame`且` took `的
+  stderr行即首帧，随后Kill+Wait；新进程/每次间隔500ms。空仓库13次（git init
+  -b main）与benchrepo 10k/300/2000/20MiB仓库8次（14:37:23生成，
+  `rev-list --count HEAD=10000`）。
+- **结果**：空仓库进程→首帧 **327.649–1349.290ms/中位550.543**，首帧自耗
+  6.8–98.9/中位15.5，**13/13 >300ms**；10k **321.392–1227.894ms/中位
+  482.440**，自耗8.7–95.1/中位16.75，**8/8 >300ms**。21/21
+  `config_changed=false`（openRepos仍0、lastRepo保留）。
+- **无效冒烟**：外部另一DSH项目的`go test ./...`/`go tool mygo vet`/`go vet`
+  在14:38–14:40并发占CPU（不是本会话进程，未擅止）；期间4次(2532.127/
+  523.837/627.852/870.679ms)+3次(369.632/546.102/618.133ms)全部作废，原CSV
+  保留不用于判定。14:43:15–14:43:31连续15s无go.exe后正式13+8次于14:43:32→
+  14:43:56完成，每次后检查无go.exe。评审时另见14:43:56.996外部DSH
+  `go test aly/client/aly-client/client -run TestSpeedCompareTmp -count=1 -v`，
+  晚于formal-10k.csv mtime14:43:56.367/stdout14:43:56.369约0.63s（子进程
+  14:44:01才出现），未覆盖/不影响21样本；不称采样后持续无go。同§6.19未清
+  OS缓存、热文件缓存非完全冷盘。仍无法隔离其它后台应用，非硬实时环境，
+  也无同负载历史基线；不能证明≤300ms也不能归因产品回归。按预算字面 #1 保持
+  `[ ]`，旧§6.19首个323.5ms离群事实保留。
+- **清理/证据**：21次后无Lithe进程；本轮首次启动创建`%APPDATA%\lithe`
+  （仅空logs/crash.log，14:38:00，R40末该路径不存在），记录后按路径删除；
+  临时仓库/cfg/probe清理后保留`%TEMP%\lithe-startup-r41\`的formal-empty.csv、
+  formal-10k.csv、formal-{empty,10k}.stdout.txt、formal-sampling-observations.txt、
+  探针源probe-main.go（无效冒烟CSV亦留档）。§6.2仍8/11（余1/3/5），任务11步骤1/4与M1退出标准
+  仍未完成；第1仍不勾、步骤1无进展。

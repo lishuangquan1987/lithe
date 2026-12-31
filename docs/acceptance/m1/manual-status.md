@@ -1110,5 +1110,37 @@
 - **范围**：无窗口Tester；仅DiffView Old/New几何+非负尺寸、宽扫不称X锚定、
   高扫断言X/Y、主题单锚点；不能称全窗口无抖动、首帧无抖动、真实拖拽逐帧、
   DPI或像素级。
-- **状态**：§6.2 勾第2、4、6、7、8、9、10、11项（共8/11）；余第1、3、5项；
-  任务11步骤1/4与M1退出标准仍未完成。
+- **R40当时状态**：§6.2 勾第2、4、6、7、8、9、10、11项（共8/11）；余第1、3、
+  5项；任务11步骤1/4与M1退出标准仍未完成；R41见下节。
+
+## 2026-12-31 续：第41轮 — 冷启动同方法复测 21/21 >300ms，第1项仍不勾
+
+- 本轮**未改生产/测试代码**；干净`go tool mygo build` exit0，`Lithe.exe`
+  19,348,480B mtime14:36:38、`vcs.revision=32019d2…`、`vcs.modified=false`。
+  自旧基线`ba805f9`唯一生产差异是`ui_history.go`的PopoverMenu/Unselectable；
+  无同负载基线，不归因回归。
+- 仓库外临时Go探针（仅标准库、未入库）以`MYGO_FRAME_STATS=all`+隔离
+  `LITHE_CONFIG_DIR`（light、lastRepo指向场景、openRepos空）启动真实exe；
+  `cmd.Start()`前取起点，首条含`mygo: frame`且` took `的stderr日志即首帧，
+  随后Kill+Wait；新进程/间隔500ms。
+- **正式结果**：空仓库13次进程→首帧**327.649–1349.290ms/中位550.543**、
+  首帧自耗6.8–98.9/中位15.5、**13/13>300ms**；10k仓库8次
+  **321.392–1227.894ms/中位482.440**、自耗8.7–95.1/中位16.75、**8/8>300ms**。
+  21/21 `config_changed=false`（openRepos0、lastRepo保留）；无Lithe残留。
+- **无效冒烟**：外部另一DSH项目`go test ./...`/`go tool mygo vet`/`go vet`在
+  14:38–14:40并发占CPU（不是本会话进程，未擅止）；4次(2532.127/523.837/
+  627.852/870.679ms)+3次(369.632/546.102/618.133ms)作废。14:43:15–31连续
+  15s无go.exe后正式13+8次于14:43:32→14:43:56完成，后检查无go.exe。评审
+  另见14:43:56.996外部DSH `go test aly/client/aly-client/client -run
+  TestSpeedCompareTmp -count=1 -v`，晚于formal-10k.csv mtime14:43:56.367/
+  stdout14:43:56.369约0.63s（子进程14:44:01），未覆盖/不影响21样本；
+  不称采样后持续无go。同§6.19未清OS缓存、热文件缓存非完全冷盘。其它
+  后台应用无法隔离、非硬实时，无同负载历史基线；不能证明≤300ms也不能归因
+  回归。第1项按字面保持`[ ]`，旧§6.19 323.5ms离群保留。
+- **清理/证据**：本轮首次启动创建`%APPDATA%\lithe`（仅空logs/crash.log，
+  14:38:00；R40末路径不存在），记录后按路径删除；临时仓库/cfg/probe清理后
+  保留`%TEMP%\lithe-startup-r41\`的formal-empty.csv、formal-10k.csv、
+  formal-{empty,10k}.stdout.txt、formal-sampling-observations.txt、探针源
+  probe-main.go（无效冒烟CSV亦留档）。
+- **状态**：§6.2仍8/11（余第1、3、5项），任务11步骤1/4与M1退出标准仍未
+  完成；第1不勾、步骤1无进展。

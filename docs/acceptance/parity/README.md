@@ -808,5 +808,31 @@ Feature/Release/Hotfix 全流程）；第六轮（`70f7de8` 构建及 stale 文�
   环境噪声，不宣称R6016根因已解。
 - 边界：仅DiffView双栏几何，AccessAll只查负宽高，宽扫不称X锚定、高扫X/Y
   已断言，主题单锚点；不可称全窗口/首帧/真实拖动/DPI无抖动。
-- §6.2 现勾第2、4、6、7、8、9、10、11项（共8/11）；余第1、3、5项，任务11
-  步骤1/4与M1退出标准仍未完成。
+- R40当时§6.2勾第2、4、6、7、8、9、10、11项（共8/11）；余第1、3、5项，任务11
+  步骤1/4与M1退出标准仍未完成；R41见下节。
+
+## 2026-12-31 续：R41 冷启动复测 21/21 >300ms（无截图，未改勾选）
+
+- 未改生产/测试代码；干净`go tool mygo build` exit0，`Lithe.exe`
+  19,348,480B mtime14:36:38、`vcs.revision=32019d2…`、`vcs.modified=false`。
+  临时仓库外Go探针以`MYGO_FRAME_STATS=all`+隔离`LITHE_CONFIG_DIR`（light、
+  lastRepo指向场景、openRepos空）启动真实进程；`cmd.Start()`前取起点，
+  首条含`mygo: frame`且` took `的stderr行即首帧，随后Kill+Wait；新进程/
+  间隔500ms。
+- 空仓库13次**327.649–1349.290ms/中位550.543**（自耗6.8–98.9/中位15.5，
+  13/13>300ms）；benchrepo 10k/300/2000/20MiB 8次
+  **321.392–1227.894ms/中位482.440**（自耗8.7–95.1/中位16.75，8/8>300ms）。
+  21/21 `config_changed=false`（openRepos0、lastRepo保留），无Lithe残留。
+- 外部另一DSH项目go test/vet在14:38–14:40并发，4+3冒烟样本作废；14:43:15–31
+  连续15s无go.exe后正式13+8次14:43:32→14:43:56完成，后检查无go.exe。评审
+  另见14:43:56.996外部DSH `go test aly/client/aly-client/client -run
+  TestSpeedCompareTmp -count=1 -v`，晚于formal-10k.csv mtime14:43:56.367/
+  stdout14:43:56.369约0.63s（子进程14:44:01），未覆盖/不影响21样本；
+  不称采样后持续无go。同§6.19未清OS缓存、热文件缓存非完全冷盘。其它
+  后台应用未隔离、无同负载历史基线，不能证明≤300ms也不归因回归；#1仍[ ]，
+  旧§6.19 323.5ms离群保留。
+- 本轮首次启动创建`%APPDATA%\lithe`（仅空logs/crash.log，14:38:00），记录后
+  删除；临时仓库/cfg清理，保留`%TEMP%\lithe-startup-r41\`的formal-*.csv、
+  formal-*.stdout.txt、formal-sampling-observations.txt、probe-main.go
+  （无效冒烟CSV留档）。
+  §6.2仍8/11（余1/3/5），任务11步骤1/4与M1退出标准仍未完成。
