@@ -1142,5 +1142,44 @@
   保留`%TEMP%\lithe-startup-r41\`的formal-empty.csv、formal-10k.csv、
   formal-{empty,10k}.stdout.txt、formal-sampling-observations.txt、探针源
   probe-main.go（无效冒烟CSV亦留档）。
-- **状态**：§6.2仍8/11（余第1、3、5项），任务11步骤1/4与M1退出标准仍未
-  完成；第1不勾、步骤1无进展。
+- **R41当时状态**：§6.2为8/11（余第1、3、5项），任务11步骤1/4与M1退出标准
+  仍未完成；第1不勾、步骤1无进展；R42见下节。
+
+## 2026-12-31 续：第42轮 — 合成10k全程续载至末行，第3项按自动化 Tester 帧级勾选
+
+- 本轮只改测试`ui_history_large_test.go`（+39/−1），未改生产代码、无新截图。
+  扩展默认`TestHistoryTenThousandRowsScrollLoadsNextPages`：从旧的400→800→
+  1200为止，继续逐页到10000并滚到真正末行`commit 0`可见；按自动化Tester
+  帧级（合成10k commit行，全程续载至末行）勾第3项。
+- 路径：benchCommits(10000)+layoutGraph，`ui.NewTester`1280×760；仅
+  loadHistory hook换成立即返回对应前缀、`HasMore=limit<10000`的合成模型；
+  走真实生产History虚拟列表/滚动/EndReached→限额+400/异步结果落UI路径。
+  初始400稳定后，之后每次tt.Scroll/tt.Frame墙钟（含Scroll内部Frame及每个
+  waitTimedLoad等待/结算帧）都计入累计record/slow。want=1600..10000每+400，
+  校验channel limit==want；最终logLimit=10000、末行可见、无额外load。
+- **硬断言/实测**：slow>50==0（累计全段）、logLimit==10000、末行可见、无
+  额外load。单跑PASS0.13s（包1.152s）：measuredFrames202/statsDelta148/
+  max4.2704ms/>8ms0/>50ms0/madeDelta10503；`-count=10`全PASS（包1.904s），
+  各轮max3.1915–7.1615ms、每轮>8ms0/>50ms0（madeDelta首轮10503其余10508）；
+  `-race`PASS4.077s无WARNING；gofmt/diffcheck/vet exit0。log
+  `%TEMP%\lithe-r42-evidence\history-bottom-{count1,count10,race}.txt`。
+- **完整测试本轮未clean**：15:07:45→15:27:36 **1191.83s exit1**，**644 test
+  pass/1 fail/6 skip**、无DATA RACE（`%TEMP%\lithe-full-round42.json`，537,068B）。
+  唯一失败 `TestRebaseConflictAbortAndSkip`：`parity_ops_test.go:415: rebase
+  skip left branch "feature\n\r\nruntime error R6016\r\n- not enough space
+  for thread data"`（16.25s）；与本轮改动无关、同历史R6016未归因。隔离单跑
+  **PASS12.03s**（包12.547s），`-count=3` **PASS8.01/8.21/10.06s**（包26.610s），
+  log `...\rebase-skip-isolated-r42.txt`、`...-count3-r42.txt`。评审注意到
+  外部另一项目go test于15:05与full并行；无同负载基线，不据此归因/不称环境
+  噪声；**full未clean，不宣称R6016根因已解**。full中History测试仍 **PASS0.44s**
+  （measured202/statsDelta148/maxFrame**24.7149ms**/>8ms**1**/>50ms**0**/
+  madeDelta10508）：硬断言>50ms0成立，但>8ms0只定向运行观察，full并发时有
+  1帧>8ms。
+- **边界**：合成benchCommits+layoutGraph、fake即时loadHistory；不测真实git/
+  log耗时、真实滚轮、窗口/平台、GC/内存。Stats.Made约10503/10508非内存
+  预算不作内存结论；>8ms=0仅定向运行计数未断言（full并发时见>8ms=1/max24.7149ms），不能说测试保证≤8ms或真有≤8ms
+  SLA。§1“滚动每帧≤8ms”硬目标仍未过：旧§6.20真机68滚轮只到约9200/10000、
+  4帧>8ms(max8.7)、>50ms0、未到真底部，原样保留；本自动化定向运行到末行>8ms0是
+  另一范围补证，不覆盖旧真机结果/不宣称真机全量≤8ms。
+- **状态**：§6.2勾第2、3、4、6、7、8、9、10、11项（共9/11）；余第1、5项；
+  任务11步骤1/4与M1退出标准仍未完成。

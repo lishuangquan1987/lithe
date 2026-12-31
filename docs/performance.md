@@ -136,7 +136,7 @@
 
 - [ ] 冷启动首帧时间不超过预算或较上一里程碑无 >20% 回退。
 - [x] 空闲 30 秒 CPU 采样为 0%，无持续重绘。见 §6.21。
-- [ ] 10k 提交仓库：滚动到底部触发续载不超过 2 次卡顿（>50 ms 的主线程任务为 0）。
+- [x] 10k 提交仓库：滚动到底部触发续载不超过 2 次卡顿（>50 ms 的主线程任务为 0）。见 §6.28（自动化 Tester 合成10k，全程续载至末行；帧级）。
 - [x] 2k 文件变更仓库：全选暂存后台执行期间，界面仍可滚动与切换选择。见 §6.24（自动化 UI 级，真实 repo+Stage）。
 - [ ] 打开 20 MB 二进制文件差异：1 帧内给出“二进制/过大”提示，无内存飙升。
 - [x] 网络断开时 Fetch/Pull/Push：≤ 超时时间内返回，错误详情清晰，UI 可继续操作。见 §6.24（loopback 真实连接失败级）。
@@ -153,10 +153,12 @@
 节点分配）、§6.19（冷启动到首帧进程计时）、§6.20（10k History 真机滚动
 续载帧统计）、§6.21（真机空闲 30 秒）、§6.22（20 MiB 二进制局部真机，第5项
 仍未勾）、§6.23（第8/9项自动化测试级）、§6.24（第4/6/7项自动化/真实时钟
-级）、§6.25（第10项自动化测试级组合证据）与 §6.26（第11项自动化Tester帧级）；
-**第2、4、6、7、8、9、10、11项已勾（第2为真机；第4自动化UI；第6 loopback；
-第7真实时钟watcher；第8/9/10自动化测试级；第11自动化Tester帧级），其余3
-项仍未勾**。R41 §6.27 在干净重建的当前 HEAD 上重测冷启动：空仓库13次
+级）、§6.25（第10项自动化测试级组合证据）、§6.26（第11项自动化Tester帧级）、
+§6.27（R41冷启动复测仍超300ms，第1仍不勾）与 §6.28（第3项自动化Tester
+合成10k，全程续载至末行）；**第2、3、4、6、7、8、9、10、11项已勾（第2为
+真机；第3自动化Tester合成10k帧级；第4自动化UI；第6 loopback；第7真实时钟
+watcher；第8/9/10自动化测试级；第11自动化Tester帧级），其余2项（第1、5）
+仍未勾**。R41 §6.27 在干净重建的当前 HEAD 上重测冷启动：空仓库13次
 327.649–1349.290ms（中位550.543）、10k仓库8次321.392–1227.894ms（中位
 482.440），**21/21 >300ms，第1项仍不勾**；无同负载基线，不归因代码回归。
 
@@ -1293,5 +1295,59 @@ HEAD `32019d2` 的干净 `go tool mygo build`（exit0），`Lithe.exe`
   记录后按路径删除；临时空仓库/bench10k/隔离 cfg/probe 已删，保留
   `%TEMP%\lithe-startup-r41\` 的 formal-empty.csv、formal-10k.csv、
   formal-{empty,10k}.stdout.txt、formal-sampling-observations.txt、探针源
-  probe-main.go（无效冒烟 CSVs 也留档）。§6.2 仍为 8/11（余1/3/5），任务11步骤1/4 与 M1 退出标准
-  仍未完成；第1项不勾，任务11步骤1无进展。
+  probe-main.go（无效冒烟 CSVs 也留档）。**R41 当时 §6.2 为 8/11（余1/3/5）**，
+  任务11步骤1/4 与 M1 退出标准仍未完成；第1项不勾，任务11步骤1无进展；
+  R42 见 §6.28。
+
+### 6.28 R42 第3项按自动化 Tester 帧级勾选：合成10k全程续载至末行，>50ms帧0（2026-12-31 续）
+
+本轮只改测试 `ui_history_large_test.go`（+39/−1），**未改生产代码、无新截图**。
+在现有默认 `TestHistoryTenThousandRowsScrollLoadsNextPages` 上扩展：此前只
+从初始400条续载到800、1200条便停止；现在继续逐页到全部10000条并滚到真正
+最后一行，按**自动化 Tester 帧级（合成10k commit行，全程续载至末行）**
+勾选 §6.2 第3项。
+
+- **测试路径**：`benchCommits(10000)`+`layoutGraph` 合成提交行，
+  `ui.NewTester` 1280×760；仅 `loadHistory` hook 换成立即返回对应前缀与
+  `HasMore=limit<10000` 的合成模型。它走真实生产 History 虚拟列表/滚动/
+  EndReached→限额+400/异步结果落 UI 路径。初始400条稳定后开始计时；之后
+  每一次 `tt.Scroll` 和 `tt.Frame` 墙钟（含 Scroll 内部 Frame、每个
+  waitTimedLoad 的等待/结算帧）都纳入原 `record` 与 `slow` 累计计数。
+- **全程加载**：从1200继续 `scrollToBottom(want)+waitTimedLoad(want)`，
+  want=1600、2000、…、10000（每次+400）。`waitTimedLoad` 校验 channel
+  收到的 limit 恰为 want；最终 `logLimit==10000`，继续滚到 `commit 0`
+  （`benchCommits` Subject 无前导零，`HasText("commit 0")` 只可能匹配末行）
+  可见；最后无额外 `loadHistory` 请求。
+- **硬断言**：`slow>50ms==0`（累计全段）、`logLimit==10000`、末行可见、
+  到达末行后无额外页面加载。**定向运行实测计数（不是保证，不含完整套件）**：
+  单跑 **PASS 0.13s**
+  （包1.152s），`measuredFrames=202`、`statsFramesDelta=148`、
+  maxFrame **4.2704ms**、>8ms **0**、>50ms **0**、madeDelta 10503。
+  `-count=10` 全部 PASS（包1.904s），10轮 maxFrame **3.1915–7.1615ms**，
+  每轮 >8ms=0、>50ms=0（madeDelta 首轮10503、其余10508）。`-race` PASS
+  4.077s 无 WARNING；gofmt、`git diff --check`、`go tool mygo vet .` exit0。
+  日志 `%TEMP%\lithe-r42-evidence\history-bottom-{count1,count10,race}.txt`。
+- **完整测试本轮未 clean**：`go test -json -count=1 -timeout 30m ./...`
+  15:07:45→15:27:36 **1191.83s exit1**，**644 test pass / 1 fail / 6 skip**、
+  无 DATA RACE（`%TEMP%\lithe-full-round42.json`，537,068B）。唯一失败
+  `TestRebaseConflictAbortAndSkip`：`parity_ops_test.go:415: rebase skip left
+  branch "feature\n\r\nruntime error R6016\r\n- not enough space for thread
+  data"`（16.25s）；该测试与本轮改动无关，形态同历史 R6016 未归因记录。
+  隔离单跑 **PASS 12.03s**（包12.547s），隔离 `-count=3`
+  **PASS 8.01/8.21/10.06s**（包26.610s），日志
+  `...\rebase-skip-isolated-r42.txt`、`...-count3-r42.txt`。评审注意到另一
+  外部项目的 `go test` 于15:05起与full并行；无同负载基线，不据此归因/不称
+  环境噪声。**full未 clean，不宣称 R6016 根因已解。**
+  完整套件中 `TestHistoryTenThousandRowsScrollLoadsNextPages` 仍 **PASS
+  0.44s**（`measuredFrames=202`、statsDelta148、maxFrame **24.7149ms**、
+  >8ms=**1**、>50ms=**0**、madeDelta10508）：硬断言 >50ms=0 成立，但
+  >8ms=0 仅定向运行观察，full 同时有负载时曾出现 1 帧 >8ms。
+- **范围边界**：合成 `benchCommits`+layoutGraph、fake 立即返回的
+  loadHistory hook；不测真实 git/log 加载耗时、真实滚轮、窗口/平台、GC/内存。
+  `Stats().Made` 累计约10503/10508、总节点非内存预算，不据此作内存结论。
+  >8ms=0 只是本轮定向计数（未断言；full 中曾 >8ms=1/max24.7149ms），不能说测试保证≤8ms。**§1“滚动每帧≤8ms”
+  的工程硬目标仍未过**：旧 §6.20 真机68滚轮只到约9200/10000、4帧>8ms
+  （max8.7）、>50ms=0、未到真正底部，事实原样保留；本自动化定向运行到末行且
+  >8ms=0 是另一范围的补证，不覆盖旧真机结果，也不宣称真机全量≤8ms。
+- **状态**：§6.2 勾第2、3、4、6、7、8、9、10、11项（共9/11）；余第1、5项；
+  任务11步骤1/4 与 M1 退出标准仍未完成。

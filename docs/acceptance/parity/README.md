@@ -835,4 +835,42 @@ Feature/Release/Hotfix 全流程）；第六轮（`70f7de8` 构建及 stale 文�
   删除；临时仓库/cfg清理，保留`%TEMP%\lithe-startup-r41\`的formal-*.csv、
   formal-*.stdout.txt、formal-sampling-observations.txt、probe-main.go
   （无效冒烟CSV留档）。
-  §6.2仍8/11（余1/3/5），任务11步骤1/4与M1退出标准仍未完成。
+  R41当时§6.2为8/11（余1/3/5），任务11步骤1/4与M1退出标准仍未完成；
+  R42见下节。
+
+## 2026-12-31 续：R42 第3项按自动化 Tester 合成10k全程到末行勾选（无新截图）
+
+- 只改测试`ui_history_large_test.go`（+39/−1），未改生产代码、无新截图。
+  扩展默认`TestHistoryTenThousandRowsScrollLoadsNextPages`：从旧的到1200
+  为止，继续从1200→1600→…→10000逐页走生产loadHistory异步调度路径、由fake即时前缀hook回填，再滚到
+  唯一Subject末行`commit 0`可见（benchCommits+layoutGraph合成，Tester1280×
+  760，fake即时prefix Hook；走真实生产History虚拟列表/Scroll/EndReached→
+  限额+400路径）。
+- 初始400稳定后每次tt.Scroll/tt.Frame墙钟（含Scroll内部Frame及
+  waitTimedLoad等待/结算帧）全部计入累计slow；want=1600..10000每+400，
+  校验channel limit==want。硬断言：累计slow>50==0、logLimit==10000、末行
+  可见、无额外load。实测单跑PASS0.13s（包1.152s）：measuredFrames202/
+  statsDelta148/maxFrame4.2704ms/>8ms0/>50ms0/madeDelta10503；count10全
+  PASS（包1.904s），各轮max3.1915–7.1615ms、每轮>8ms0/>50ms0（madeDelta
+  首轮10503其余10508）；race PASS4.077s无WARNING；gofmt/diffcheck/vet
+  exit0。log `%TEMP%\lithe-r42-evidence\history-bottom-{count1,count10,race}.txt`。
+- **完整测试本轮未clean**：15:07:45→15:27:36 **1191.83s exit1**，**644 test
+  pass/1 fail/6 skip**、无DATA RACE（`%TEMP%\lithe-full-round42.json`，537,068B）。
+  唯一失败 `TestRebaseConflictAbortAndSkip`：`parity_ops_test.go:415: rebase
+  skip left branch "feature\n\r\nruntime error R6016\r\n- not enough space
+  for thread data"`（16.25s）；与本轮改动无关、同历史R6016未归因。隔离单跑
+  **PASS12.03s**（包12.547s），`-count=3` **PASS8.01/8.21/10.06s**（包26.610s），
+  log `...\rebase-skip-isolated-r42.txt`、`...-count3-r42.txt`。评审注意到
+  外部另一项目go test于15:05与full并行；无同负载基线，不据此归因/不称环境
+  噪声；**full未clean，不宣称R6016根因已解**。full中History测试仍 **PASS0.44s**
+  （measured202/statsDelta148/maxFrame**24.7149ms**/>8ms**1**/>50ms**0**/
+  madeDelta10508）：硬断言>50ms0成立，但>8ms0只定向运行观察，full并发时有
+  1帧>8ms。
+- 边界：合成数据+即时loadHistory hook，不测真实git/log耗时/真实滚轮/窗口/
+  平台/GC/内存；Stats.Made~10503/10508与总节点不是内存预算；>8ms=0只是
+  定向运行计数未断言（full并发时见>8ms=1/max24.7149ms），不称测试保证≤8ms或真实≤8ms SLA。§1“滚动每帧≤8ms”硬目标
+  仍未过：旧§6.20真机68滚轮只到约9200/10000、4帧>8ms(max8.7)、>50ms0、
+  未到真底部，原样保留；本自动化定向运行到末行>8ms0是另一范围补证，不覆盖旧真机
+  结果、不称真机全量≤8ms。
+- §6.2现勾第2、3、4、6、7、8、9、10、11项（共9/11）；余第1、5项，任务11
+  步骤1/4与M1退出标准仍未完成。

@@ -51,12 +51,15 @@ func TestHistoryTenThousandRowsScrollLoadsNextPages(t *testing.T) {
 	initialMade := tt.Stats().Made
 	startFrames := tt.Stats().Frames
 
-	var frames, slow int
+	var frames, slow, over8 int
 	var maxFrame time.Duration
 	record := func(d time.Duration) {
 		frames++
 		if d > maxFrame {
 			maxFrame = d
+		}
+		if d > 8*time.Millisecond {
+			over8++
 		}
 		if d > 50*time.Millisecond {
 			slow++
@@ -121,4 +124,39 @@ func TestHistoryTenThousandRowsScrollLoadsNextPages(t *testing.T) {
 	}
 	t.Logf("10k history: measuredFrames=%d statsFramesDelta=%d maxFrame=%s >50ms=%d initialMade=%d finalMade=%d",
 		frames, tt.Stats().Frames-startFrames, maxFrame, slow, initialMade, tt.Stats().Made)
+
+	// Keep loading to the actual end of the 10k history, then scroll down to
+	// the final row. The two earlier pages only proved the first reloads.
+	for want := 1600; want <= count; want += 400 {
+		scrollToBottom(want)
+		waitTimedLoad(want)
+	}
+	frame()
+	frame()
+	if got := a.logLimit.Peek(); got != count {
+		t.Fatalf("logLimit after loading all pages = %d, want %d", got, count)
+	}
+	atBottom := false
+	for i := 0; i < 200; i++ {
+		scrollDown()
+		if tt.HasText("commit 0") {
+			atBottom = true
+			break
+		}
+	}
+	if !atBottom {
+		t.Fatalf("did not reach the final 10k row: logLimit=%d texts=%q", a.logLimit.Peek(), tt.Texts())
+	}
+	frame()
+	frame()
+	if slow != 0 {
+		t.Fatalf("scrolling to the real bottom of 10k had %d frames over 50 ms (max %s)", slow, maxFrame)
+	}
+	select {
+	case got := <-loads:
+		t.Fatalf("history loaded an unexpected page limit %d after reaching the bottom", got)
+	default:
+	}
+	t.Logf("10k history bottom: logLimit=%d measuredFrames=%d statsFramesDelta=%d maxFrame=%s >8ms=%d >50ms=%d madeDelta=%d",
+		a.logLimit.Peek(), frames, tt.Stats().Frames-startFrames, maxFrame, over8, slow, tt.Stats().Made-initialMade)
 }
