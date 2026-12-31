@@ -24,3 +24,22 @@
 相对仓库根、64 KiB 上限、stripspace 去注释/空白）、空草稿套用、非空草稿与加载
 期间输入不覆盖、旧仓库异步结果不串台、未配置/空模板/错误提示由
 `commit_template_test.go` 自动化测试覆盖；未重跑真机或真实关窗。
+
+## 2027-01-01 提交签名状态展示（第48轮）
+
+`commit-signature-light.png`、`commit-signature-dark.png`（1080×700，63603 / 64672B）
+是 MyGo `ui.NewTester` **进程内渲染**，**不是真机截图/CUA**；两主题都使用应用的
+`ant.Compact` 紧凑密度（`themeToken`）。临时 env-gated 生成器在构造 app 前预置
+带作者/提交者姓名与邮箱的 History 日志，选中一条签名详情为 `SignatureGood` 的提交
+（签名者 `Ada Lovelace <ada@example.invalid>`，指纹为示意 SHA256）。
+
+人工查看两图：History 提交详情的“日期”行右侧显示绿色“签名： 签名有效”，作者/提交者
+邮箱完整，签名并入日期行、没有额外挤压下方文件列表。**这只是详情状态行视觉证据**；
+Tooltip 未在无鼠标截图中展开，签名者/指纹摘要由 `TestSignatureSummary` 覆盖，实际
+Git `%G?` 的 N/G/B/U 与无 allowedSignersFile 的 Unverified 读取、以及
+`log.showSignature=true` 配置隔离由 `commit_signature_test.go` 的真实 Git 测试
+覆盖，界面读取该字段由更新后的 `TestHistoryCommitDetail` 覆盖。截图用临时生成
+测试产生后已删除，不进入默认测试集合；没有重跑真机或真实关窗。更早的
+`docs/acceptance/m1` 与 `docs/acceptance/parity` 图来自旧构建，保持历史证据原样，
+未在本轮整体重生成（本轮重生成 M1 会一并带入其它历史 UI 差异）；它们没有本轮新增
+的“日期”行签名状态。

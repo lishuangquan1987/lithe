@@ -342,10 +342,32 @@ type CloneRequest struct {
 ## 6. 提交详情
 
 ```go
+type SignatureStatus uint8
+
+const (
+    SignatureNone SignatureStatus = iota // N：无签名
+    SignatureGood                       // G：有效签名
+    SignatureBad                        // B：无效签名
+    SignatureUntrusted                  // U：有效签名，但签名者未受信任
+    SignatureCheckFailed                // E：无法检查签名（缺密钥/校验工具等）
+    SignatureExpired                    // X：有效签名已过期
+    SignatureKeyExpired                 // Y：有效签名，但签名者密钥已过期
+    SignatureRevoked                    // R：有效签名，但签名者密钥已吊销
+    SignatureUnknown                    // 其它 %G? 单字节码
+    SignatureUnverified                 // 提交有签名头，但 Git 的 %G? 为 N
+)
+
+type CommitSignature struct {
+    Status      SignatureStatus
+    Signer      string // %GS
+    Fingerprint string // %GF
+}
+
 type CommitDetail struct {
-    Hash    string
-    Files   []FileChange // 已按 Path 字节序排序
-    IsMerge bool         // 合并提交按第一父提交展示，界面标注“相对第一父提交”
+    Hash      string
+    Files     []FileChange // 已按 Path 字节序排序
+    IsMerge   bool         // 合并提交按第一父提交展示，界面标注“相对第一父提交”
+    Signature CommitSignature
 }
 
 type FileChange struct {
@@ -357,6 +379,8 @@ type FileChange struct {
 
 - 解析 `git diff --name-status -z -M <parent1> <hash>`（根提交用 `git diff-tree --root --no-commit-id -r -z --name-status -M <hash>`）。`-z` 输出为 `状态\0路径\0`，R/C 为 `状态\0旧路径\0新路径\0`；状态字段可能带相似度后缀（如 `R100`），解析时取首字母、忽略数字。
 - 合并提交不计算多父差异；根提交全部记为 A。
+- 签名只随选中的提交详情读取：先用有界 `git cat-file commit <hash>`（输出上限 1 MiB）只看首个空行前的提交头，识别 `gpgsig ` 或 `gpgsig-sha256 `（正文中的相似行不算）；没有签名头即 `SignatureNone`。有签名头再执行 `git log -1 --no-patch --no-show-signature --no-decorate -z --format=%G?%x00%GS%x00%GF <hash> --`：3 个 NUL 字段（允许末尾空片），状态必须单字节，`N/G/B/U/E/X/Y/R` 依次映射 None/Good/Bad/Untrusted/CheckFailed/Expired/KeyExpired/Revoked，其它单字节映射 Unknown；Signer/Fingerprint 去首尾空白。记录字段数或状态字节数不符、提交头在限额内未结束都返回错误，不静默当作未签名。
+- 有签名头但 Git `%G?` 为 `N` 时记 `SignatureUnverified`（典型是 SSH 签名提交未配置 `gpg.ssh.allowedSignersFile`，Git 会报配置错误并返回 N），界面不能误报“未签名”；`U` 则是有效签名但签名者未含在配置的信任名单中。签名结论取决于本机 Git 的验签配置/密钥，不缓存；`--no-show-signature` 同时加到历史日志查询，避免用户配置 `log.showSignature=true` 时额外的验签文字混入记录字段。
 
 ## 7. 差异
 

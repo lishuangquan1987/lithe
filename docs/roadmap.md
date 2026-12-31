@@ -138,8 +138,10 @@
 > 2027-01-01 进展：**最近提交信息历史**（见
 > `docs/superpowers/plans/2027-01-01-m3-recent-commit-messages.md`）与**提交模板读取/套用**
 > （`commit.template` 异步读取、stripspace 去注释、空草稿套用；见
-> `docs/superpowers/plans/2027-01-01-m3-commit-template.md`）已实现。M3 的提交
-> 签名状态、交互式变基、打包、无障碍/本地化等及其余项仍未完成，不勾选整条 M3。
+> `docs/superpowers/plans/2027-01-01-m3-commit-template.md`）、**提交签名状态展示**
+> （选中提交详情内联显示 Git `%G?` 状态，Tooltip 给出签名者/签名密钥指纹，并区分
+> 有签名头但无法验证；见 `docs/superpowers/plans/2027-01-01-m3-commit-signature-status.md`）
+> 已实现。M3 的交互式变基、打包、无障碍/本地化等及其余项仍未完成，不勾选整条 M3。
 
 ---
 

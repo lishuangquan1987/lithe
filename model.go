@@ -170,10 +170,33 @@ type LogModel struct {
 	MaxLanes int
 }
 
+// SignatureStatus is Git's %G? classification for a commit signature.
+type SignatureStatus uint8
+
+const (
+	SignatureNone        SignatureStatus = iota // N: no signature
+	SignatureGood                               // G: good signature
+	SignatureBad                                // B: bad signature
+	SignatureUntrusted                          // U: good signature with unknown validity
+	SignatureCheckFailed                        // E: signature cannot be checked
+	SignatureExpired                            // X: good signature expired
+	SignatureKeyExpired                         // Y: good signature made by an expired key
+	SignatureRevoked                            // R: good signature made by a revoked key
+	SignatureUnknown                            // any other %G? code
+	SignatureUnverified                         // signed object, but Git returned N
+)
+
+type CommitSignature struct {
+	Status      SignatureStatus
+	Signer      string // %GS
+	Fingerprint string // %GF
+}
+
 type CommitDetail struct {
-	Hash    string
-	Files   []FileChange
-	IsMerge bool
+	Hash      string
+	Files     []FileChange
+	IsMerge   bool
+	Signature CommitSignature
 }
 
 type FileChange struct {

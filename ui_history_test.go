@@ -420,6 +420,8 @@ func TestHistoryCommitDetail(t *testing.T) {
 			{Status: 'M', Path: "docs/guide.md"},
 			{Status: 'A', Path: "internal/x.go"},
 			{Status: 'R', Path: "new/name.go", OrigPath: "old/name.go"},
+		}, Signature: CommitSignature{
+			Status: SignatureGood, Signer: "Ada Lovelace <ada@example.invalid>", Fingerprint: "SHA256:test-fingerprint",
 		}}, nil
 	}
 	a.hooks.loadFileDiff = func(_ context.Context, _ *gitRunner, _ RepoInfo, req DiffRequest, _, _ int, _ *diffCache) (FileDiff, error) {
@@ -449,6 +451,7 @@ func TestHistoryCommitDetail(t *testing.T) {
 		"作者： Ada Lovelace <ada@example.invalid>",
 		"日期： " + ts.In(time.Local).Format("2006-01-02 15:04"),
 		"提交者： Grace Hopper <grace@example.invalid>",
+		"签名： 签名有效",
 		"Body line",
 		"合并提交 · 以下差异相对第一父提交",
 		"变更文件", "(3 文件)", "docs", "internal", "guide.md", "x.go",

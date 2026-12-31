@@ -12,6 +12,102 @@ import (
 
 const logFormat = "%H%x00%h%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%D%x00%s%x00%b"
 
+const commitSignatureFormat = "%G?%x00%GS%x00%GF"
+
+func parseCommitSignature(data []byte) (CommitSignature, error) {
+	fields := bytes.Split(data, []byte{0})
+	if n := len(fields); n > 0 && len(fields[n-1]) == 0 {
+		fields = fields[:n-1]
+	}
+	if len(fields) != 3 {
+		return CommitSignature{}, fmt.Errorf("signature: got %d of 3 fields", len(fields))
+	}
+	if len(fields[0]) != 1 {
+		return CommitSignature{}, fmt.Errorf("signature: status %q is not one byte", fields[0])
+	}
+	sig := CommitSignature{
+		Signer:      strings.TrimSpace(string(fields[1])),
+		Fingerprint: strings.TrimSpace(string(fields[2])),
+	}
+	switch fields[0][0] {
+	case 'N':
+		sig.Status = SignatureNone
+	case 'G':
+		sig.Status = SignatureGood
+	case 'B':
+		sig.Status = SignatureBad
+	case 'U':
+		sig.Status = SignatureUntrusted
+	case 'E':
+		sig.Status = SignatureCheckFailed
+	case 'X':
+		sig.Status = SignatureExpired
+	case 'Y':
+		sig.Status = SignatureKeyExpired
+	case 'R':
+		sig.Status = SignatureRevoked
+	default:
+		sig.Status = SignatureUnknown
+	}
+	return sig, nil
+}
+
+// commitHasSignatureHeader checks only the header paragraph of a raw commit
+// object. Git returns %G?=N for an SSH-signed commit when no
+// allowedSignersFile is configured, so presence of the header must be checked
+// separately before treating N as an unsigned commit.
+func commitHasSignatureHeader(data []byte) (bool, error) {
+	for len(data) > 0 {
+		i := bytes.IndexByte(data, '\n')
+		if i < 0 {
+			break
+		}
+		line := bytes.TrimSuffix(data[:i], []byte{'\r'})
+		if len(line) == 0 {
+			return false, nil
+		}
+		if bytes.HasPrefix(line, []byte("gpgsig ")) || bytes.HasPrefix(line, []byte("gpgsig-sha256 ")) {
+			return true, nil
+		}
+		data = data[i+1:]
+	}
+	return false, fmt.Errorf("signature: commit header is not terminated")
+}
+
+func readCommitSignature(ctx context.Context, g *gitRunner, rr RepoInfo, hash string) (CommitSignature, error) {
+	probe, err := g.run(ctx, gitRequest{
+		Dir:         rr.Root,
+		Op:          "commit-signature",
+		Kind:        kindRead,
+		Args:        []string{"cat-file", "commit", hash},
+		OutputLimit: 1 << 20,
+	})
+	if err != nil {
+		return CommitSignature{}, err
+	}
+	hasSignature, err := commitHasSignatureHeader(probe.Data)
+	if err != nil {
+		return CommitSignature{}, err
+	}
+	if !hasSignature {
+		return CommitSignature{Status: SignatureNone}, nil
+	}
+	data, err := g.read(ctx, rr.Root, "commit-signature", maxStructuredOut,
+		"log", "-1", "--no-patch", "--no-show-signature", "--no-decorate", "-z",
+		"--format="+commitSignatureFormat, hash, "--")
+	if err != nil {
+		return CommitSignature{}, err
+	}
+	sig, err := parseCommitSignature(data)
+	if err != nil {
+		return CommitSignature{}, err
+	}
+	if sig.Status == SignatureNone {
+		sig.Status = SignatureUnverified
+	}
+	return sig, nil
+}
+
 func parseLog(data []byte) ([]Commit, error) {
 	fields := bytes.Split(data, []byte{0})
 	if n := len(fields); n > 0 && len(fields[n-1]) == 0 {
@@ -131,7 +227,7 @@ func buildHistoryArgs(q HistoryQuery, limit int) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("buildHistoryArgs: invalid order %d", q.Order)
 	}
-	args := []string{"log", order, "-n", strconv.Itoa(limit), "--decorate=full", "-z", "--format=" + logFormat}
+	args := []string{"log", order, "-n", strconv.Itoa(limit), "--decorate=full", "--no-show-signature", "-z", "--format=" + logFormat}
 	switch q.Scope {
 	case HistoryAllBranches:
 		if q.Ref != "" {
@@ -259,5 +355,9 @@ func loadCommitDetail(ctx context.Context, g *gitRunner, rr RepoInfo, commit Com
 	if err != nil {
 		return CommitDetail{}, err
 	}
-	return CommitDetail{Hash: commit.Hash, Files: files, IsMerge: len(commit.Parents) > 1}, nil
+	sig, err := readCommitSignature(ctx, g, rr, commit.Hash)
+	if err != nil {
+		return CommitDetail{}, err
+	}
+	return CommitDetail{Hash: commit.Hash, Files: files, IsMerge: len(commit.Parents) > 1, Signature: sig}, nil
 }

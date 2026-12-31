@@ -712,6 +712,58 @@ func historyDetailError(a *app, err error, reset func()) {
 	})
 }
 
+func signatureStatusLabel(status SignatureStatus) string {
+	switch status {
+	case SignatureGood:
+		return "签名有效"
+	case SignatureBad:
+		return "签名无效"
+	case SignatureUntrusted:
+		return "签名有效，但签名者未受信任"
+	case SignatureCheckFailed:
+		return "无法检查签名"
+	case SignatureExpired:
+		return "签名已过期"
+	case SignatureKeyExpired:
+		return "签名者密钥已过期"
+	case SignatureRevoked:
+		return "签名者密钥已吊销"
+	case SignatureUnverified:
+		return "已签名，但无法验证（请检查 Git 签名校验配置）"
+	case SignatureUnknown:
+		return "未知签名状态"
+	default:
+		return "未签名"
+	}
+}
+
+func signatureSummary(sig CommitSignature) string {
+	text := "签名： " + signatureStatusLabel(sig.Status)
+	if sig.Status == SignatureNone {
+		return text
+	}
+	if sig.Signer != "" {
+		text += " · 签名者：" + sig.Signer
+	}
+	if sig.Fingerprint != "" {
+		text += " · 密钥指纹：" + sig.Fingerprint
+	}
+	return text
+}
+
+func signatureStatusTone(t *ui.Theme, status SignatureStatus) s.Color {
+	switch status {
+	case SignatureGood:
+		return t.Success
+	case SignatureBad, SignatureRevoked:
+		return t.Danger
+	case SignatureNone:
+		return t.TextMuted
+	default:
+		return t.Warning
+	}
+}
+
 type historyFileSelection struct{ Selected, Next string }
 
 func historyDetailLoaded(a *app, row CommitRow, detail *ui.Async[CommitDetail], selectParent func(string) bool) {
@@ -750,7 +802,15 @@ func historyDetailLoaded(a *app, row CommitRow, detail *ui.Async[CommitDetail], 
 						})
 					}
 					ui.Text(fmt.Sprintf("作者： %s <%s>", row.AuthorName, row.AuthorEmail)).Style(meta)
-					ui.Text("日期： " + row.AuthorTime.In(time.Local).Format("2006-01-02 15:04")).Style(meta)
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+						ui.Text("日期： "+row.AuthorTime.In(time.Local).Format("2006-01-02 15:04")).
+							Style(s.FontSize(12), s.TextColor(t.Text), s.Grow(1), s.Shrink(1), s.SingleLine(true))
+						ui.Text(func() string { return "签名： " + signatureStatusLabel(detail.Get().Signature.Status) }).
+							Style(s.FontSize(12), s.TextColor(func() s.Color {
+								return signatureStatusTone(t, detail.Get().Signature.Status)
+							}), s.Shrink(1), s.SingleLine(true)).
+							Tooltip(func() string { return signatureSummary(detail.Get().Signature) })
+					})
 					ui.Text(fmt.Sprintf("提交者： %s <%s>", row.CommitterName, row.CommitterEmail)).Style(meta)
 					ui.Text(row.Subject).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(t.Text))
 					if row.Body != "" {

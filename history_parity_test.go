@@ -32,6 +32,9 @@ func TestBuildHistoryArgsAllBranchesAndOrder(t *testing.T) {
 	if args[len(args)-1] != "--" {
 		t.Fatalf("missing terminator: %#v", args)
 	}
+	if !containsArg(args, "--no-show-signature") {
+		t.Fatalf("history log must ignore log.showSignature config: %#v", args)
+	}
 
 	q.ShowRemote = false
 	q.Author = ""
