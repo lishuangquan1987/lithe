@@ -167,7 +167,9 @@ func TestHistoryControls(t *testing.T) {
 	t.Cleanup(tt.Close)
 	waitTesterUntil(t, tt, "repository loaded", func() bool { return a.sidebarPick.Peek() != "" })
 	a.setSidebarPick(meta, sidebarRow{Key: "history", Kind: sideWorkspace})
-	waitTesterUntil(t, tt, "first history load", func() bool { return loads.Load() >= 1 })
+	waitTesterUntil(t, tt, "history controls rendered", func() bool {
+		return loads.Load() >= 1 && tt.HasText("分支范围") && tt.HasText("显示远程分支")
+	})
 	for _, want := range []string{"分支范围", "显示远程分支", "排序", "作者", "过滤提交", "跳转到…"} {
 		if !tt.HasText(want) {
 			t.Fatalf("history controls missing %q: %q", want, tt.Texts())

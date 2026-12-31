@@ -228,3 +228,19 @@ actions**（4 top-level + 19 子测）+ 4 个既有相关测试
 `feat(history): show Git commit signature verification status`），push 并查
 CI 三平台结果；更新本计划与 CHANGELOG 的实际提交/CI 状态，保留失败事实。
 不把 M3 整项标完成，目标保持 active 继续后续阶段。
+
+**提交/push 与首次 CI（未通过，已定位并补测试）**：提交 `9d41bef`（15文件，05:35:02），
+push 首次 `Connection was aborted`（exit128）、重试1 `github.com:443` 连接超时（约21s）、
+重试2 于 05:36:48 成功（`f7772ee..9d41bef`，HEAD=origin）。CI **run 53042246960**
+（`9d41bef`，attempt1）`completed/failure`：Ubuntu success（21:36:52Z→21:39:23Z）、
+Windows success（21:36:52Z→21:41:50Z）、macOS failure（21:36:53Z→21:38:36Z）。
+macOS 唯一失败 `TestHistoryControls`（`ui_history_test.go:173`，0.02s，go test 包
+48.614s）：仅等 `loadHistory` 钩子计数 `loads.Load()>=1`（钩子已调用但 Async 结果尚未
+落 UI）便不调帧断言“分支范围”等控件文本；Ubuntu/Windows full 与本机均过，属既有测试
+时序窗口。job 日志 `%TEMP%\lithe-r48-ci-job-164244236588.log`，同日志
+`lithe: 保存配置失败: disk full` 来自 `config_test.go` 有意注入的 stderr，不是失败原因。
+**测试修复**：`TestHistoryControls` 等
+`loads.Load()>=1 && tt.HasText("分支范围") && tt.HasText("显示远程分支")` 后再执行原断言。
+本地 `-count=20` PASS包4.389s（`%TEMP%\lithe-r48-evidence\history-controls-ci-fix-count20.txt`）、
+`-race` PASS包3.891s无 WARNING（`history-controls-ci-fix-race.txt`）。**该测试修复的
+follow-up commit/push 与新 CI 三平台结果待回填；旧 run 的 failure 记录保留。**
