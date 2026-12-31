@@ -150,7 +150,7 @@ priority 拒绝**（`if false && seenExtPriority[priority]`）后该测试 FAIL�
 `lfs_pointer_test.go:82: sorted duplicate ext priority: non-pointer was recognized
 (len 290)`，证明确实触达 priority 检查（`priority-overlay-mutation-probe.txt`）；
 overlay 临时文件已删。审核结论：阻断解除，可按用户放宽授权记录 full 例外
-commit/push、由 CI 三平台验证（不要求再等本地修后 full clean）。**提交/CI待回填**。
+commit/push、由 CI 三平台验证（不要求再等本地修后 full clean）。**提交/CI结果见步骤12**。
 
 - [x] **步骤 11：全量验证与独立审核**
 
@@ -169,8 +169,17 @@ is denied.`，隔离 PASS7.51s（包8.129s，`isolated-delete-branch-dialog-r49.
 上述2条旧PASS本轮fail；5 skip相同。不归因环境噪声、不称根因已解/全绿。**该 full
 是审核阻断修复前版本**；审核明确修后不强制再等本地 full clean，可在修后确定性重跑
 通过后提交/push、由 CI 全量继续验证；修后已重跑 LFS 定向/count10/race 与相关
-diff 回归（见步骤10）。**修后复核/测试去遮蔽及敏感性探针见上**；审核确认阻断解除，按用户放宽授权记录本地 full 未clean的例外提交/push，由 CI 三平台继续验证（不要求本地修后 full clean）。**提交/CI待回填**。
+diff 回归（见步骤10）。**修后复核/测试去遮蔽及敏感性探针见上**；审核确认阻断解除，按用户放宽授权记录本地 full 未clean的例外提交/push，由 CI 三平台继续验证（不要求本地修后 full clean）。**提交/CI结果见步骤12**。
 
-- [ ] **步骤 12：提交、push、CI 闭环**
+- [x] **步骤 12：提交、push、CI 闭环**
 
 `git add` 全部本轮文件，提交（如 `feat(diff): hint Git LFS pointer files in diff view`），push 并查 CI 三平台实际结果，回填计划/CHANGELOG；保留失败/重试记录。不勾整条 M3，目标保持 active 继续后续阶段。
+**提交/CI结果**：`git add` 14 项、`git diff --cached --check` 0；实现提交 **263c83b**
+（2027-01-01 07:35:06+08:00，`feat(diff): hint Git LFS pointer files in diff view`，
+14 files，560 insertions(+), 9 deletions(-)）。`git push origin HEAD:m1-everyday-mvp`
+成功（23b91b8..263c83b，HEAD=origin）。CI **run 53056283731**（head `263c83b`，
+attempt1）**completed/success**：Ubuntu 23:35:35Z→23:38:03Z、macOS
+23:35:23Z→23:38:03Z、Windows 23:35:23Z→23:40:11Z（run updated 23:40:12Z），三平台
+success。复核允许的本地 full 例外保留：修后未再跑 full，旧 full 是修前未clean版本，
+不称全绿/根因已解。随后 docs-only 回填提交（本文件+CHANGELOG）并查其 CI；不勾整条
+M3，目标保持 active 继续后续阶段。
