@@ -19,18 +19,19 @@ type WatchConfig struct {
 }
 
 type Config struct {
-	Version           int         `json:"version"`
-	RecentRepos       []string    `json:"recentRepos"`
-	LastRepo          string      `json:"lastRepo"`
-	OpenRepos         []string    `json:"openRepos"`
-	HistoryShowRemote bool        `json:"historyShowRemote"`
-	HistoryOrder      string      `json:"historyOrder"`
-	Theme             string      `json:"theme"`
-	DiffLayout        string      `json:"diffLayout"`
-	SidebarWidth      float64     `json:"sidebarWidth"`
-	HistorySplit      float64     `json:"historySplit"`
-	WorkcopySplit     float64     `json:"workcopySplit"`
-	Watch             WatchConfig `json:"watch"`
+	Version              int         `json:"version"`
+	RecentRepos          []string    `json:"recentRepos"`
+	LastRepo             string      `json:"lastRepo"`
+	OpenRepos            []string    `json:"openRepos"`
+	HistoryShowRemote    bool        `json:"historyShowRemote"`
+	HistoryOrder         string      `json:"historyOrder"`
+	Theme                string      `json:"theme"`
+	DiffLayout           string      `json:"diffLayout"`
+	SidebarWidth         float64     `json:"sidebarWidth"`
+	HistorySplit         float64     `json:"historySplit"`
+	WorkcopySplit        float64     `json:"workcopySplit"`
+	RecentCommitMessages []string    `json:"recentCommitMessages"`
+	Watch                WatchConfig `json:"watch"`
 }
 
 type configNotice uint8
@@ -43,16 +44,17 @@ const (
 
 func defaultConfig() Config {
 	return Config{
-		Version:           1,
-		RecentRepos:       []string{},
-		OpenRepos:         []string{},
-		HistoryShowRemote: true,
-		HistoryOrder:      "date",
-		Theme:             "system",
-		DiffLayout:        "split",
-		SidebarWidth:      260,
-		HistorySplit:      0.45,
-		WorkcopySplit:     0.48,
+		Version:              1,
+		RecentRepos:          []string{},
+		OpenRepos:            []string{},
+		HistoryShowRemote:    true,
+		HistoryOrder:         "date",
+		Theme:                "system",
+		DiffLayout:           "split",
+		SidebarWidth:         260,
+		HistorySplit:         0.45,
+		WorkcopySplit:        0.48,
+		RecentCommitMessages: []string{},
 		Watch: WatchConfig{
 			DebounceMs: 3000,
 			MaxWaitMs:  15000,
@@ -95,6 +97,7 @@ func normalizeConfig(cfg Config) Config {
 	if cfg.LastRepo != "" {
 		cfg.LastRepo = filepath.Clean(cfg.LastRepo)
 	}
+	cfg.RecentCommitMessages = cleanRecentCommitMessages(cfg.RecentCommitMessages)
 	return cfg
 }
 
@@ -148,6 +151,33 @@ func cleanRepoPaths(repos []string, limit int) []string {
 		}
 	}
 	return out
+}
+
+const maxRecentCommitMessages = 8
+
+func cleanRecentCommitMessages(messages []string) []string {
+	out := make([]string, 0, min(len(messages), maxRecentCommitMessages))
+	seen := make(map[string]bool, len(messages))
+	for _, message := range messages {
+		message = strings.TrimSpace(message)
+		if message == "" || seen[message] {
+			continue
+		}
+		seen[message] = true
+		out = append(out, message)
+		if len(out) == maxRecentCommitMessages {
+			break
+		}
+	}
+	return out
+}
+
+func rememberCommitMessage(history []string, message string) []string {
+	message = strings.TrimSpace(message)
+	if message == "" {
+		return cleanRecentCommitMessages(history)
+	}
+	return cleanRecentCommitMessages(append([]string{message}, history...))
 }
 
 func configPathFrom(dir string) string {
@@ -216,6 +246,7 @@ func loadConfigAt(path string, now time.Time) (Config, configNotice) {
 	decodeConfigField(fields, "sidebarWidth", &cfg.SidebarWidth)
 	decodeConfigField(fields, "historySplit", &cfg.HistorySplit)
 	decodeConfigField(fields, "workcopySplit", &cfg.WorkcopySplit)
+	decodeConfigField(fields, "recentCommitMessages", &cfg.RecentCommitMessages)
 
 	if raw, ok := fields["watch"]; ok {
 		var watch map[string]json.RawMessage
@@ -319,6 +350,7 @@ func newConfigSaver(path string, initial Config, delay time.Duration,
 func cloneConfig(cfg Config) Config {
 	cfg.RecentRepos = append([]string{}, cfg.RecentRepos...)
 	cfg.OpenRepos = append([]string{}, cfg.OpenRepos...)
+	cfg.RecentCommitMessages = append([]string{}, cfg.RecentCommitMessages...)
 	return cfg
 }
 

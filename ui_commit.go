@@ -140,6 +140,32 @@ var workcopyCommit = func(ctx context.Context, a *app, rr RepoInfo, message stri
 	return a.svc.Commit(ctx, rr, message, amend)
 }
 
+func (a *app) recordCommitMessage(message string) {
+	a.setRecentCommitMessages(rememberCommitMessage(a.recentCommitMessages.Peek(), message))
+}
+
+func (a *app) clearRecentCommitMessages() {
+	a.setRecentCommitMessages([]string{})
+}
+
+func (a *app) setRecentCommitMessages(history []string) {
+	a.recentCommitMessages.Set(append([]string{}, history...))
+	cfg := a.cfg
+	cfg.RecentCommitMessages = append([]string{}, history...)
+	a.saveConfig(cfg)
+}
+
+// commitMessageMenuLabel keeps a menu row readable: commit bodies may span
+// many lines, while the chosen menu item still fills the whole message.
+func commitMessageMenuLabel(message string) string {
+	flat := strings.Join(strings.Fields(message), " ")
+	runes := []rune(flat)
+	if len(runes) > 60 {
+		flat = string(runes[:60]) + "…"
+	}
+	return "最近：" + flat
+}
+
 // commitPanel is the bottom box spanning the main area. Identity loading gets
 // its own skeleton wording while the rest of the form stays usable.
 func (a *app) commitPanel(meta *ui.Async[Meta], st *workcopyState, identity *ui.Async[authorIdentityState]) {
@@ -233,6 +259,19 @@ func (a *app) commitOptions(meta *ui.Async[Meta]) {
 				a.pushImmediately.Set(!a.pushImmediately.Peek())
 			}},
 		}
+		if history := a.recentCommitMessages.Get(); len(history) > 0 {
+			items = append(items, ant.MenuItem{Separator: true})
+			for _, recent := range history {
+				message := recent
+				items = append(items, ant.MenuItem{
+					Label: commitMessageMenuLabel(message), Disabled: busy,
+					OnSelect: func() { a.commitMessage.Set(message) },
+				})
+			}
+			items = append(items, ant.MenuItem{Label: "清除最近提交信息", Disabled: busy, OnSelect: func() {
+				a.clearRecentCommitMessages()
+			}})
+		}
 		ant.Dropdown("提交选项…", items, ant.DropdownTrigger(ant.TriggerClick))
 	})
 }
@@ -288,19 +327,22 @@ func (a *app) submitWorkcopy(meta *ui.Async[Meta], st *workcopyState, id authorI
 		st.amendBaseline = ""
 		a.notifySuccess("已提交")
 	}
+	commit := func(ctx context.Context) error {
+		if err := workcopyCommit(ctx, a, rr, message, amend); err != nil {
+			return err
+		}
+		a.post(func() { a.recordCommitMessage(message) })
+		return nil
+	}
 	if a.pushImmediately.Peek() {
 		req, _, reason := immediatePushPlan(m)
 		if reason == "" {
-			a.runCommitThenPush(func(ctx context.Context) error {
-				return workcopyCommit(ctx, a, rr, message, amend)
-			}, req, clear)
+			a.runCommitThenPush(commit, req, clear)
 			return
 		}
 		a.pushImmediately.Set(false)
 	}
-	workcopyWrite(a, "commit", "提交中…", false, clear, func(ctx context.Context) error {
-		return workcopyCommit(ctx, a, rr, message, amend)
-	})
+	workcopyWrite(a, "commit", "提交中…", false, clear, commit)
 }
 
 // onWorkcopyAmend is the Watch apply of the amend checkbox. Checking starts

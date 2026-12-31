@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -498,5 +499,72 @@ func TestConfigSaverWriteFailureDoesNotRetryUntilNextSet(t *testing.T) {
 	defer cancel()
 	if err := s.Close(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRecentCommitMessagesConfigRoundTripAndClean(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	want := []string{"feat: newest\n\nbody", "fix: older"}
+	cfg := defaultConfig()
+	cfg.RecentCommitMessages = want
+	if err := saveConfigAtomic(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, notice := loadConfigAt(path, time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local))
+	if notice != configNoticeNone {
+		t.Fatalf("notice = %v, want none", notice)
+	}
+	if !slices.Equal(got.RecentCommitMessages, want) {
+		t.Fatalf("recent commit messages = %#v, want %#v", got.RecentCommitMessages, want)
+	}
+
+	cfg.RecentCommitMessages = []string{" ", " a ", "b", "a", "", "\n c \n"}
+	got = normalizeConfig(cfg)
+	if !slices.Equal(got.RecentCommitMessages, []string{"a", "b", "c"}) {
+		t.Fatalf("cleaned recent commit messages = %#v", got.RecentCommitMessages)
+	}
+
+	cfg.RecentCommitMessages = []string{"m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9"}
+	got = normalizeConfig(cfg)
+	if !slices.Equal(got.RecentCommitMessages, []string{"m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"}) {
+		t.Fatalf("capped recent commit messages = %#v", got.RecentCommitMessages)
+	}
+	if empty := normalizeConfig(Config{}); empty.RecentCommitMessages == nil || len(empty.RecentCommitMessages) != 0 {
+		t.Fatalf("nil recent commit messages normalized to %#v", empty.RecentCommitMessages)
+	}
+
+	before := append([]string(nil), cfg.RecentCommitMessages...)
+	cloned := cloneConfig(cfg)
+	cloned.RecentCommitMessages[0] = "mutated"
+	if !slices.Equal(cfg.RecentCommitMessages, before) {
+		t.Fatalf("cloneConfig shared recent commit messages: %#v", cfg.RecentCommitMessages)
+	}
+}
+
+func TestRememberCommitMessage(t *testing.T) {
+	history := []string{"feat: old", "fix: one", "feat: body\n\nline"}
+	got := rememberCommitMessage(history, "  feat: old  ")
+	if want := []string{"feat: old", "fix: one", "feat: body\n\nline"}; !slices.Equal(got, want) {
+		t.Fatalf("remember existing message = %#v, want %#v", got, want)
+	}
+	if history[0] != "feat: old" || history[2] != "feat: body\n\nline" {
+		t.Fatalf("remember mutated its input: %#v", history)
+	}
+
+	got = rememberCommitMessage(got, "feat: latest\n\ndetail")
+	want := []string{"feat: latest\n\ndetail", "feat: old", "fix: one", "feat: body\n\nline"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("remember new message = %#v, want %#v", got, want)
+	}
+
+	snapshot := append([]string(nil), got...)
+	if blank := rememberCommitMessage(got, " \n\t "); !slices.Equal(blank, got) || !slices.Equal(got, snapshot) {
+		t.Fatalf("blank message changed recent history: %#v", got)
+	}
+
+	many := []string{"m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"}
+	got = rememberCommitMessage(many, "m9")
+	if want := []string{"m9", "m1", "m2", "m3", "m4", "m5", "m6", "m7"}; !slices.Equal(got, want) {
+		t.Fatalf("capped remember = %#v, want %#v", got, want)
 	}
 }

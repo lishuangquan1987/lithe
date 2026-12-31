@@ -900,6 +900,9 @@ func TestImmediatePushSurvivesTabSwitch(t *testing.T) {
 			return false
 		}
 	})
+	waitTesterUntil(t, tt, "hidden A commit recorded recent message", func() bool {
+		return slices.Equal(a.recentCommitMessages.Peek(), []string{"feat: A only"})
+	})
 	if a.busyCount.Peek() != 1 || !a.busyNetwork.Peek() || a.busyLabel.Peek() != "推送中…" {
 		t.Fatalf("push phase lost busy after hidden commit: count=%d label=%q network=%v",
 			a.busyCount.Peek(), a.busyLabel.Peek(), a.busyNetwork.Peek())
