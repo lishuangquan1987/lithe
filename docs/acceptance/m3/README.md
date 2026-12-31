@@ -43,3 +43,19 @@ Git `%G?` 的 N/G/B/U 与无 allowedSignersFile 的 Unverified 读取、以及
 `docs/acceptance/m1` 与 `docs/acceptance/parity` 图来自旧构建，保持历史证据原样，
 未在本轮整体重生成（本轮重生成 M1 会一并带入其它历史 UI 差异）；它们没有本轮新增
 的“日期”行签名状态。
+
+## 2027-01-01 Git LFS 指针提示（第49轮）
+
+`git-lfs-pointer-light.png`、`git-lfs-pointer-dark.png`（1080×700，79252 / 80732B）
+是 MyGo `ui.NewTester` **进程内渲染**，**不是真机截图/CUA**；两主题都使用应用的
+`ant.Compact` 紧凑密度（`themeToken`）。临时 env-gated 生成器预置带作者/提交者邮箱的
+History 日志，选中 `model.bin` 的提交差异；假 `loadFileDiff` 返回旧/新均为
+`DiffText`、两个合法 Git LFS pointer（不同 oid/size）且 `LFSPointer=true`。
+
+人工查看两图：diff 顶部有橙黄色警告“Git LFS 指针：差异的一侧或两侧是 Git LFS 指针
+文本，不是文件的实际内容。获取内容请使用 git lfs（例如 git lfs pull）。”；下方仍
+显示旧/新 pointer 文本差异、路径与状态。**这只是 diff 提示视觉证据**；真实内容识别
+（`.bin` 小 pointer、index/object/commit 旧新 side、NUL 实际二进制侧、普通小 `.bin`
+不误报）由 `lfs_pointer_test.go` 的真实 Git 测试覆盖，文本 pointer 保留 diff/hunk 与
+二进制 pointer side 的界面由 `TestDiffViewShowsLFSPointerHint` 覆盖。生成器用后已删，
+不进入默认集合；旧 `docs/acceptance/m1`、`parity` 图保持历史原样，没有重跑真机。

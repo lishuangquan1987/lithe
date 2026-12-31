@@ -232,6 +232,7 @@ type FileDiff struct {
 	SizeOld      int64
 	SizeNew      int64
 	Note         string
+	LFSPointer   bool
 }
 
 type ErrorKind uint8

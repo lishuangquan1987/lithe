@@ -326,7 +326,8 @@ amend           *ui.Signal[bool]          // 修订上次提交
 | 提交详情 | `<parent1>:origPath`（根提交则空） | `<hash>:path` |
 
 - 重命名条目（`R`/`C`）旧侧用 `origPath`、新侧用新路径，保证 diff 呈现“重命名 + 修改”而非“整文件新增”。
-- diff/blob 每侧读取上限 2 MiB；检测到 NUL 字节或明显二进制扩展名时不进入 DiffView，展示“二进制文件不可预览”与文件大小。
+- diff/blob 每侧读取上限 2 MiB；检测到 NUL 字节或明显二进制扩展名时不进入 DiffView，展示“二进制文件不可预览”与文件大小。明显二进制扩展名且 **≥1024 字节**仍不读内容直接判二进制；**<1024 字节**的该扩展名文件先读入判 Git LFS pointer，命中则按文本显示并置 `LFSPointer`，否则仍二进制。
+- **Git LFS 指针提示**：内容识别在 `gitdiff.go` 内部完成（<1024 字节、UTF-8、version URL、version 后键按字节字典严格升序、`oid sha256:<64hex>` 在 `size <十进制>` 前、可选 `ext-N-name sha256:<64hex>` 且 priority 唯一；允许 CRLF/legacy URL），**不新增 LFS 专用 git 命令/调用**（<1024B 明显二进制扩展名沿用既有 `cat-file blob` 读取；≥1024B 仍早退不读），不调用 git-lfs、不判断 `.gitattributes`、不下载内容。`FileDiff.LFSPointer` 在 `DiffText`/`DiffBinary`/`DiffTooLarge` 任一旧/新侧命中时为真（`DiffSpecial`/`DiffMissing` 不设）；UI 在 diff 顶部显示 `ant.Alert` 警告，文本 pointer 的文本 diff 与 hunk 操作仍保留。
 - 超过上限的文本展示提示“文件过大，仅显示前 2 MiB”并对截断后的文本做 diff，同时明确标注已截断。
 - 空文件与删除文件遵循 git diff 语义：空侧不显示行号。
 - 已读文本在内存保留最近 8 个文件：缓存键为 `{RepoGen, Rev, FileDiff.Key}`，总文本 ≤ 16 MiB，超出按 LRU 淘汰；刷新使 `Rev` 变化而重新读取（不命中旧缓存），但 `FileDiff.Key` 仍是文件身份、选中身份不变。只缓存 `DiffText`/`DiffTooLarge` 的有界文本，不缓存“没读到/二进制/特殊/缺失”等失败结果（下次重试）。

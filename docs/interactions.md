@@ -308,6 +308,11 @@ Copy / Select All；复制内容由“复制哈希”“复制提交信息”提
 - 所有 diff 的标题行显示路径（重命名旧→新）、状态和布局切换（并排/统一）；历史 diff
   不含工作区按钮。二进制、特殊条目、缺失、过大（2 MiB）分别显示明确说明，不把空文本
   当成无差异。2 MiB 上限与安全侧加载规则沿用 `docs/data-model.md`。
+- 旧侧或新侧内容符合 Git LFS pointer（含 `.bin` 等扩展名的小 pointer 文件）时，diff
+  顶部显示警告：“Git LFS 指针：差异的一侧或两侧是 Git LFS 指针文本，不是文件的实际内容。
+  获取内容请使用 git lfs（例如 git lfs pull）。” 文本 pointer 仍显示 pointer 文本 diff
+  与可用 hunk 操作；`DiffBinary`/`DiffTooLarge` 命中时也显示该警告（再给出原二进制/
+  过大说明）。只做内容提示，不调用 git-lfs、不下载、不判断 `.gitattributes`。
 - 文件状态的可操作 hunk 见 §4.2；提交/stash/标签详情 diff 只读。diff 的滚动位置在
   同一次选择刷新中保留；切换文件、仓库或 layout 变化才重建。
 

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 type DiffRequest struct {
@@ -26,8 +27,9 @@ type DiffRequest struct {
 }
 
 const (
-	maxDiffBytes  = 2 << 20
-	diffProbeSize = 8000
+	maxDiffBytes       = 2 << 20
+	diffProbeSize      = 8000
+	maxLFSPointerBytes = 1024
 )
 
 type diffSide struct {
@@ -36,6 +38,7 @@ type diffSide struct {
 	truncated bool
 	kind      DiffKind
 	note      string
+	lfs       bool
 }
 
 func blankSide() diffSide {
@@ -56,6 +59,106 @@ func isBinaryExtension(p string) bool {
 		return true
 	}
 	return false
+}
+
+func isLFSOID(v string) bool {
+	hex, ok := strings.CutPrefix(v, "sha256:")
+	if !ok || len(hex) != 64 {
+		return false
+	}
+	for i := 0; i < len(hex); i++ {
+		if !(hex[i] >= '0' && hex[i] <= '9' || hex[i] >= 'a' && hex[i] <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func isLFSSize(v string) bool {
+	if v == "" {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < '0' || v[i] > '9' {
+			return false
+		}
+	}
+	_, err := strconv.ParseUint(v, 10, 64)
+	return err == nil
+}
+
+func isLFSExtensionKey(key string) bool {
+	rest, ok := strings.CutPrefix(key, "ext-")
+	if !ok {
+		return false
+	}
+	priority, name, ok := strings.Cut(rest, "-")
+	if !ok || len(priority) != 1 || priority[0] < '0' || priority[0] > '9' || name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func isLFSPointer(data []byte) bool {
+	if len(data) == 0 || len(data) >= maxLFSPointerBytes || !utf8.Valid(data) {
+		return false
+	}
+	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	if strings.ContainsRune(text, '\r') {
+		return false
+	}
+	text = strings.TrimSuffix(text, "\n")
+	lines := strings.Split(text, "\n")
+	if len(lines) < 3 {
+		return false
+	}
+	switch lines[0] {
+	case "version https://git-lfs.github.com/spec/v1",
+		"version https://hawser.github.com/spec/v1":
+	default:
+		return false
+	}
+	haveOID, haveSize := false, false
+	var seenExtPriority [10]bool
+	previousKey := ""
+	for _, line := range lines[1:] {
+		key, value, ok := strings.Cut(line, " ")
+		if !ok || key == "" || value == "" || strings.ContainsAny(value, " \t\r\n") {
+			return false
+		}
+		if previousKey != "" && key <= previousKey {
+			return false
+		}
+		switch key {
+		case "oid":
+			if haveOID || !isLFSOID(value) {
+				return false
+			}
+			haveOID = true
+		case "size":
+			if haveSize || !isLFSSize(value) {
+				return false
+			}
+			haveSize = true
+		default:
+			if !isLFSExtensionKey(key) || !isLFSOID(value) {
+				return false
+			}
+			priority := int(key[len("ext-")] - '0')
+			if seenExtPriority[priority] {
+				return false
+			}
+			seenExtPriority[priority] = true
+		}
+		previousKey = key
+	}
+	return haveOID && haveSize
 }
 
 func loadFileDiff(ctx context.Context, g *gitRunner, rr RepoInfo, req DiffRequest, repoGen, rev int, cache *diffCache) (FileDiff, error) {
@@ -191,6 +294,10 @@ func combineDiffSides(key string, oldSide, newSide diffSide) FileDiff {
 		result.Kind = DiffText
 		result.Old = string(oldSide.text)
 		result.New = string(newSide.text)
+	}
+	switch result.Kind {
+	case DiffText, DiffBinary, DiffTooLarge:
+		result.LFSPointer = oldSide.lfs || newSide.lfs
 	}
 	return result
 }
@@ -331,12 +438,18 @@ func loadObjectSide(ctx context.Context, g *gitRunner, rr RepoInfo, entry gitEnt
 	if err != nil {
 		return diffSide{}, err
 	}
-	if isBinaryExtension(gitPath) {
+	if isBinaryExtension(gitPath) && size >= maxLFSPointerBytes {
 		return diffSide{kind: DiffBinary, size: size}, nil
 	}
 	data, truncated, err := readBlob(ctx, g, rr, entry.oid)
 	if err != nil {
 		return diffSide{}, err
+	}
+	if isLFSPointer(data) {
+		return diffSide{text: data, size: size, lfs: true}, nil
+	}
+	if isBinaryExtension(gitPath) {
+		return diffSide{kind: DiffBinary, size: size}, nil
 	}
 	probe := data
 	if len(probe) > diffProbeSize {
@@ -402,7 +515,7 @@ func loadWorktreeSide(root, gitPath string, expectedDeleted bool) (diffSide, err
 	if !info.Mode().IsRegular() {
 		return diffSide{kind: DiffSpecial, size: -1, note: "特殊文件（不预览）"}, nil
 	}
-	if isBinaryExtension(gitPath) {
+	if isBinaryExtension(gitPath) && info.Size() >= maxLFSPointerBytes {
 		return diffSide{kind: DiffBinary, size: info.Size()}, nil
 	}
 	f, err := os.Open(full)
@@ -413,6 +526,14 @@ func loadWorktreeSide(root, gitPath string, expectedDeleted bool) (diffSide, err
 	side, err := readWorktreeContent(f, info.Size())
 	if err != nil {
 		return missingSide(err.Error()), nil
+	}
+	if isLFSPointer(side.text) {
+		side.lfs = true
+		side.kind = DiffText
+		return side, nil
+	}
+	if isBinaryExtension(gitPath) {
+		return diffSide{kind: DiffBinary, size: info.Size()}, nil
 	}
 	return side, nil
 }

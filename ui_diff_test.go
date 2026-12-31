@@ -99,6 +99,9 @@ func TestDiffViewTextAndLayout(t *testing.T) {
 			t.Errorf("text diff does not show %q: %q", want, f.tt.Texts())
 		}
 	}
+	if f.tt.HasText(lfsPointerHint) {
+		t.Fatalf("ordinary text diff showed the Git LFS pointer hint: %q", f.tt.Texts())
+	}
 	oldSide, ok := f.tt.AccessByRole(ui.RoleTextField, "Old text")
 	if !ok || !oldSide.ReadOnly {
 		t.Fatalf("old side not read-only: %+v ok=%v", oldSide, ok)
@@ -196,6 +199,56 @@ func TestDiffViewKinds(t *testing.T) {
 		waitTesterUntil(t, f.tt, "too large state", func() bool { return f.tt.HasText("Old text") })
 		if !f.tt.HasText("文件过大，仅显示前 2 MiB（截断）") {
 			t.Fatalf("too-large warning missing: %q", f.tt.Texts())
+		}
+	})
+}
+
+func TestDiffViewShowsLFSPointerHint(t *testing.T) {
+	rr := fakeRepo("/repo/diff")
+	pointer := testLFSPointer('a', 12345)
+
+	t.Run("text pointer", func(t *testing.T) {
+		req := DiffRequest{Source: DiffUnstaged, Path: "asset.bin", Repo: rr}
+		f := newDiffFixture(t, req, 'M', func(context.Context, int32, DiffRequest) (FileDiff, error) {
+			return FileDiff{Kind: DiffText, Old: pointer, New: pointer, LFSPointer: true}, nil
+		})
+		waitTesterUntil(t, f.tt, "text LFS pointer hint and diff", func() bool {
+			return f.tt.HasText(lfsPointerHint) && f.tt.HasText("Old text") && f.tt.HasText("New text")
+		})
+		for _, want := range []string{"差异块 (1)", "暂存此块", "丢弃此块"} {
+			if !f.tt.HasText(want) {
+				t.Errorf("text LFS pointer diff missing %q: %q", want, f.tt.Texts())
+			}
+		}
+		if u := f.tt.Untracked(); len(u) > 0 {
+			t.Errorf("untracked reads: %v", u)
+		}
+	})
+
+	t.Run("binary pointer side", func(t *testing.T) {
+		req := DiffRequest{Source: DiffUnstaged, Path: "asset.bin", Repo: rr}
+		f := newDiffFixture(t, req, 'M', func(context.Context, int32, DiffRequest) (FileDiff, error) {
+			return FileDiff{Kind: DiffBinary, SizeNew: 2048, LFSPointer: true}, nil
+		})
+		waitTesterUntil(t, f.tt, "binary LFS pointer hint", func() bool {
+			return f.tt.HasText(lfsPointerHint) && f.tt.HasText("二进制文件不可预览 · 2.0 KB")
+		})
+		if f.tt.HasText("Old text") || f.tt.HasText("New text") {
+			t.Fatalf("binary LFS pointer mounted DiffView: %q", f.tt.Texts())
+		}
+	})
+
+	t.Run("too large pointer side", func(t *testing.T) {
+		req := DiffRequest{Source: DiffUnstaged, Path: "asset.bin", Repo: rr}
+		f := newDiffFixture(t, req, 'M', func(context.Context, int32, DiffRequest) (FileDiff, error) {
+			return FileDiff{Kind: DiffTooLarge, Old: pointer, New: pointer, NewTruncated: true, LFSPointer: true}, nil
+		})
+		waitTesterUntil(t, f.tt, "too-large LFS pointer hint", func() bool {
+			return f.tt.HasText(lfsPointerHint) && f.tt.HasText("文件过大，仅显示前 2 MiB（截断）") &&
+				f.tt.HasText("Old text")
+		})
+		if f.tt.HasText("二进制文件不可预览") {
+			t.Fatalf("too-large LFS pointer showed binary state: %q", f.tt.Texts())
 		}
 	})
 }

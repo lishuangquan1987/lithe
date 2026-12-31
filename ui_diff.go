@@ -291,6 +291,17 @@ func diffBody(a *app, req DiffRequest, key diffRenderKey, patch *ui.Async[DiffPa
 		if size != "" {
 			text += " · " + size
 		}
+		if d.LFSPointer {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1)).Children(func() {
+				diffLFSPointerNotice(t)
+				ui.Box().Style(
+					s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(24),
+				).Children(func() {
+					ui.Text(text).Style(s.FontSize(13), s.TextColor(t.TextMuted))
+				})
+			})
+			return
+		}
 		diffMessage(t, text)
 	case DiffSpecial:
 		note := d.Note
@@ -308,6 +319,9 @@ func diffBody(a *app, req DiffRequest, key diffRenderKey, patch *ui.Async[DiffPa
 		})
 	case DiffTooLarge:
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+			if d.LFSPointer {
+				diffLFSPointerNotice(t)
+			}
 			alert := ant.Alert("文件过大，仅显示前 2 MiB（截断）", ant.AlertType(ant.StatusWarning), ant.AlertShowIcon(true), ant.AlertBanner())
 			alert.Style(s.Padding(4, 8), s.Shrink(0))
 			if patch != nil {
@@ -316,15 +330,27 @@ func diffBody(a *app, req DiffRequest, key diffRenderKey, patch *ui.Async[DiffPa
 			diffEditor(req, d, key.Layout)
 		})
 	default:
-		if patch != nil {
+		if patch != nil || d.LFSPointer {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1)).Children(func() {
-				a.hunkPatchArea(req, patch)
+				if d.LFSPointer {
+					diffLFSPointerNotice(t)
+				}
+				if patch != nil {
+					a.hunkPatchArea(req, patch)
+				}
 				diffEditor(req, d, key.Layout)
 			})
 			return
 		}
 		diffEditor(req, d, key.Layout)
 	}
+}
+
+const lfsPointerHint = "Git LFS 指针：差异的一侧或两侧是 Git LFS 指针文本，不是文件的实际内容。获取内容请使用 git lfs（例如 git lfs pull）。"
+
+func diffLFSPointerNotice(t *ui.Theme) {
+	alert := ant.Alert(lfsPointerHint, ant.AlertType(ant.StatusWarning), ant.AlertShowIcon(true), ant.AlertBanner())
+	alert.Style(s.Padding(4, 8), s.Shrink(0))
 }
 
 func diffMessage(t *ui.Theme, text string) {

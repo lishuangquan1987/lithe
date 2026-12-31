@@ -141,7 +141,10 @@
 > `docs/superpowers/plans/2027-01-01-m3-commit-template.md`）、**提交签名状态展示**
 > （选中提交详情内联显示 Git `%G?` 状态，Tooltip 给出签名者/签名密钥指纹，并区分
 > 有签名头但无法验证；见 `docs/superpowers/plans/2027-01-01-m3-commit-signature-status.md`）
-> 已实现。M3 的交互式变基、打包、无障碍/本地化等及其余项仍未完成，不勾选整条 M3。
+> 已实现；**Git LFS 指针提示**（diff 旧/新侧内容识别 pointer、顶部警告、文本 pointer
+> 仍保留 diff/hunk，不调用 git-lfs/不下载；见
+> `docs/superpowers/plans/2027-01-01-m3-git-lfs-pointer-hint.md`）已实现。M3 的交互式
+> 变基、打包、无障碍/本地化等及其余项仍未完成，不勾选整条 M3。
 
 ---
 

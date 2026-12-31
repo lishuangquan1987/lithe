@@ -412,6 +412,7 @@ type FileDiff struct {
     SizeOld        int64  // 原侧字节数（未知为 -1）
     SizeNew        int64
     Note           string // Special 时的说明，如 "符号链接 → ../x"、"子模块 160000（不预览）"
+    LFSPointer     bool   // 任一文本侧被识别为 Git LFS pointer（仅 Text/Binary/TooLarge）
 }
 ```
 
@@ -431,10 +432,13 @@ type FileDiff struct {
 - **缓存键**：差异文本缓存的键是 `{RepoGen, Rev, FileDiff.Key}`；`FileDiff.Key` 本身只是文件身份，不含 `rev`。刷新会重新读取（`Rev` 变、缓存不命中），但选中文件的身份不变。
 - **上限与判定**：
   - 每侧读取上限 **2 MiB**；超过即 `DiffTooLarge`，只保留前 2 MiB 文本并置对应 `Truncated`。
-  - 二进制判定：先看扩展名白名单（`png jpg jpeg gif bmp ico webp tiff psd pdf zip gz tgz bz2 xz 7z rar exe dll so dylib a o class jar war wasm mp3 mp4 m4a mov avi mkv woff woff2 ttf otf eot sqlite db`），命中直接 `DiffBinary`（不读内容）；否则读取前最多 8000 字节，含 NUL 字节判定为二进制。
+  - 二进制判定：先看扩展名白名单（`png jpg jpeg gif bmp ico webp tiff psd pdf zip gz tgz bz2 xz 7z rar exe dll so dylib a o class jar war wasm mp3 mp4 m4a mov avi mkv woff woff2 ttf otf eot sqlite db`），命中且大小 **≥1024 字节**直接 `DiffBinary`（不读内容）；命中但 **<1024 字节**时先读取这一小段判 Git LFS pointer，pointer 命中则 `DiffText`+`LFSPointer=true`，否则仍 `DiffBinary`。未命中扩展名时读取文本，先判 LFS pointer，再按前 8000 字节是否含 NUL 判定二进制。
   - 超限且含混（大文件但不是二进制）：`DiffTooLarge`。
   - 工作区文件不存在或不可读（权限/被外部删除）：`DiffMissing`。
   - 符号链接/子模块：`DiffSpecial`，`Note` 给出 `readlink` 结果或模式说明；不做文本 diff。
+  - **Git LFS 指针提示**：内容识别遵循 Git LFS pointer spec：文件必须 <1024 字节且为 UTF-8；允许 CRLF 和可选末尾 LF；第一行必须是
+    `version https://git-lfs.github.com/spec/v1`（也接受旧 `https://hawser.github.com/spec/v1`）；其余行严格单空格 `key value`，`version` 之后的键按字节字典**严格升序**（因此 `oid` 必须在 `size` 前、`ext` 在两者前），可选 `ext-<一位数字>-<name>` 的 priority 必须唯一；`oid`/`size` 必须唯一，`oid` 为 `sha256:`+64 位小写十六进制，`size` 为可解析的非负十进制（`ext` value 同样为 `sha256:`+64 小写 hex）。格式不符、重复键/priority、乱序、未知键、文本伪头、NUL/非法 UTF-8、≥1024 字节都不算。每个 `diffSide` 记 `lfs`；组合后的 `Kind` 为 `DiffText`/`DiffBinary`/`DiffTooLarge` 时 `LFSPointer = 旧侧或新侧 lfs`；`DiffSpecial`/`DiffMissing` 不设（优先特殊/缺失说明）。
+  - LFS pointer 检测只读已经取到的有界内容（小文件最多 1023B；二进制扩展名 ≥1024B 仍早退不读）；**不新增 LFS 专用 git 命令/调用**，不调用 git-lfs、不判断 `.gitattributes`、不下载内容；`<1024B` 的明显二进制扩展名会沿用既有 `cat-file blob` 读取（此前只取尺寸）。命中后 `LFSPointer` 随不可变 `FileDiff` 缓存/Async 传递，仍按对应 Kind 展示（文本 pointer 仍可显示文本 diff 与 hunk 操作）。
 - 差异文本由 `ui/editor.DiffView` 做真正的行级比较；本模型只提供两侧文本与降级信息。
 
 ## 8. 错误
