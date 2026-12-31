@@ -144,7 +144,7 @@
 - [x] 切换仓库：立即刷新新仓库一次；旧仓库残留的事件与计时器不再触发任何刷新。见 §6.23（自动化测试级）。
 - [x] 连续快速切换 5 个提交：只显示最后选中提交的详情与差异（无过期结果覆盖）。见 §6.23（自动化测试级）。
 - [x] 点击写操作 1 帧内出现反馈（按钮置灰/行内 spinner）；网络操作 ≥ 150 ms 必现顶栏任务名与取消按钮；操作期间列表仍可滚动、切换视图，无阻塞式进度弹窗。见 §6.25（自动化测试级，组合证据）。
-- [ ] 启动时应用浅色/深色主题、窗口缩放：无布局抖动，DiffView 正常重排。
+- [x] 启动时应用浅色/深色主题、窗口缩放：无布局抖动，DiffView 正常重排。见 §6.26（自动化 Tester 帧级，有限离散尺寸稳定帧）。
 
 最新局部证据见 §6.11（真实监听）、§6.12（History 快速切换）、§6.13
 （2k 文件全选暂存期间的交互）、§6.14（网络失败 Fetch/Pull/Push）、
@@ -153,9 +153,10 @@
 节点分配）、§6.19（冷启动到首帧进程计时）、§6.20（10k History 真机滚动
 续载帧统计）、§6.21（真机空闲 30 秒）、§6.22（20 MiB 二进制局部真机，第5项
 仍未勾）、§6.23（第8/9项自动化测试级）、§6.24（第4/6/7项自动化/真实时钟
-级）与 §6.25（第10项自动化测试级组合证据）；**第2、4、6、7、8、9、10项
-已勾（第2为真机；第4自动化UI；第6 loopback；第7真实时钟watcher；第8/9/10
-自动化测试级），其余4项仍未勾**。
+级）、§6.25（第10项自动化测试级组合证据）与 §6.26（第11项自动化Tester帧级）；
+**第2、4、6、7、8、9、10、11项已勾（第2为真机；第4自动化UI；第6 loopback；
+第7真实时钟watcher；第8/9/10自动化测试级；第11自动化Tester帧级），其余3
+项仍未勾**。
 
 
 ### 6.3 性能问题处理流程
@@ -1175,5 +1176,72 @@ Stage 交互，加上本轮扩强的 §6.15 阈值/取消/视图切换与显式�
   断言；是跨测试的组合证据，不是单个真机端到端用例，也没有真机帧耗时或
   真实鼠标事件。第11项（无逐帧布局抖动证据）、第1（一次 323.5>300ms）、
   第3（4帧>8ms且未滚到底）、第5（提示在第二绘制帧）仍不勾。
-- **状态**：§6.2 勾第2、4、6、7、8、9、10项（共7/11）；余第1、3、5、11项；
+- **R39 当时状态**：§6.2 勾第2、4、6、7、8、9、10项（共7/11）；余第1、3、5、
+  11项；任务11步骤1/4 与 M1 退出标准仍未完成；R40 见 §6.26。
+
+### 6.26 R40 第11项按自动化 Tester 帧级勾选：中间尺寸重排单调、Old/New 几何不重叠与主题稳态帧（2026-12-31 续）
+
+本轮**只改测试 `ui_resize_theme_test.go`（+200 行），未改生产代码、无新
+截图**。基于 HEAD `f0df407`；第11项按**自动化 Tester 帧级（有限离散尺寸的
+稳定帧）**勾选，不是真机拖拽帧/DPI/启动加载逐帧证据。
+
+- **新增 `TestDiffViewReflowsAcrossIntermediateSizesWithoutJitter`**：真实
+  diff fixture（main.go，80 行 old/new），初始 900×600。每次 `Resize` 后
+  显式 `Frame()` 再采样：**`Tester.Resize` 内部已调一次 Frame，所以测量的是
+  每个离散尺寸的第二个稳定帧，不是缩放首帧或每个中间绘制帧**。共 20 次
+  Resize、21 个采样点；每次读 Old/New `RoleTextField` 的完整 bounds 并断言：
+  W/H>0、在窗口内（±0.5）、Old/New 两轴重叠量不同时>0.5、所有
+  `AccessAll()` 项无负 W/H、Value 保留 old/new、diff `calls` 不变、无
+  Remade；`AccessAll` 只查负宽高，未逐控件互查重叠/越界。
+- **宽度扫描（height=600）**：900→860→820→780→740→700→740→780→820→860→900。
+  Old/New 宽度每步**严格**减/增：449.5→429.5→409.5→389.5→369.5→349.5，
+  再逐级回 449.5；Y=292.00195、H=307.99805 在 ±0.5 内保持不变；缩回/恢复
+  的端点断言（旧测试的 449.5 基准）与最终基线偏差≤0.5。同步断言缩时 W
+  严格减小、放时严格增大（不是允许相等）；没有回跳/重叠/负宽。
+- **高度扫描（width=700）**：600→570→540→510→480→510→540→570→600。
+  Old/New 高每步**严格**减/增：307.99805→277.99805→247.99805→217.99805→
+  187.99805，再逐级回 307.99805；宽度恒 349.5（±0.5）、X=0/350.5、Y=292.00195
+  在 ±0.5 内保持不变。最后回到 900×600：W=449.5、H=307.99805，与初始偏差
+  均≤0.5；全程 diff calls 不变、`Remades()` Remade=0、文本内容未丢。
+- **主题稳态帧**：原 `TestStartupLightAndDarkThemeRenderDifferently` 仍在
+  light/dark 启动后断言 cfg.Theme、`WORKSPACE` 矩形相同（X6 Y108 W248
+  H22.518066）和 8px 抽样 11880 格像素不同；本轮追加两主题就绪后各连续
+  12 次 `Frame()`，每次 `Find("WORKSPACE")` 四字段必须完全相同。只断言这
+  一个锚点的稳态帧；不是加载初始逐帧，也不是全窗口所有控件。
+- **验证（最终加固版）**：三项测试单跑 **PASS 1.985s**（theme0.17/new0.05/
+  old0.03s；包1.985s），`-count=10` **PASS 1.841s**（30条 PASS），`-race`
+  **PASS 3.610s**、无 WARNING/0 race；gofmt、`git diff --check`、
+  `go tool mygo vet .` exit0。日志 `%TEMP%\lithe-r40-evidence\
+  theme-resize-count1.txt`（7,324B）、`...count10.txt`（72,268B）、
+  `...race.txt`（96B）。
+- **最终版后的首次完整测试未 clean**：`go test -json -count=1 -timeout 30m
+  ./...` 13:41:09→13:56:28 **919.231s exit1**，**644 test pass / 1 fail /
+  6 skip**、无 DATA RACE（日志 `%TEMP%\lithe-full-round40-final.json`，
+  536,706 B）。唯一失败 `TestRemoteAddRemoveRealGit`：`ui_remote_test.go:74:
+  remote list after remove = "runtime error R6016\r\n- not enough space for
+  thread data"`（3.90s）。三项 theme/resize 测试在该 full 中均 PASS
+  （0.07/0.02/0.05s）。隔离单跑 **PASS 5.57s**（包 6.192s），隔离
+  `-count=3` **PASS 4.09/5.17/5.39s**（包 15.140s），日志
+  `...\remote-add-remove-isolated-r40.txt`、`...-count3-r40.txt`。**full
+  未 clean；不称为环境噪声，不宣称 R6016 根因已解。**
+- **第二次完整重试仍未 clean**：13:57:29→14:18:35 **1265.753s exit1**，仍
+  **644 test pass / 1 fail / 6 skip**、无 DATA RACE（日志
+  `%TEMP%\lithe-full-round40-retry.json`，536,708 B）。唯一失败
+  `TestRebaseCherryPickRevertReset`：`parity_ops_test.go:481: cherry-picked
+  file = "feature\n\r\nruntime error R6016\r\n- not enough space for thread
+  data"`（11.16s）。三项 theme/resize 在该 full 均 PASS（0.09/0.03/0.07s）。
+  隔离单跑 **PASS 12.75s**（包 13.289s），隔离 `-count=3`
+  **PASS 16.09/17.07/15.24s**（包 48.782s），日志
+  `...\rebase-cherry-isolated-r40.txt`、`...-count3-r40.txt`。**两次明确
+  完整运行均未 clean；不称为环境噪声，不宣称 R6016 根因已解。**
+- **另一次更早的运行无结论**：最终版 full 在 11:13 的
+  `TestStashRealOperationsAndDetail` 处被会话中断；进程不存在、JSON 无最终
+  pass/fail 事件(238,809 B)。该日志另存 `...\full-round40-interrupted.json`，
+  不计作 PASS 或 FAIL。随后启动的 `...\lithe-full-round40-final.json` 才是
+  上面有明确 exit1 的完整结果。
+- **范围边界**：`ui.NewTester` 无窗口；仅 DiffView 的 Old/New RoleTextField
+  完整几何 + `AccessAll` 非负尺寸，宽度扫描不声称 X 锚定，高度扫描 X/Y
+  已断言；主题仅 `WORKSPACE` 单锚点。不能称全窗口/所有控件无抖动、首帧
+  无抖动、真实鼠标拖动逐帧平滑、DPI 缩放或像素级抗锯齿。
+- **状态**：§6.2 勾第2、4、6、7、8、9、10、11项（共8/11）；余第1、3、5项；
   任务11步骤1/4 与 M1 退出标准仍未完成。

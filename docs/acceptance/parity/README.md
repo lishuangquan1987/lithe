@@ -769,5 +769,44 @@ Feature/Release/Hotfix 全流程）；第六轮（`70f7de8` 构建及 stale 文�
   0xffffffff`，2.95s，无R6016关键字），busy测试在full中PASS0.09s；隔离
   单跑PASS18.30s（包18.933s）、`-count=3` 23.31/20.67/16.31s（包60.906s）。
   两次full均未clean，不称环境噪声，不宣称R6016/子进程异常根因已解。
-- §6.2 现勾第2、4、6、7、8、9、10项（共7/11）；余第1、3、5、11项，任务11
+- R39 当时 §6.2 勾第2、4、6、7、8、9、10项（共7/11）；余第1、3、5、11项，
+  任务11步骤1/4与M1退出标准仍未完成；R40见下节。
+
+## 2026-12-31 续：R40 第11项按自动化 Tester 帧级勾选（无新截图）
+
+- 基于 HEAD `f0df407`；只改测试 `ui_resize_theme_test.go`（+200行），未改
+  生产代码、无新截图，证据为自动化Tester帧级（有限离散尺寸稳定帧），非
+  真机拖拽/DPI/启动加载逐帧。
+- 新增 `TestDiffViewReflowsAcrossIntermediateSizesWithoutJitter`：真实diff
+  fixture 80行old/new；每次 `Resize`（内部已画一帧）后显式 `Frame`，读
+  Old/New完整bounds——每尺寸**第二个稳定帧**。20次Resize/21采样；每态
+  W/H>0、窗口内、Old/New二维投影不重叠、AccessAll无负W/H、Value保留、
+  calls不变、Remade0。宽扫900→860→…→700→…→900（h600）W严格
+  449.5→429.5→409.5→389.5→369.5→349.5再逐级回；Y/H恒定。高扫
+  700×600→570→540→510→480→逐级回600，H严格308→278→248→218→188
+  再逐级回308，W/X/Y恒定；最终W449.5/H307.99805复原，文本未丢。
+- 主题原测试（light/dark cfg、同WORKSPACE矩形、11880格像素不同）保留；
+  各就绪后连续12次 `Frame()`，`WORKSPACE`四字段完全一致。只是单锚点，
+  非加载初始逐帧/全窗口。
+- 验证最终加固版：单跑PASS1.985s（theme0.17/new0.05/old0.03）、
+  `-count=10` PASS1.841s、`-race` PASS3.610s/无WARNING、vet exit0；log
+  `%TEMP%\lithe-r40-evidence\theme-resize-{count1,count10,race}.txt`
+  （7,324/72,268/96B）。最终版首次full **919.231s exit1**（13:41:09→
+  13:56:28）：644 pass/1 fail/6 skip、无DATA RACE；唯一失败
+  `TestRemoteAddRemoveRealGit` 为R6016（`ui_remote_test.go:74`，3.90s），
+  三项theme/resize在full中PASS0.07/0.02/0.05s；隔离单跑PASS5.57s（包
+  6.192s）、`-count=3` PASS4.09/5.17/5.39s（包15.140s），**full未clean，
+  不称环境噪声，不宣称R6016根因已解**。更早一次full在11:13
+  `TestStashRealOperationsAndDetail` 处被会话中断（238,809B、无最终事件），
+  日志另存 `...\full-round40-interrupted.json`，不计PASS/FAIL。
+- **第二次完整重试仍失败**：13:57:29→14:18:35 **1265.753s exit1**，仍
+  644 pass/1 fail/6 skip、无DATA RACE（`lithe-full-round40-retry.json`，
+  536,708B）；唯一失败 `TestRebaseCherryPickRevertReset` 为R6016
+  （`parity_ops_test.go:481`，11.16s），三项theme/resize在full中PASS
+  0.09/0.03/0.07s；隔离单跑PASS12.75s（包13.289s）、`-count=3`
+  PASS16.09/17.07/15.24s（包48.782s）。两次明确完整运行均未clean，不称
+  环境噪声，不宣称R6016根因已解。
+- 边界：仅DiffView双栏几何，AccessAll只查负宽高，宽扫不称X锚定、高扫X/Y
+  已断言，主题单锚点；不可称全窗口/首帧/真实拖动/DPI无抖动。
+- §6.2 现勾第2、4、6、7、8、9、10、11项（共8/11）；余第1、3、5项，任务11
   步骤1/4与M1退出标准仍未完成。
