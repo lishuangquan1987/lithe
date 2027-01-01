@@ -47,12 +47,12 @@ Lithe 是一个**单进程、单二进制**的桌面应用，由四层组成：
 | 选择 | 理由 | 代价与对策 |
 |---|---|---|
 | **MyGo 原生 UI** | 保留式视图 + 细粒度信号，GPU 直接绘制；无 WebView、无 JS 运行时；空闲零绘制；内置虚拟化列表、可拖分栏、代码级 DiffView | 生态与组件不如 Web 丰富；用内置控件与少量自绘（提交图用 `Draw` 回调）补齐 |
-| **mygo-antdesign v2 组件库** | MyGo v1 原生 UI 的 Ant Design 风格控件库（`.../mygo-antdesign/v2/ant`，139 个控件构造函数）：Token 驱动、亮/暗、紧凑密度、默认中文 Locale、`ant.List` 保持底层 `ui.List` 虚拟化；视觉与交互对齐 Ant Design 6.7.2，省去大量自造控件 | v2 仍在快速迭代；`v2.0.0` tag 暂不可作为 Go 模块拉取（见 §3.1）；固定伪版本、升级时重跑视觉验收 |
+| **mygo-antdesign v2 组件库** | MyGo v1 原生 UI 的 Ant Design 风格控件库（`.../mygo-antdesign/v2/ant`，139 个控件构造函数）：Token 驱动、亮/暗、紧凑密度、默认中文 Locale、`ant.List` 保持底层 `ui.List` 虚拟化；视觉与交互对齐 Ant Design 6.7.2，省去大量自造控件 | v2 仍在快速迭代；当前固定 `v2.0.3`，升级时重跑测试和视觉验收 |
 | **Go 1.27+** | 单语言全栈；`CGO_ENABLED=0` 可交叉编译三端；并发模型简单 | — |
 | **系统 `git` 作为引擎** | 与用户终端行为 100% 一致；自动兼容 hooks、config、凭据助手、LFS、签名、新特性；无需维护对象库 | 需要 fork 进程与解析文本；对策见 §5：机器格式、限额、并发规范、结果校验 |
 | **不引入 go-git / libgit2** | 前者对复杂操作（rebase/merge 策略）覆盖有限；后者引入 CGO 与构建复杂度 | — |
 
-当前 `go.mod` 固定 `github.com/egoist/mygo v1.0.0-beta.14`，升级时需按其迁移说明逐项核对。
+当前 `go.mod` 固定 `github.com/egoist/mygo v1.0.0-beta.19`，升级时需按其迁移说明逐项核对。
 
 ## 3. MyGo 编程模型要点（团队约定）
 
@@ -77,8 +77,7 @@ import "github.com/lishuangquan1987/mygo-antdesign/v2/ant"
 ```
 
 - 唯一公开包是 `ant`（主题、控件、图标、缺口控件都在其中）；不要导入 `internal/...`。
-- 依赖固定为 `github.com/lishuangquan1987/mygo-antdesign/v2 v2.0.1-0.20261228133457-27204d15a4ac`（`main` 分支 2026-12-28 的提交），与项目当前固定的 MyGo `v1.0.0-beta.14` 已实测可共同编译。
-- **不要使用** `v2.0.0` tag：该 tag 的 `samples/testdata/golden/` 下含全角括号/顿号文件名，Go 在生成模块 zip 时报 `malformed file path ... invalid char`，无法 `go get`。`main` 已改为 ASCII 文件名；上游发布下一个可用 tag（如 `v2.0.1`）后升级，并重跑视觉验收。
+- 依赖固定为 `github.com/lishuangquan1987/mygo-antdesign/v2 v2.0.3`，配套 `github.com/egoist/mygo v1.0.0-beta.19`。历史 `v2.0.0` tag 的命名打包问题不再约束当前版本。
 - 两条版本线不可混用：v2 对应 MyGo v1.x（信号模型）；v1.x 是 MyGo v0.11.1 的冻结线，不适用于本项目。
 
 **使用边界**
@@ -93,7 +92,7 @@ import "github.com/lishuangquan1987/mygo-antdesign/v2/ant"
 **主题与密度**
 
 - 启动时在根视图调用 `ant.Apply` 一次：Lithe 使用 **紧凑密度**（`ant.WithDensity(ant.Compact)`：Spacing 3 / Radius 4 / FontSize 13），匹配 Git 客户端的信息密度。亮/暗主题取 `ant.Light(...)` 或 `ant.Dark(...)`；M1 只在启动时应用一次：构建根视图前解析 `theme`（`system` 读取启动时的当前系统亮暗，`light`/`dark` 为固定主题），随后在根视图开头调用 `ant.Apply`。运行中不跟随系统变化、不切换，改主题需编辑配置并重启，也不得用定时轮询。
-- 运行时切换（实时跟随系统外观、用户手动切换亮暗）在 M2 交付：MyGo `v1.0.0-beta.14` 不暴露系统外观变化通知，`ant.Apply` 又以 `SetTheme` 锁定主题；待 MyGo 上游提供外观信号后，采用 ant 库文档给出的最小方案——`ui.Watch` 监听主题信号 → `ant.Apply(next)` → 主题修订号 `themeRev++` → `ui.DynamicOn(themeRev, …)` 重建根视图。原因：ant 控件在构建期按 Token 计算度量与派生色，只调用 `Apply` 不会重算已建控件；重建只在切换瞬间发生一次，滚动位置等用独立信号或 `ui.ScrollState` 保留。
+- 运行时切换（实时跟随系统外观、用户手动切换亮暗）在 M2 仍待交付。MyGo 1.0 已有 `Context.Theme()`、`SetThemes` 与桌面偏好，**不能再写成等上游提供信号**；`ant.Apply` 仍调用 `SetTheme` 锁定主题，现有 Lithe 也仍启动时应用一次。后续需单独接入并验证重建和选择/滚动保留，不能只调 `Apply` 就假定换肤。
 - 系统偏好：`followSystemPreferences` 默认 false；为 true 时根视图 token 在 Compact 后追加 `ant.WithFollowSystem()`，只叠加桌面强调色、高对比度、文字缩放等偏好，不提供亮暗变化通知（不得用它或轮询冒充实时跟随亮暗）；只在启动应用主题时读取，改值需重启。默认 false 保持 Ant 品牌主色；显式开启后桌面强调色会替换 Accent。
 - `ant.Sub(theme)` 用于局部主题（如设置页里的亮/暗预览），不用于主界面。
 

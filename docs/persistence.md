@@ -45,7 +45,7 @@
 | `openRepos` | []string | `[]` | SourceTree parity 页签恢复：经过清理/去重（`filepath.Clean` 后比较）的仓库根，按保存顺序最多 20 条；空时旧配置仍可用 `lastRepo` 单页签恢复。启动时逐个预检，失效路径跳过提示并移除，不能打开的不阻塞其余页签。修改/关闭页签即时写配置。 |
 | `historyShowRemote` | bool | `true` | History 的“显示远程分支”开关持久化；缺失的旧配置取默认 true；请求 query 数据见交互 §5.1。 |
 | `historyOrder` | string | `"date"` | `date`（日期排序）/ `ancestor`（祖先排序）；非法值回默认。历史作者过滤与滚动位置不持久化。 |
-| `theme` | string | `"system"` | `system` / `light` / `dark`。M1 在启动时按该值应用一次：`system` 读取当时的系统亮暗，`light`/`dark` 为固定值；运行中不跟随系统变化、不轮询，修改后需重启生效。手动切换界面在 M2 提供，M1 修改需编辑配置。实时跟随系统亮暗依赖 MyGo 上游提供外观变化信号，移到 M2。 |
+| `theme` | string | `"system"` | `system` / `light` / `dark`。当前在启动时按该值应用一次：`system` 读取当时的系统亮暗，`light`/`dark` 为固定值；运行中不跟随系统变化、不轮询，修改后需重启生效。实时跟随系统亮暗是 M2 尚未接入的功能；MyGo 已提供相关能力，不能写成等上游信号。 |
 | `followSystemPreferences` | bool | `false` | 开启后启动应用主题时调用 `ant.WithFollowSystem()`，叠加桌面强调色、高对比度与文字缩放；不提供系统亮暗实时跟随，改后需重启 Lithe。缺失/类型错误取默认 false。 |
 | `diffLayout` | string | `"split"` | `split` 并排 / `unified` 统一；用户切换后立即记录 |
 | `sidebarWidth` | float64 | `260` | DIP，夹取到 `[180, 480]` |

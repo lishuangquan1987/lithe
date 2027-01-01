@@ -52,7 +52,7 @@
 10. **昂贵视图惰性化**：DiffView 只在有选中文件时创建；提交详情只加载选中项；并排/统一切换通过 `DynamicOn` 重挂载。
 11. **避免大范围 `Dynamic`**：`ui.Dynamic` 内的所有信号变化都会重建整块；仅对确实需要整体替换的小块使用 `DynamicOn(key)`，其余用绑定、`Show`、`For`。
 12. **样式用属性与状态**：hover/pressed 用 ant/MyGo 的内置状态样式，不要用 hover 信号触发整行重建。
-13. **统一用 ant 控件与 Token**：通用控件一律用 mygo-antdesign v2；M1 只在启动时解析主题并 `ant.Apply` 一次（不做运行中切换、不轮询；`system` 读取启动时系统亮暗，切换需重启）；M2 的主题/密度切换（待 MyGo 上游提供外观信号）属于低频事件，走“`ui.Watch` 监听主题信号 → `ant.Apply` → 主题修订号自增 → `ui.DynamicOn` 重建根视图”的一次性流程；列表用 `ant.List`（底层 `ui.List` 虚拟化）并固定 `RowHeight`，提交图等自绘区域只读 Token 颜色。
+13. **统一用 ant 控件与 Token**：通用控件一律用 mygo-antdesign v2；当前启动时解析主题并 `ant.Apply` 一次，不做运行中切换、不轮询；`system` 读取启动时系统亮暗，切换需重启。MyGo 1.0 已有外观能力，主题/密度切换仍是 M2 待接入项；若以后实现，只在低频主题变化时重算 ant 度量/派生色并按需重建，不将重建放进滚动、缩放或每次输入，列表继续虚拟化。不得把已有框架信号写成上游缺少 API。
 14. **操作必有即时反馈与可见等待**：点击写操作同一帧进入忙碌态（控件置灰/行内 spinner）；持续 ≥ 150 ms 显示工具栏任务名（网络操作带取消）；首次加载用骨架；已有数据刷新保留旧内容只加轻量 pending；禁止阻塞式进度 Modal 与假百分比。进度提示与可用性规则见[交互规格 §10](interactions.md) 与 §2.1/§2.4。
 
 ## 4. 关键路径设计
@@ -829,7 +829,7 @@ exit0。首次加入该测试后的完整 `go test ./...` 644.872s exit1 仅
 §1 的冷启动到首帧预算为 ≤300 ms（SSD、常规开发机）；§6.2 第一项此前没有
 真机数字。本轮在干净 HEAD `ba805f9` 上做真实进程启动测量，未改生产代码。
 
-- **环境/构建**：Windows 11（NT 10.0.26200）、i7-1360P、Go 1.27.3、
+- **环境/构建**（当次实测环境，非当前依赖）：Windows 11（NT 10.0.26200）、i7-1360P、Go 1.27.3、
   Git 2.52.0.windows.1、MyGo v1.0.0-beta.14。`go tool mygo build` 25.5 s；
   `Lithe.exe` 19,347,456 B，mtime 2026-12-31 02:38:00，`go version -m` 为
   `vcs.revision=ba805f9…`、`vcs.modified=false`。
@@ -893,7 +893,7 @@ exit0。首次加入该测试后的完整 `go test ./...` 644.872s exit1 仅
 本轮在干净 HEAD `ee5e9d25a3d107930916e7250c771293469f7b7c` 上重建，用真实进程、
 真实 10k 仓库和 CUA 窗口级滚轮补这一项，未改生产代码。
 
-- **环境/构建**：Windows 11（NT 10.0.26200）、i7-1360P、Go 1.27.3、Git
+- **环境/构建**（当次实测环境，非当前依赖）：Windows 11（NT 10.0.26200）、i7-1360P、Go 1.27.3、Git
   2.52.0.windows.1、MyGo v1.0.0-beta.14。`go tool mygo build` exit 0；
   `Lithe.exe` 19,348,480 B、mtime 2026-12-31 06:10:55，`go version -m` 为
   `vcs.revision=ee5e9d2…`、`vcs.modified=false`。用

@@ -76,7 +76,7 @@
 - **Git 引擎**：系统 `git` 可执行文件（建议 2.30+）
 - **平台**：Windows 10/11、macOS 12+、Linux（GTK3）
 
-> mygo-antdesign v2 当前接入状态：已与项目固定的 MyGo `v1.0.0-beta.14` 验证可共同编译。其 `v2.0.0` 标签因 `samples/` 下的中文标点文件名无法被 Go 模块拉取，`main` 分支已修复；在下一个可用 tag 发布前，固定 `main` 的伪版本 `v2.0.1-0.20261228133457-27204d15a4ac`。详见[开发指南](docs/development.md#6-ui-组件库mygo-antdesign-v2)。
+> mygo-antdesign v2 当前接入状态：依赖固定为 `v2.0.3`，配套 MyGo `v1.0.0-beta.19`。这是依赖升级，不表示系统亮暗实时跟随或全平台真机验收已完成；详见[开发指南](docs/development.md#6-ui-组件库mygo-antdesign-v2)。
 
 ## 文档
 
