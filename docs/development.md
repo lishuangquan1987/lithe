@@ -123,13 +123,13 @@ go tool mygo vet .
 - **性能相关改动**：附基准或 `Stats()` 计数断言（例如“切换选中不新建行”）。
 - 新 bug 修复先写失败测试再修。
 
-### 5.1 CI（M1 首个 PR 前补齐 workflow）
+### 5.1 CI（已配置）
 
-仓库目前没有 CI 配置；M1 开始提交 PR 前需加 `.github/workflows/ci.yml`，至少包含：
+推送和拉取请求由 [CI 工作流](https://github.com/lishuangquan1987/lithe/blob/m1-everyday-mvp/.github/workflows/ci.yml) 检查：
 
-- Linux：安装 GTK3 开发包，`go test ./...`、`go tool mygo vet .`、`CGO_ENABLED=0 go test ./...`、`go test -race ./...`；
-- macOS / Windows：`go test ./...`（无窗口视图测试不依赖显示服务）；
-- Go 版本从 `go.mod` 读取；`git` 用 runner 自带版本。
+- Ubuntu、macOS、Windows 三个 runner 均运行 `go test ./...` 和 `go tool mygo vet .`（无窗口视图测试不依赖显示服务）；Ubuntu 额外安装 GTK3 开发包。
+- 三个平台还会运行 `CGO_ENABLED=0 go test ./...`；`go test -race ./...` 只在 Ubuntu 运行。
+- Go 版本从 `go.mod` 读取；`git` 用 runner 自带版本。三个平台的任务相互独立，一个平台的完成状态不代表其余平台；以具体提交的 [Actions 运行结果](https://github.com/lishuangquan1987/lithe/actions) 为准。
 
 测试需要真实 `git` 与临时目录，不访问网络（网络类测试用本地裸仓库做远端）。
 
