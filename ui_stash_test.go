@@ -341,3 +341,94 @@ func TestStashDetailDoesNotShowStaleRepoResult(t *testing.T) {
 		t.Fatalf("current repo stash detail lost: %q", tt.Texts())
 	}
 }
+
+func r74StashQueryMeta() Meta {
+	m := shellTestMeta()
+	m.Changes = nil
+	m.Stashes = []Stash{{Index: 0, Selector: "stash@{0}", Hash: strings.Repeat("a", 40), Message: "筛选"}}
+	return m
+}
+
+func TestStashFilePaneShowsMatchingCountAndClearQuery(t *testing.T) {
+	meta := r74StashQueryMeta()
+	row, _ := stashRow(buildSidebarRows(meta))
+	a, _ := newViewTestApp(appTestConfig())
+	a.repoInfo.Set(meta.Repo)
+	a.repoPath.Set(meta.Repo.Root)
+	a.repoGen.Set(1)
+	before := a.repoInfo.Peek()
+	a.hooks.loadMeta = func(context.Context, *gitRunner, RepoInfo) (Meta, error) { return meta, nil }
+	a.hooks.loadHistory = func(_ context.Context, _ *gitRunner, _ RepoInfo, q HistoryQuery, limit, gen int) (LogModel, error) {
+		return LogModel{RepoGen: gen, Query: q, Limit: limit}, nil
+	}
+	a.hooks.loadStashDetail = func(_ context.Context, _ *gitRunner, _ RepoInfo, st Stash) (StashDetail, error) {
+		return StashDetail{Stash: st, Base: strings.Repeat("b", 40), Files: []FileChange{
+			{Status: 'M', Path: "README.md"}, {Status: 'M', Path: "internal/README.txt"}, {Status: 'A', Path: "go.txt"},
+		}}, nil
+	}
+	a.hooks.loadFileDiff = func(_ context.Context, _ *gitRunner, _ RepoInfo, req DiffRequest, _, _ int, _ *diffCache) (FileDiff, error) {
+		return FileDiff{Key: diffKeyFor(req), Kind: DiffText}, nil
+	}
+	a.scheduler.Switch(1)
+	a.scheduler.Complete(1)
+	tt := ui.NewTester(a.view, 1280, 760)
+	t.Cleanup(tt.Close)
+	waitTesterUntil(t, tt, "stash file pane fixture loaded", func() bool { return a.sidebarPick.Peek() != "" })
+	a.setSidebarPick(meta, row)
+	waitTesterUntil(t, tt, "stash file pane loaded", func() bool { return tt.HasText("(3 文件)") && !tt.HasText("没有匹配的文件") })
+	refreshBefore := a.refreshRev.Peek()
+	if err := tt.Focus("搜索文件"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("go")
+	waitTesterUntil(t, tt, "stash file query", func() bool {
+		all := strings.Join(tt.Texts(), " | ")
+		return strings.Contains(all, "go.txt") && strings.Contains(all, "README.md") && !tt.HasText("internal") && !tt.HasText("README.txt")
+	})
+	if !tt.HasText("(1 文件)") {
+		t.Fatalf("partial filter should show only the matching count: %q", tt.Texts())
+	}
+	tt.Type(" missing")
+	waitTesterUntil(t, tt, "stash file empty result", func() bool { return tt.HasText("没有匹配的文件") })
+	if !tt.HasText("(0 文件)") {
+		t.Fatalf("empty stash result should display zero matching files: %q", tt.Texts())
+	}
+	foundClear := false
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == "清除筛选" {
+			foundClear = true
+			break
+		}
+	}
+	if !foundClear {
+		t.Fatal("clear control not present for an empty query result")
+	}
+	tt.Focus("搜索文件")
+	tt.Type("xyz-no-such-file")
+	waitTesterUntil(t, tt, "empty result for nonempty query", func() bool { return tt.HasText("(0 文件)") })
+	if err := tt.Click("清除筛选"); err != nil {
+		t.Fatalf("clear nonempty filtered stash: %v", err)
+	}
+	waitTesterUntil(t, tt, "cleared stash query", func() bool {
+		return tt.HasText("(3 文件)") && tt.HasText("go.txt") && !tt.HasText("没有匹配的文件")
+	})
+	for i := 0; i < len("go missing xyz-no-such-file"); i++ {
+		tt.Key(0, ui.KeyBackspace)
+	}
+	waitTesterUntil(t, tt, "stash file query cleared", func() bool {
+		all := strings.Join(tt.Texts(), " | ")
+		return strings.Contains(all, "README.md") && strings.Contains(all, "go.txt") && strings.Contains(all, "internal") && !tt.HasText("没有匹配的文件")
+	})
+	if !tt.HasText("(3 文件)") {
+		t.Fatalf("cleared stash search did not restore the file count: %q", tt.Texts())
+	}
+	if a.selectedDetFile.Peek() != "README.md" || a.repoInfo.Peek() != before || a.refreshRev.Peek() != refreshBefore || a.busyCount.Peek() != 0 {
+		t.Fatalf("filtering changed selection or repository work: selected=%q repo=%v refresh=%d busy=%d", a.selectedDetFile.Peek(), a.repoInfo.Peek(), a.refreshRev.Peek(), a.busyCount.Peek())
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked reads while filtering stash files: %v", u)
+	}
+	if effects := tt.StaticEffects(); len(effects) > 0 {
+		t.Fatalf("static effects while filtering stash files: %v", effects)
+	}
+}

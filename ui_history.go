@@ -903,11 +903,14 @@ func (a *app) historyFilesPane(files func() []FileChange, sel *ui.Signal[string]
 	rows := ui.NewMemoFunc(func() []workRow {
 		return historyFileRows(files(), fc.Query.Get(), fc.Order.Get(), fc.Mode.Get(), fc.Collapsed.Get())
 	}, slices.Equal)
+	visibleFiles := ui.NewMemoFunc(func() int {
+		return len(filterChanges(historyFileChanges(files()), "", fc.Query.Get()))
+	}, func(old, next int) bool { return old == next })
 	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.Gap(4)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Shrink(0), s.Gap(3)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Shrink(0)).Children(func() {
 				ui.Text("变更文件").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(t.Text), s.Shrink(0))
-				ui.Text(func() string { return fmt.Sprintf("(%d 文件)", len(files())) }).
+				ui.Text(func() string { return fmt.Sprintf("(%d 文件)", visibleFiles.Get()) }).
 					Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Shrink(0))
 				ui.Box().Style(s.Grow(1)).Children(func() {})
 				search := ui.TextInput(fc.Query)
