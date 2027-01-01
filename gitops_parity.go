@@ -300,6 +300,31 @@ func (s *gitService) CreateBranchEx(ctx context.Context, rr RepoInfo, name, star
 	})
 }
 
+// RenameBranch renames only the local ref selected by oldName. Keep the
+// written names intact so whitespace or NUL cannot address another branch.
+func (s *gitService) RenameBranch(ctx context.Context, rr RepoInfo, oldName, newName string) error {
+	oldName, err := checkedBranchRenameName(oldName)
+	if err != nil {
+		return err
+	}
+	newName, err = checkedBranchRenameName(newName)
+	if err != nil {
+		return err
+	}
+	return s.writes.Do(ctx, "rename-branch", func(ctx context.Context) error {
+		return s.g.localWrite(ctx, rr.Root, "rename-branch", nil, "branch", "-m", "--", oldName, newName)
+	})
+}
+
+func checkedBranchRenameName(name string) (string, error) {
+	// checkedBranchName trims surrounding whitespace; check the original first
+	// so that "main " is an error, not a rename of main.
+	if strings.TrimSpace(name) != name {
+		return "", &GitError{Kind: ErrGit, Op: "rename-branch", ExitCode: -1, Stderr: "分支名称包含首尾空白"}
+	}
+	return checkedBranchName("rename-branch", name)
+}
+
 func (s *gitService) DeleteRemoteBranch(ctx context.Context, rr RepoInfo, remote, branch string) error {
 	remote, err := checkedRemoteArg("delete-remote-branch", remote)
 	if err != nil {
