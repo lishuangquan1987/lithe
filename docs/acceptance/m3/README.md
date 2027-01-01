@@ -76,3 +76,24 @@ History 日志，选中 `model.bin` 的提交差异；假 `loadFileDiff` 返回�
 覆盖。该开关只叠加系统强调色/高对比度/文字缩放，不跟随亮暗，保存后需重启生效；减少动态效果验证、
 无障碍审查等其余 M3 项仍未完成。生成器用后已删，不进入默认集合；旧
 `docs/acceptance/m1`、`parity` 图保持历史原样，没有重跑真机。
+
+## 2027-01-01 子模块状态只读展示（第51轮）
+
+`submodule-status-light.png`、`submodule-status-dark.png`（1080×700，54184 / 54995B）
+是 MyGo `ui.NewTester` **进程内渲染**，**不是真机截图/CUA**。临时 env-gated 生成器用
+screenshot 外壳 fixture 的 `Meta.Submodules` 注入 `vendor/lib`（已同步）、
+`vendor/uninitialized`（未初始化）、`vendor/modified`（提交不一致），提交 OID 为示意
+`a…`/`b…`/`c…`（仅测试夹具，界面不显示 OID）；折叠分支/标签/远程/贮藏分组，让
+“子模块”段在首屏可见。
+
+人工查看两图：sidebar 底部“子模块”分组显示三条只读行 `路径 · 状态`，浅/深色均单行
+清晰、无“更新/初始化”按钮。**只是只读状态展示的视觉证据**；四类状态解析与畸形拒绝由
+`TestParseSubmoduleStatus` 覆盖（包括路径以 ` (copy)` 结尾、冲突全零 OID 占位）；
+`TestParseSubmodulePaths` 覆盖 `.gitmodules` 的 NUL 记录与 `submodule.*.path` 筛选，
+`TestReadSubmodulesSkipsGitWithoutGitmodules`（用不存在的 git 可执行文件）证明无
+`.gitmodules` 不启子进程；真实 Git 顶层 clean→deinit 且带括号路径的读取由
+`TestLoadMetaReadsSubmodules` 覆盖；sidebar 行/过滤/点击、右键不改变
+`sidebarPick` 或 History 引用由 `TestSubmoduleSidebarRowsAndFilter`、`TestSidebarView`
+覆盖（允许默认文本复制菜单，不允许应用自定义菜单项）。本轮**未实现子模块更新**，
+不勾整条 M3 子模块项；Tester 进程内渲染，无真机；旧 `docs/acceptance/m1`、`parity` 图
+保持原样；生成器用后已删，不进入默认集合。

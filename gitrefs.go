@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -309,14 +311,19 @@ func loadMeta(ctx context.Context, g *gitRunner, rr RepoInfo) (Meta, error) {
 	if err != nil {
 		return Meta{}, err
 	}
+	submodules, err := readSubmodules(runCtx, g, rr)
+	if err != nil {
+		return Meta{}, err
+	}
 	return Meta{
-		Repo:    rr,
-		Branch:  branch,
-		Refs:    refs,
-		Remotes: parseRemotes(remoteOut),
-		Stashes: stashes,
-		Changes: snap.Changes,
-		Ops:     ops,
+		Repo:       rr,
+		Branch:     branch,
+		Refs:       refs,
+		Remotes:    parseRemotes(remoteOut),
+		Stashes:    stashes,
+		Submodules: submodules,
+		Changes:    snap.Changes,
+		Ops:        ops,
 	}, nil
 }
 
@@ -351,6 +358,111 @@ func parseRemotes(data []byte) []string {
 	}
 	sort.Strings(remotes)
 	return remotes
+}
+
+func parseSubmodulePaths(data []byte) ([]string, error) {
+	if len(data) == 0 {
+		return nil, nil
+	}
+	if data[len(data)-1] != 0 {
+		return nil, fmt.Errorf("submodule paths: missing trailing NUL")
+	}
+	var paths []string
+	for _, record := range bytes.Split(data, []byte{0}) {
+		if len(record) == 0 {
+			continue
+		}
+		key, value, ok := bytes.Cut(record, []byte("\n"))
+		name := string(key)
+		if !strings.HasPrefix(name, "submodule.") || !strings.HasSuffix(name, ".path") {
+			continue
+		}
+		if !ok || len(value) == 0 {
+			return nil, fmt.Errorf("submodule paths: %s has no path", name)
+		}
+		paths = append(paths, string(value))
+	}
+	sort.Strings(paths)
+	return paths, nil
+}
+
+func submodulePathFromStatus(rest string, knownPaths []string) (string, bool) {
+	for _, path := range knownPaths {
+		if rest == path {
+			return path, true
+		}
+	}
+	best := ""
+	for _, path := range knownPaths {
+		if len(path) > len(best) && strings.HasPrefix(rest, path+" (") && strings.HasSuffix(rest, ")") {
+			best = path
+		}
+	}
+	if best == "" {
+		return "", false
+	}
+	return best, true
+}
+
+func parseSubmoduleStatus(data []byte, knownPaths []string) ([]Submodule, error) {
+	text := strings.TrimSuffix(string(data), "\n")
+	if text == "" {
+		return nil, nil
+	}
+	lines := strings.Split(text, "\n")
+	out := make([]Submodule, 0, len(lines))
+	for i, line := range lines {
+		line = strings.TrimSuffix(line, "\r")
+		if line == "" {
+			return nil, fmt.Errorf("submodule status: line %d is empty", i+1)
+		}
+		var state SubmoduleState
+		switch line[0] {
+		case ' ':
+			state = SubmoduleClean
+		case '+':
+			state = SubmoduleMismatch
+		case '-':
+			state = SubmoduleUninitialized
+		case 'U':
+			state = SubmoduleConflict
+		default:
+			return nil, fmt.Errorf("submodule status: line %d has unknown prefix %q", i+1, line[:1])
+		}
+		commit, rest, ok := strings.Cut(line[1:], " ")
+		if !ok || (len(commit) != 40 && len(commit) != 64) || !isHex(commit) {
+			return nil, fmt.Errorf("submodule status: line %d has invalid commit %q", i+1, commit)
+		}
+		path, ok := submodulePathFromStatus(rest, knownPaths)
+		if !ok {
+			return nil, fmt.Errorf("submodule status: line %d path %q is not in .gitmodules", i+1, rest)
+		}
+		out = append(out, Submodule{Path: path, Commit: commit, State: state})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
+}
+
+func readSubmodules(ctx context.Context, g *gitRunner, rr RepoInfo) ([]Submodule, error) {
+	if _, err := os.Stat(filepath.Join(rr.Root, ".gitmodules")); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("readSubmodules: %w", err)
+	}
+	pathData, err := g.read(ctx, rr.Root, "submodule paths", maxStructuredOut, "config", "-f", ".gitmodules", "--null", "--list")
+	if err != nil {
+		return nil, err
+	}
+	paths, err := parseSubmodulePaths(pathData)
+	if err != nil {
+		return nil, err
+	}
+	data, err := g.read(ctx, rr.Root, "submodule status", maxStructuredOut, "submodule", "status", "--")
+	if err != nil {
+		return nil, err
+	}
+	return parseSubmoduleStatus(data, paths)
 }
 
 var errAuthorIdentityUnconfigured = errors.New("author identity is not configured")

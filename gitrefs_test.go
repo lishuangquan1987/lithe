@@ -545,3 +545,131 @@ func TestLoadMetaMissingGitFailsConcurrently(t *testing.T) {
 		t.Fatalf("missing git loadMeta error = %#v (kind=%v ok=%v), want ErrGitMissing", err, kind, ok)
 	}
 }
+
+func TestParseSubmoduleStatus(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	zero40 := strings.Repeat("0", 40)
+	zero64 := strings.Repeat("0", 64)
+	known := []string{
+		"vendor/changed", "vendor/conflict", "vendor/conflict (copy)",
+		"vendor/lib", "vendor/lib (copy)", "vendor/my lib", "vendor/uninitialized",
+	}
+	data := " " + sha + " vendor/lib (heads/main)\n" +
+		"+" + sha + " vendor/changed\n" +
+		"-" + sha + " vendor/uninitialized\r\n" +
+		"U" + zero40 + " vendor/conflict (v1.0)\n" +
+		"-" + sha + " vendor/my lib\n" +
+		"-" + sha + " vendor/lib (copy)\n" +
+		"U" + zero64 + " vendor/conflict (copy)\n"
+	got, err := parseSubmoduleStatus([]byte(data), known)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Submodule{
+		{Path: "vendor/changed", Commit: sha, State: SubmoduleMismatch},
+		{Path: "vendor/conflict", Commit: zero40, State: SubmoduleConflict},
+		{Path: "vendor/conflict (copy)", Commit: zero64, State: SubmoduleConflict},
+		{Path: "vendor/lib", Commit: sha, State: SubmoduleClean},
+		{Path: "vendor/lib (copy)", Commit: sha, State: SubmoduleUninitialized},
+		{Path: "vendor/my lib", Commit: sha, State: SubmoduleUninitialized},
+		{Path: "vendor/uninitialized", Commit: sha, State: SubmoduleUninitialized},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("parseSubmoduleStatus = %+v, want %+v", got, want)
+	}
+	if empty, err := parseSubmoduleStatus(nil, known); err != nil || len(empty) != 0 {
+		t.Fatalf("empty status = %v, %v", empty, err)
+	}
+	for name, bad := range map[string]string{
+		"bad prefix":                "? " + sha + " vendor/lib\n",
+		"short oid":                 " " + sha[:39] + " vendor/lib\n",
+		"non hex oid":               " " + strings.Repeat("g", 40) + " vendor/lib\n",
+		"no path":                   " " + sha + " \n",
+		"extra blank":               " " + sha + " vendor/lib\n\n",
+		"missing space":             " " + sha + "vendor/lib\n",
+		"path not in gitmodules":    " " + sha + " vendor/not-listed\n",
+		"known prefix not in paths": " " + sha + " vendor/lib2 (heads/main)\n",
+	} {
+		if got, err := parseSubmoduleStatus([]byte(bad), known); err == nil {
+			t.Errorf("%s: accepted %+v", name, got)
+		}
+	}
+}
+
+func TestParseSubmodulePaths(t *testing.T) {
+	data := []byte("submodule.vendor/my lib.path\nvendor/my lib\x00" +
+		"submodule.vendor/lib (copy).path\nvendor/lib (copy)\x00" +
+		"submodule.foo.url\nhttps://example.invalid/x\x00other.path\nignored\x00" +
+		"submodule.vendor/my lib.active\x00submodule.vendor/my lib.fetchRecurseSubmodules\x00")
+	got, err := parseSubmodulePaths(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"vendor/lib (copy)", "vendor/my lib"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("parseSubmodulePaths = %q, want %q", got, want)
+	}
+	if got, err := parseSubmodulePaths(nil); err != nil || len(got) != 0 {
+		t.Fatalf("empty paths = %v, %v", got, err)
+	}
+	for name, bad := range map[string]string{
+		"no terminator":     "submodule.foo.path\nunterminated",
+		"no value":          "submodule.foo.path\n\x00",
+		"path has no value": "submodule.foo.path\x00",
+	} {
+		if got, err := parseSubmodulePaths([]byte(bad)); err == nil {
+			t.Errorf("%s: accepted %q", name, got)
+		}
+	}
+}
+
+func TestReadSubmodulesSkipsGitWithoutGitmodules(t *testing.T) {
+	g := newGitRunner()
+	g.exe = filepath.Join(t.TempDir(), "no-such-git-executable")
+	got, err := readSubmodules(context.Background(), g, RepoInfo{Root: t.TempDir()})
+	if err != nil || len(got) != 0 {
+		t.Fatalf("readSubmodules without .gitmodules = %v, %v; want no git call", got, err)
+	}
+}
+
+func TestLoadMetaReadsSubmodules(t *testing.T) {
+	ctx := context.Background()
+	g := newGitRunner()
+	root := newTestRepo(t)
+	child := newTestRepo(t)
+	const subPath = "vendor/my lib (copy)"
+	testGit(t, root, "-c", "protocol.file.allow=always", "submodule", "add", child, subPath)
+	testGit(t, root, "commit", "-qm", "add submodule")
+	rr, err := openRepo(ctx, g, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCommit := strings.TrimSpace(testGit(t, root, "rev-parse", ":"+subPath))
+	got, err := loadMeta(ctx, g, rr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Submodules) != 1 || got.Submodules[0] != (Submodule{
+		Path: subPath, Commit: wantCommit, State: SubmoduleClean,
+	}) {
+		t.Fatalf("clean submodules = %+v, want %s @ %s clean", got.Submodules, subPath, wantCommit)
+	}
+	testGit(t, root, "submodule", "deinit", "-f", "--", subPath)
+	gmPath := filepath.Join(root, ".gitmodules")
+	gm, err := os.ReadFile(gmPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gmPath, append(gm, "\tactive\n"...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err = loadMeta(ctx, g, rr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Submodules) != 1 || got.Submodules[0] != (Submodule{
+		Path: subPath, Commit: wantCommit, State: SubmoduleUninitialized,
+	}) {
+		t.Fatalf("deinitialized submodules = %+v, want %s @ %s uninitialized", got.Submodules, subPath, wantCommit)
+	}
+}

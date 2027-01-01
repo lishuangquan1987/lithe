@@ -127,7 +127,7 @@ import "github.com/lishuangquan1987/mygo-antdesign/v2/ant"
 
 | 加载器 | key | 内容 |
 |---|---|---|
-| `loadMeta` | `{repoGen, rev}` | 在后台一次完成：当前分支/HEAD、ahead-behind、全部引用、远程名称（`git remote` → `Meta.Remotes`）、stash 列表、`git status --porcelain=v2 -z` 解析出的变更、进行中操作状态。结果为一个不可变 `Meta` 快照（字段见[数据模型 §3](data-model.md#3-工作区状态)）。 |
+| `loadMeta` | `{repoGen, rev}` | 在后台一次完成：当前分支/HEAD、ahead-behind、全部引用、远程名称（`git remote` → `Meta.Remotes`）、stash 列表、`git status --porcelain=v2 -z` 解析出的变更、进行中操作状态；有 `.gitmodules` 时在四个并发读取完成后顺序读取它得到已知子模块路径，再读顶层 `git submodule status --` → `Meta.Submodules`（只读状态，见 §5.2）。结果为一个不可变 `Meta` 快照（字段见[数据模型 §3](data-model.md#3-工作区状态)）。 |
 | `loadHistory` | `{repoGen, query, limit, rev}` | `HistoryQuery` 选择所有分支/当前分支/显式引用、显示远程分支、日期/祖先排序；`git log` 取最近 `limit` 条（首屏 400，触底 +400），解析后布局为 `LogModel{Query, Commits, HasMore, MaxLanes}`；作者过滤在已加载行上字面过滤，不触发 git。`loadLog` 仅保留为旧 ref 查询的兼容包装。`HasHead=false` 不发起请求；空仓库/分离 HEAD 的当前引用按默认空态或 HEAD 处理，不拿旧日志填新仓库。 |
 | `loadCommitDetail` | `{repoGen, hash}` | 提交的变更文件列表（`git diff --name-status -z -M` 对第一父提交或根提交）与签名状态（有界 `git cat-file commit` 头扫描；有签名头时才 `git log -1 --format=%G?...`）。提交对象不可变，无需随 `rev` 刷新；签名结论按加载时本机 Git 配置，不缓存。只在选中详情时读取，不进入启动或日志列表路径。 |
 | `loadDiffPatch` | `{repoGen, rev, 差异请求}` | 文本 unified diff（禁 `--no-ext-diff --no-textconv`，参数与 2 MiB 限额），返回 `DiffPatch`；hunk 指纹用于 `ApplyHunk`，不能按可变 index 应用 stale 补丁（交互 §4.2）。 |
@@ -240,6 +240,7 @@ amend           *ui.Signal[bool]          // 修订上次提交
 | 引用 | `git for-each-ref --format=%(refname)%1f%(objectname:short)%1f%(upstream:short)%1f%(upstream:track)%1f%(HEAD)%1f%(committerdate:unix)` | `refs/heads/*` 本地、`refs/remotes/*` 远程（跳过 `*/HEAD` 符号引用）、`refs/tags/*` 标签；`%(HEAD)` 为 `*` 的是当前分支；`track` 解析 ahead/behind |
 | 远程名称 | `git remote` | 每行一个远程名称，按字节序排序为 `Meta.Remotes`；不从 `refs/remotes/*` 推断远程配置（刚添加远程、尚未 Fetch 时没有远程跟踪引用）；`Refs` 仍是展示用跟踪引用 |
 | Stash | `git stash list --format=%H%x1f%gd%x1f%gs%x1f%ci` | 字段：完整哈希、`stash@{n}`、说明、时间（模型见数据模型 §4） |
+| 子模块状态 | 有 `.gitmodules`：先 `git config -f .gitmodules --null --list` 取 `submodule.*.path`，再 `git submodule status --`（仅顶层） | 先 `os.Stat` 查 `.gitmodules`，缺失则不启进程、`Meta.Submodules` 为空；NUL 记录的已知路径只用于消歧可选尾部 ` (describe)`（仅取 `submodule.*.path`；`active` 等无值布尔项忽略；先精确匹配，或已知路径后跟 ` (` 且整串以 `)` 结尾才剥离，路径自身以 ` (copy)` 结尾保留）。行首 `' '/+/-/U` → Clean/Mismatch/Uninitialized/Conflict，余为 40/64 hex OID+空格+路径；畸形/未知路径令 `loadMeta` 失败；结果按 Path 排序。`U` 的全零 OID 是占位，不是真实提交。只读，不执行 update/init（数据模型 §3）。 |
 | HEAD 提交信息 | `git log -1 --format=%B HEAD` | 勾选“修订上次提交”时后台读取，用于填入提交框（见交互规格 §4.3）；只读 10 s 超时 |
 | 提交日志 | `git log --topo-order -n <limit> --decorate=full --no-show-signature -z --format=%H%x00%h%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%D%x00%s%x00%b <ref> --` | 用 `-z` 的 NUL 分字段，每条提交固定 12 个字段（Hash/ShortHash/Parents/作者三字段/提交者三字段/`%D`/`%s`/`%b`）；按 NUL 切分并去掉末尾空分片后，长度须为 12 的倍数。Subject/Body 原样放最后，不 Trim、不推导，提交消息中的 `\x1e`/`\x1f` 不当作记录分隔，解析异常显式报错。`--decorate=full` 使 `%D` 输出 `refs/...` 完整引用，按 `refs/heads/`、`refs/remotes/`、`refs/tags/` 前缀判类型（不能按“含 `/` 即远程分支”猜）；`tag: refs/tags/<name>` 取标签名，显示名去掉前缀。`--no-show-signature` 防止用户配置 `log.showSignature=true` 时额外的验签说明混入 12 字段记录。 |
 | 提交变更文件 | 有父：`git diff --name-status -z -M <parent1> <hash>`；根提交：`git diff-tree --root --no-commit-id -r -z --name-status -M <hash>` | 合并提交按第一父提交展示 |
@@ -247,7 +248,7 @@ amend           *ui.Signal[bool]          // 修订上次提交
 | 对象文本 | `git show <rev>:<path>`（不存在视为空文本） | 只取普通文件；符号链接/子模块（mode 160000）标记为特殊条目，不按文本解析 |
 | 文本文件直读 | 工作区文件直接 `os.ReadFile` | 仅用于“未暂存/未跟踪”的新侧；先读 `os.Stat` 判断大小上限 |
 
-只读操作之间可以并发（不同的 `git` 进程互不共享内存），但全局同时最多 4 个只读 `git` 子进程（信号量）。`loadMeta` 在同一个 fetch 内并发执行互不依赖的四条只读命令（`status`、`for-each-ref`、`stash list`、`remote`）；正常分支的 `Branch.ShortOID` 复用同批 `for-each-ref` 当前分支的短 OID（须与该次 `status` 的完整 OID 前缀一致），仅分离 HEAD/不一致/缺失时再回退 `rev-parse --short HEAD`，因此正常分支仍需 4 条进程、分离 HEAD 5 条，仍是个位数。写操作最多 1 个。
+只读操作之间可以并发（不同的 `git` 进程互不共享内存），但全局同时最多 4 个只读 `git` 子进程（信号量）。`loadMeta` 在同一个 fetch 内并发执行互不依赖的四条只读命令（`status`、`for-each-ref`、`stash list`、`remote`）；正常分支的 `Branch.ShortOID` 复用同批 `for-each-ref` 当前分支的短 OID（须与该次 `status` 的完整 OID 前缀一致），仅分离 HEAD/不一致/缺失时再回退 `rev-parse --short HEAD`，因此无 `.gitmodules` 时正常分支仍需 4 条进程、分离 HEAD 5 条，仍是个位数。写操作最多 1 个。若根目录有 `.gitmodules`，`loadMeta` 在上述四条完成后顺序执行两条只读命令：`git config -f .gitmodules --null --list` 取已知路径，再 `git submodule status --`（仅顶层；不执行 update/init）；无 `.gitmodules` 用 `os.Stat` 早退不启进程。
 
 ### 5.3 porcelain v2 `-z` 解析模型
 
@@ -348,7 +349,7 @@ amend           *ui.Signal[bool]          // 修订上次提交
 
 **并发**：
 
-- 只读子进程全局最多 **4** 个（带缓冲 channel 信号量）；`loadMeta` 一次 fetch 内并发四条独立只读命令（占用 4 个槽），正常分支复用 `for-each-ref` 的当前分支短 OID，仅必要时回退 `rev-parse --short HEAD`（该回退会再等一个槽释放）。
+- 只读子进程全局最多 **4** 个（带缓冲 channel 信号量）；`loadMeta` 一次 fetch 内并发四条独立只读命令（占用 4 个槽），正常分支复用 `for-each-ref` 的当前分支短 OID，仅必要时回退 `rev-parse --short HEAD`（该回退会再等一个槽释放）。有 `.gitmodules` 时在这四条全部返回后再顺序执行 `git config -f .gitmodules --null --list` 与顶层 `git submodule status --` 两条命令；无 `.gitmodules` 用 `os.Stat` 早退不启进程。
 - 写操作全局最多 **1** 个（FIFO 队列）；写执行期间仍允许只读并发（只读带 `GIT_OPTIONAL_LOCKS=0`，不争锁）。
 - 克隆/初始化不占仓库写队列（此时通常未打开仓库），但也受 4 进程上限约束。
 

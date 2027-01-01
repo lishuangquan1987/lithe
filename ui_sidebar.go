@@ -21,6 +21,7 @@ const (
 	sideRemoteBranch
 	sideTag
 	sideStash
+	sideSubmodule
 )
 
 type sidebarRow struct {
@@ -32,14 +33,15 @@ type sidebarRow struct {
 	Badge           int
 	Current         bool
 	Stash           Stash
+	Submodule       Submodule
 }
 
 // buildSidebarRows turns one immutable snapshot into the flat row model of the
 // sidebar. WORKSPACE always comes first (file status, History, Search), then
 // branches (grouped by their first path segment), tags, remotes grouped by
-// remote name, and finally stashes.
+// remote name, stashes, then read-only submodule status rows.
 func buildSidebarRows(m Meta) []sidebarRow {
-	rows := make([]sidebarRow, 0, 3+len(m.Refs)*2+len(m.Stashes))
+	rows := make([]sidebarRow, 0, 3+len(m.Refs)*2+len(m.Stashes)+len(m.Submodules))
 	rows = append(rows,
 		sidebarRow{Key: "working", Label: "文件状态", Kind: sideWorkspace, Section: "workspace", Badge: len(m.Changes)},
 		sidebarRow{Key: "history", Label: "History", Kind: sideWorkspace, Section: "workspace"},
@@ -139,7 +141,28 @@ func buildSidebarRows(m Meta) []sidebarRow {
 			Kind: sideStash, Section: "stash", Stash: stash,
 		})
 	}
+	for _, sub := range m.Submodules {
+		rows = append(rows, sidebarRow{
+			Key: "sm:" + sub.Path, Label: submoduleRowLabel(sub), Ref: sub.Path,
+			Kind: sideSubmodule, Section: "submodule", Submodule: sub,
+		})
+	}
 	return rows
+}
+
+func submoduleRowLabel(sub Submodule) string {
+	state := "未知"
+	switch sub.State {
+	case SubmoduleClean:
+		state = "已同步"
+	case SubmoduleMismatch:
+		state = "提交不一致"
+	case SubmoduleUninitialized:
+		state = "未初始化"
+	case SubmoduleConflict:
+		state = "合并冲突"
+	}
+	return sub.Path + " · " + state
 }
 
 func remoteBranchParts(ref Ref, remotes []string) (remote, branch string) {
@@ -189,6 +212,12 @@ func filterSidebarReferences(m Meta, filter string) Meta {
 	for _, stash := range m.Stashes {
 		if strings.Contains(strings.ToLower(stash.Message+" "+stash.Selector), needle) {
 			out.Stashes = append(out.Stashes, stash)
+		}
+	}
+	out.Submodules = nil
+	for _, sub := range m.Submodules {
+		if strings.Contains(strings.ToLower(sub.Path), needle) {
+			out.Submodules = append(out.Submodules, sub)
 		}
 	}
 	return out
@@ -434,6 +463,9 @@ func (a *app) sidebarView(meta *ui.Async[Meta], pick *ui.Memo[string]) {
 				sec := sec
 				a.sidebarSection(meta, pick, sec.title, sec.id, sec.section, sec.empty)
 			}
+			ui.Show(func() bool { return len(meta.Get().Submodules) > 0 }, func() {
+				a.sidebarSection(meta, pick, "子模块", "submodule", "submodule", "没有子模块")
+			})
 		})
 	})
 }
@@ -489,7 +521,7 @@ func (a *app) sidebarRow(meta *ui.Async[Meta], pick *ui.Memo[string], row sideba
 
 	if row.Kind == sideGroup {
 		el.OnClick(func() { a.toggleSidebarGroup(row.Key) })
-	} else {
+	} else if row.Kind != sideSubmodule {
 		el.OnClick(func() { a.setSidebarPick(meta.Peek(), row) })
 	}
 	el.OnPointer(func(ev ui.PointerEvent) {
@@ -497,7 +529,7 @@ func (a *app) sidebarRow(meta *ui.Async[Meta], pick *ui.Memo[string], row sideba
 			return
 		}
 		if ev.Button == 1 {
-			if row.Kind != sideGroup {
+			if row.Kind != sideGroup && row.Kind != sideSubmodule {
 				a.setSidebarPick(meta.Peek(), row)
 			}
 			return
@@ -506,7 +538,7 @@ func (a *app) sidebarRow(meta *ui.Async[Meta], pick *ui.Memo[string], row sideba
 			a.sidebarDoubleClick(meta.Peek(), row)
 		}
 	})
-	if row.Kind != sideWorkspace && row.Kind != sideGroup {
+	if row.Kind != sideWorkspace && row.Kind != sideGroup && row.Kind != sideSubmodule {
 		el.ContextMenu(func(m *ui.Menu) { a.buildSidebarMenu(meta, row, m) })
 	}
 	el.Children(func() {

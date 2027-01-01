@@ -15,13 +15,14 @@ type RepoInfo struct {
 }
 
 type Meta struct {
-	Repo    RepoInfo
-	Branch  BranchInfo
-	Refs    []Ref
-	Remotes []string
-	Stashes []Stash
-	Changes []Change
-	Ops     OpsState
+	Repo       RepoInfo
+	Branch     BranchInfo
+	Refs       []Ref
+	Remotes    []string
+	Stashes    []Stash
+	Submodules []Submodule
+	Changes    []Change
+	Ops        OpsState
 }
 
 type BranchInfo struct {
@@ -40,6 +41,21 @@ type OpsState struct {
 	Rebase     bool
 	CherryPick bool
 	Revert     bool
+}
+
+type SubmoduleState uint8
+
+const (
+	SubmoduleClean SubmoduleState = iota
+	SubmoduleMismatch
+	SubmoduleUninitialized
+	SubmoduleConflict
+)
+
+type Submodule struct {
+	Path   string
+	Commit string // full hex OID from git; an all-zero OID in conflict state is a placeholder, not a real commit
+	State  SubmoduleState
 }
 
 type ChangeGroup uint8

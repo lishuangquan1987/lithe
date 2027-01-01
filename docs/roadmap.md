@@ -146,9 +146,13 @@
 > `docs/superpowers/plans/2027-01-01-m3-git-lfs-pointer-hint.md`）已实现；**跟随系统
 > 无障碍偏好**（设置页 opt-in `followSystemPreferences` 默认 false，启动时通过
 > `ant.WithFollowSystem()` 叠加桌面强调色/高对比度/文字缩放，不跟随亮暗；见
-> `docs/superpowers/plans/2027-01-01-m3-system-accessibility-preferences.md`）已实现。
-> M3 的交互式变基、打包、无障碍审查（含减少动态效果）、本地化等及其余项仍未完成，
-> 不勾选整条 M3。
+> `docs/superpowers/plans/2027-01-01-m3-system-accessibility-preferences.md`）已实现；
+> **子模块状态只读展示**（有 `.gitmodules` 时先从它取已知路径，再读顶层
+> `git submodule status --`，sidebar “子模块”段显示 `路径 · 状态`：已同步/提交不一致/
+> 未初始化/合并冲突；点击不改选中、无更新命令；冲突态全零 OID 是占位；见
+> `docs/superpowers/plans/2027-01-01-m3-submodule-status.md`）已实现，
+> **简单更新仍未实现**。M3 的交互式变基、打包、无障碍审查（含减少动态效果）、本地化
+> 等及其余项仍未完成，不勾选整条 M3。
 
 ---
 

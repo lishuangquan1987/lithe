@@ -44,6 +44,7 @@ type Meta struct {
     Refs    []Ref
     Remotes []string // git remote 名称，按字节序排序
     Stashes []Stash
+    Submodules []Submodule
     Changes []Change // 已按分组与路径排序
     Ops     OpsState // 进行中的合并/变基/拣选/回退
 }
@@ -77,6 +78,30 @@ type OpsState struct {
 | 裸库 / 非仓库 | — | — | — | — | 打开时即以 `ErrNotRepo` 拒绝 |
 
 - `Meta.Remotes` 由 `git remote` 逐行读取，按字节序升序排序；首次 Push 选择 `origin` 或唯一远程时以此为准。不能从 `refs/remotes/*` 推断远程配置：刚 `git remote add`、尚未 Fetch 时没有任何远程跟踪引用。`Refs` 仍只保存展示用的远程跟踪引用。
+
+**Submodules（只读状态）**
+
+```go
+type SubmoduleState uint8
+
+const (
+    SubmoduleClean SubmoduleState = iota
+    SubmoduleMismatch
+    SubmoduleUninitialized
+    SubmoduleConflict
+)
+
+type Submodule struct {
+    Path   string
+    Commit string // git submodule status 报告的 40/64 位 hex OID；冲突态的全零值是占位，不是真实提交
+    State  SubmoduleState
+}
+```
+
+- `Meta.Submodules` 只读顶层子模块。只有工作区根存在 `.gitmodules` 时才启动该流程；不存在用 `os.Stat` 早退返回空，sidebar 不显示“子模块”段。这两个命令在 `loadMeta` 原有四条并发只读读取完成后顺序执行：先 `git config -f .gitmodules --null --list` 解析已知的 `submodule.*.path`（NUL 分隔的 key/value 记录；`active`/`fetchRecurseSubmodules` 等无值布尔项与其它 key 忽略），再 `git submodule status --`（**不带 `--recursive`**，本步不展开嵌套子模块）；没有 update/init 等写操作。
+- 行首状态映射：`' '`→`SubmoduleClean`（已同步）、`'+'`→`SubmoduleMismatch`（提交不一致）、`'-'`→`SubmoduleUninitialized`（未初始化）、`'U'`→`SubmoduleConflict`（合并冲突）。其后是 40/64 位 hex 的提交 OID、空格、路径。可选尾部 ` (describe)` 只用 `.gitmodules` 的已知路径消歧：整串精确等于已知路径，或已知路径后跟 ` (` 并以 `)` 结尾时才剥离；因此路径自身以 ` (copy)` 结尾也不会被误截断，未知路径、畸形行返回错误（`loadMeta` 失败，不静默漏项）。结果按 `Path` 字节序升序。
+- `Commit` 保留完整 OID 供只读模型/后续详情使用；冲突态 `U` 行的全零 OID 是 Git 输出的占位，不是真实提交，不能当实际提交使用。当前 sidebar 只显示“路径 · 状态”，不显示 OID（避免窄侧栏换行）。
+- sidebar 行 key 为 `sm:<Path>`，是只读信息行：不参与 History 引用/`sidebarPick`，点击不改变选中或引用，没有应用自定义的右键动作（作为文本仍可用默认的复制/全选）。引用过滤对子模块按 `Path` 做大小写不敏感子串匹配。
 
 **Change 与分组**
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -394,6 +395,7 @@ func TestStashSummaryTracksNewMetadataAndFallsBackOnDrop(t *testing.T) {
 
 func TestSidebarView(t *testing.T) {
 	meta := sidebarTestMeta()
+	meta.Submodules = []Submodule{{Path: "vendor/lib", Commit: strings.Repeat("a", 40), State: SubmoduleClean}}
 	meta.Repo = fakeRepo("/repo/lithe")
 	a, _ := newViewTestApp(appTestConfig())
 	a.repoInfo.Set(meta.Repo)
@@ -412,7 +414,7 @@ func TestSidebarView(t *testing.T) {
 	if a.sidebarPick.Peek() != "working" {
 		t.Fatalf("default sidebar pick = %q, want working", a.sidebarPick.Peek())
 	}
-	for _, want := range []string{"WORKSPACE", "文件状态", "History", "Search", "main", "feature", "x", "zeta", "origin", "v0.9", "v1", "stash@{0}"} {
+	for _, want := range []string{"WORKSPACE", "文件状态", "History", "Search", "main", "feature", "x", "zeta", "origin", "v0.9", "v1", "stash@{0}", "子模块", "vendor/lib · 已同步"} {
 		if !tt.HasText(want) {
 			t.Errorf("sidebar does not show %q; texts=%q", want, tt.Texts())
 		}
@@ -421,6 +423,50 @@ func TestSidebarView(t *testing.T) {
 		t.Errorf("working badge 2 not shown: %q", tt.Texts())
 	}
 
+	// The submodule row is read-only information and never changes the pick.
+	beforePick := a.sidebarPick.Peek()
+	beforeHistory := a.historyRef.Peek()
+	if err := tt.Click("vendor/lib · 已同步"); err != nil {
+		t.Fatalf("click submodule row: %v", err)
+	}
+	if a.sidebarPick.Peek() != beforePick {
+		t.Fatalf("clicking a submodule row changed pick from %q to %q", beforePick, a.sidebarPick.Peek())
+	}
+	subRow := buildSidebarRows(meta)[sidebarRowsForPick(buildSidebarRows(meta), "sm:vendor/lib")]
+	switch err := tt.RightClick("vendor/lib · 已同步"); {
+	case err == nil:
+		menu := tt.Menu()
+		if len(menu) == 0 {
+			t.Fatalf("RightClick reported a menu but tt.Menu is empty")
+		}
+		for _, item := range menu {
+			switch item {
+			case "Copy", "-", "Select All":
+			default:
+				t.Fatalf("submodule row opened a custom context menu item %q: %q", item, menu)
+			}
+		}
+		tt.CloseMenu()
+	case !strings.Contains(err.Error(), "opens its own menu"):
+		t.Fatalf("right-click submodule row: %v", err)
+	}
+	if a.sidebarPick.Peek() != beforePick || a.historyRef.Peek() != beforeHistory {
+		t.Fatalf("submodule right click changed pick/history: pick=%q ref=%q", a.sidebarPick.Peek(), a.historyRef.Peek())
+	}
+	a.sidebarDoubleClick(meta, subRow)
+	if a.sidebarPick.Peek() != beforePick || a.historyRef.Peek() != beforeHistory {
+		t.Fatalf("submodule double click changed pick/history: pick=%q ref=%q", a.sidebarPick.Peek(), a.historyRef.Peek())
+	}
+	a.sidebarFilter.Set("uninitialized")
+	tt.Frame()
+	if tt.HasText("vendor/lib · 已同步") || !tt.HasText("没有子模块") {
+		t.Fatalf("submodule filter did not reach the empty state: %q", tt.Texts())
+	}
+	a.sidebarFilter.Set("")
+	tt.Frame()
+	if !tt.HasText("vendor/lib · 已同步") {
+		t.Fatalf("clearing the filter did not restore the submodule row: %q", tt.Texts())
+	}
 	// Clicking a branch row selects it and makes it the history source.
 	if err := tt.Click("x"); err != nil {
 		t.Fatalf("click branch: %v", err)
@@ -460,6 +506,9 @@ func TestSidebarFilterAndCollapseAffectOnlyTheTree(t *testing.T) {
 	tt := ui.NewTester(a.view, 1080, 700)
 	t.Cleanup(tt.Close)
 	waitTesterUntil(t, tt, "repository loaded", func() bool { return a.sidebarPick.Peek() != "" })
+	if tt.HasText("子模块") {
+		t.Fatalf("repository without submodules showed the section: %q", tt.Texts())
+	}
 
 	a.sidebarFilter.Set("feat")
 	tt.Frame()
@@ -535,5 +584,51 @@ func TestRemoteSidebarGroupsByRemote(t *testing.T) {
 			(row.Kind == sideGroup) != w.group {
 			t.Fatalf("remote row %d = %+v, want %+v", i, row, w)
 		}
+	}
+}
+
+func TestSubmoduleSidebarRowsAndFilter(t *testing.T) {
+	m := sidebarTestMeta()
+	sha := strings.Repeat("a", 40)
+	m.Submodules = []Submodule{
+		{Path: "vendor/lib", Commit: sha, State: SubmoduleClean},
+		{Path: "vendor/uninitialized", Commit: sha, State: SubmoduleUninitialized},
+	}
+	rows := buildSidebarRows(m)
+	var subRows []sidebarRow
+	for _, row := range rows {
+		if row.Kind == sideSubmodule {
+			subRows = append(subRows, row)
+		}
+	}
+	if len(subRows) != 2 || subRows[0].Submodule.Path != "vendor/lib" ||
+		subRows[1].Submodule.Path != "vendor/uninitialized" {
+		t.Fatalf("submodule rows = %+v", subRows)
+	}
+	if subRows[0].Section != "submodule" || subRows[0].Key != "sm:vendor/lib" ||
+		subRows[0].Ref != "vendor/lib" || subRows[0].Submodule.Commit != sha {
+		t.Fatalf("submodule row identity = %+v", subRows[0])
+	}
+	if subRows[0].Label != "vendor/lib · 已同步" ||
+		subRows[1].Label != "vendor/uninitialized · 未初始化" {
+		t.Fatalf("submodule labels = %q / %q", subRows[0].Label, subRows[1].Label)
+	}
+	for _, row := range subRows {
+		if items := sidebarMenuItems(row, false); len(items) != 0 {
+			t.Fatalf("submodule row has custom menu items: %+v", items)
+		}
+	}
+	for state, want := range map[SubmoduleState]string{
+		SubmoduleClean: "已同步", SubmoduleMismatch: "提交不一致",
+		SubmoduleUninitialized: "未初始化", SubmoduleConflict: "合并冲突",
+	} {
+		got := submoduleRowLabel(Submodule{Path: "lib", Commit: sha, State: state})
+		if got != "lib · "+want {
+			t.Fatalf("submodule label for state %v = %q, want state %q", state, got, want)
+		}
+	}
+	filtered := filterSidebarReferences(m, "uninitial")
+	if len(filtered.Submodules) != 1 || filtered.Submodules[0].Path != "vendor/uninitialized" {
+		t.Fatalf("filtered submodules = %+v", filtered.Submodules)
 	}
 }
