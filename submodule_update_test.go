@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -61,14 +63,17 @@ func TestSubmoduleUpdateChecksOutRecordedCommit(t *testing.T) {
 func TestSubmoduleUpdateKeepsRecordedCommitAndMismatch(t *testing.T) {
 	ctx := context.Background()
 	root, child := newTestRepo(t), newTestRepo(t)
+	opsConfigureGitUser(t, child)
 	writeTestFile(t, child, "next.txt", "new upstream content\n")
 	opsCommitAll(t, child, "new upstream child commit")
 	const subPath = "vendor/reference"
 	testGit(t, root, "-c", "protocol.file.allow=always", "submodule", "add", child, subPath)
 	testGit(t, root, "commit", "-qm", "reference child")
 	recorded := strings.TrimSpace(testGit(t, root, "rev-parse", ":"+subPath))
-	writeTestFile(t, filepath.Join(root, subPath), "next.txt", "moved child content\n")
-	opsCommitAll(t, filepath.Join(root, subPath), "move child past recorded commit")
+	checkout := filepath.Join(root, subPath)
+	opsConfigureGitUser(t, checkout)
+	writeTestFile(t, checkout, "next.txt", "moved child content\n")
+	opsCommitAll(t, checkout, "move child past recorded commit")
 	moved := strings.TrimSpace(testGit(t, filepath.Join(root, subPath), "rev-parse", "HEAD"))
 	if recorded == moved {
 		t.Fatal("fixture did not set child head away from recorded gitlink")
@@ -96,6 +101,46 @@ func TestSubmoduleUpdateKeepsRecordedCommitAndMismatch(t *testing.T) {
 	meta, err = loadMeta(ctx, g, rr)
 	if err != nil || len(meta.Submodules) != 1 || meta.Submodules[0].State != SubmoduleClean || meta.Submodules[0].Commit != recorded {
 		t.Fatalf("after plain update = %+v, %v", meta.Submodules, err)
+	}
+}
+
+func TestSubmoduleUpdateIgnoresInheritedCommitIdentity(t *testing.T) {
+	ctx := context.Background()
+	root, child := newTestRepo(t), newTestRepo(t)
+	opsConfigureGitUser(t, child)
+	writeTestFile(t, child, "next.txt", "child content\n")
+	opsCommitAll(t, child, "child change")
+	const subPath = "vendor/reference"
+	testGit(t, root, "-c", "protocol.file.allow=always", "submodule", "add", child, subPath)
+	testGit(t, root, "commit", "-qm", "reference child")
+	recorded := strings.TrimSpace(testGit(t, root, "rev-parse", ":"+subPath))
+	checkout := filepath.Join(root, subPath)
+	opsConfigureGitUser(t, checkout)
+	writeTestFile(t, checkout, "next.txt", "newer child content\n")
+	opsCommitAll(t, checkout, "move child")
+	moved := strings.TrimSpace(testGit(t, checkout, "rev-parse", "HEAD"))
+	svc := newGitService(newGitRunner())
+	rr := opsRepoAt(t, root)
+	for _, key := range []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"} {
+		t.Setenv(key, "inherited CI identity")
+	}
+	base := exec.Command("git", "-C", checkout, "commit", "--allow-empty", "-m", "ambient identity")
+	base.Env = append(testGitEnv(), "GIT_AUTHOR_NAME=inherited", "GIT_AUTHOR_EMAIL=inherited@example.invalid",
+		"GIT_COMMITTER_NAME=inherited", "GIT_COMMITTER_EMAIL=inherited@example.invalid")
+	if err := base.Run(); err != nil {
+		t.Fatalf("control commit with inherited identity: %v", err)
+	}
+	configPath := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(configPath, []byte("[user]\n\tuseConfigOnly = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", configPath)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	if err := svc.UpdateSubmodule(ctx, rr, subPath); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if head := strings.TrimSpace(testGit(t, checkout, "rev-parse", "HEAD")); head != recorded || moved == recorded {
+		t.Fatalf("update returned %q, recorded %q, moved %q", head, recorded, moved)
 	}
 }
 

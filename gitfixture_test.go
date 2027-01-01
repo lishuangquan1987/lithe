@@ -13,6 +13,7 @@ import (
 func testGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = testGitEnv()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -23,6 +24,7 @@ func testGit(t *testing.T, dir string, args ...string) string {
 func testGitBytes(t *testing.T, dir string, args ...string) []byte {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = testGitEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -30,6 +32,19 @@ func testGitBytes(t *testing.T, dir string, args ...string) []byte {
 		t.Fatalf("git %v: %v\n%s", args, err, stderr.Bytes())
 	}
 	return out
+}
+
+func testGitEnv() []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		switch strings.ToUpper(key) {
+		case "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL":
+			continue
+		}
+		env = append(env, entry)
+	}
+	return env
 }
 
 func newTestRepo(t *testing.T) string {
