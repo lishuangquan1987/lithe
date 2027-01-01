@@ -59,3 +59,20 @@ History 日志，选中 `model.bin` 的提交差异；假 `loadFileDiff` 返回�
 不误报）由 `lfs_pointer_test.go` 的真实 Git 测试覆盖，文本 pointer 保留 diff/hunk 与
 二进制 pointer side 的界面由 `TestDiffViewShowsLFSPointerHint` 覆盖。生成器用后已删，
 不进入默认集合；旧 `docs/acceptance/m1`、`parity` 图保持历史原样，没有重跑真机。
+
+## 2027-01-01 跟随系统无障碍偏好（第50轮）
+
+`system-accessibility-light.png`、`system-accessibility-dark.png`（1080×700，
+71800 / 71153B）是 MyGo `ui.NewTesterWith` **进程内渲染**，**不是真机截图/CUA**。
+临时 env-gated 生成器在未建 Tester 前设 `Theme=light/dark`、
+`FollowSystemPreferences=true`，并以 `TesterOptions{Preferences}` 注入
+`HighContrast=true`、`TextScale=1.25`、`Accent=#7c3aed`；加载外壳后打开设置弹窗。
+
+人工查看两图：设置弹窗“外观”下显示**已勾选**的“跟随系统无障碍偏好”复选框及说明；
+文字比紧凑基线放大、主色为注入的紫色、边框/次要文字对比增强，浅/深底色正确。
+截图只是该开关的视觉证据；默认关闭不跟随、开启后的 Border/FontSize/Accent 变化由
+`TestThemeTokenFollowsSystemPreferences` 覆盖，配置加载/保存与无障碍树 Checked 状态
+由 `TestLoadConfigFollowSystemPreferences`、`TestSettingsDialogSavesAndAppliesConfig`
+覆盖。该开关只叠加系统强调色/高对比度/文字缩放，不跟随亮暗，保存后需重启生效；减少动态效果验证、
+无障碍审查等其余 M3 项仍未完成。生成器用后已删，不进入默认集合；旧
+`docs/acceptance/m1`、`parity` 图保持历史原样，没有重跑真机。

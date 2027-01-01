@@ -41,6 +41,40 @@ func TestLoadConfigValidatesEachField(t *testing.T) {
 	}
 }
 
+func TestLoadConfigFollowSystemPreferences(t *testing.T) {
+	now := time.Date(2027, 1, 1, 8, 0, 0, 0, time.Local)
+	write := func(body string) string {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), "config.json")
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	got, notice := loadConfigAt(write(`{"followSystemPreferences":true}`), now)
+	if notice != configNoticeNone || !got.FollowSystemPreferences {
+		t.Fatalf("load followSystemPreferences: notice=%v value=%v", notice, got.FollowSystemPreferences)
+	}
+	got, _ = loadConfigAt(write(`{"followSystemPreferences":"yes"}`), now)
+	if got.FollowSystemPreferences {
+		t.Fatal("invalid followSystemPreferences was accepted")
+	}
+	got, _ = loadConfigAt(write(`{}`), now)
+	if got.FollowSystemPreferences {
+		t.Fatal("missing followSystemPreferences should default false")
+	}
+	p := filepath.Join(t.TempDir(), "roundtrip.json")
+	cfg := defaultConfig()
+	cfg.FollowSystemPreferences = true
+	if err := saveConfigAtomic(p, cfg); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, notice := loadConfigAt(p, now)
+	if notice != configNoticeNone || !reloaded.FollowSystemPreferences {
+		t.Fatalf("roundtrip followSystemPreferences: notice=%v value=%v", notice, reloaded.FollowSystemPreferences)
+	}
+}
+
 func TestLoadConfigBacksUpCorruptAndNewerFiles(t *testing.T) {
 	now := time.Date(2026, 12, 29, 8, 0, 0, 0, time.Local)
 	for _, tc := range []struct {

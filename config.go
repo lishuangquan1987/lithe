@@ -19,19 +19,20 @@ type WatchConfig struct {
 }
 
 type Config struct {
-	Version              int         `json:"version"`
-	RecentRepos          []string    `json:"recentRepos"`
-	LastRepo             string      `json:"lastRepo"`
-	OpenRepos            []string    `json:"openRepos"`
-	HistoryShowRemote    bool        `json:"historyShowRemote"`
-	HistoryOrder         string      `json:"historyOrder"`
-	Theme                string      `json:"theme"`
-	DiffLayout           string      `json:"diffLayout"`
-	SidebarWidth         float64     `json:"sidebarWidth"`
-	HistorySplit         float64     `json:"historySplit"`
-	WorkcopySplit        float64     `json:"workcopySplit"`
-	RecentCommitMessages []string    `json:"recentCommitMessages"`
-	Watch                WatchConfig `json:"watch"`
+	Version                 int         `json:"version"`
+	RecentRepos             []string    `json:"recentRepos"`
+	LastRepo                string      `json:"lastRepo"`
+	OpenRepos               []string    `json:"openRepos"`
+	HistoryShowRemote       bool        `json:"historyShowRemote"`
+	HistoryOrder            string      `json:"historyOrder"`
+	Theme                   string      `json:"theme"`
+	FollowSystemPreferences bool        `json:"followSystemPreferences"`
+	DiffLayout              string      `json:"diffLayout"`
+	SidebarWidth            float64     `json:"sidebarWidth"`
+	HistorySplit            float64     `json:"historySplit"`
+	WorkcopySplit           float64     `json:"workcopySplit"`
+	RecentCommitMessages    []string    `json:"recentCommitMessages"`
+	Watch                   WatchConfig `json:"watch"`
 }
 
 type configNotice uint8
@@ -242,6 +243,7 @@ func loadConfigAt(path string, now time.Time) (Config, configNotice) {
 	decodeConfigField(fields, "historyShowRemote", &cfg.HistoryShowRemote)
 	decodeConfigField(fields, "historyOrder", &cfg.HistoryOrder)
 	decodeConfigField(fields, "theme", &cfg.Theme)
+	decodeConfigField(fields, "followSystemPreferences", &cfg.FollowSystemPreferences)
 	decodeConfigField(fields, "diffLayout", &cfg.DiffLayout)
 	decodeConfigField(fields, "sidebarWidth", &cfg.SidebarWidth)
 	decodeConfigField(fields, "historySplit", &cfg.HistorySplit)

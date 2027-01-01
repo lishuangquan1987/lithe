@@ -6,7 +6,28 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
+
+func clickScrollingRoleButton(t *testing.T, tt *ui.Tester, name string) {
+	t.Helper()
+	for i := 0; i < 30; i++ {
+		tt.Frame()
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == name && info.Bounds.W > 0 && info.Bounds.H > 0 {
+				tt.ClickAt(ui.Point{
+					X: float32(info.Bounds.X + info.Bounds.W/2),
+					Y: float32(info.Bounds.Y + info.Bounds.H/2),
+				})
+				tt.Frame()
+				return
+			}
+		}
+		tt.Scroll(ui.Point{X: 480, Y: 350}, 0, 160)
+	}
+	t.Fatalf("no visible button named %q after scrolling; texts=%q", name, tt.Texts())
+}
 
 func TestSettingsConfigFromInputsValidation(t *testing.T) {
 	base := defaultConfig()
@@ -14,12 +35,13 @@ func TestSettingsConfigFromInputsValidation(t *testing.T) {
 	base.DiffLayout = "split"
 	base.Watch = WatchConfig{DebounceMs: 3000, MaxWaitMs: 15000}
 
-	cfg, msg := settingsConfigFromInputs(base, "dark", "unified", "0", "2000")
+	cfg, msg := settingsConfigFromInputs(base, "dark", "unified", "0", "2000", true)
 	if msg != "" {
 		t.Fatalf("valid inputs rejected: %s", msg)
 	}
 	if cfg.Theme != "dark" || cfg.DiffLayout != "unified" ||
-		cfg.Watch.DebounceMs != 0 || cfg.Watch.MaxWaitMs != 2000 {
+		cfg.Watch.DebounceMs != 0 || cfg.Watch.MaxWaitMs != 2000 ||
+		!cfg.FollowSystemPreferences {
 		t.Fatalf("saved config = %#v", cfg)
 	}
 
@@ -38,13 +60,14 @@ func TestSettingsConfigFromInputsValidation(t *testing.T) {
 	}
 	for _, tc := range invalid {
 		t.Run(tc.name, func(t *testing.T) {
-			got, msg := settingsConfigFromInputs(base, tc.theme, tc.layout, tc.debounce, tc.maxWait)
+			got, msg := settingsConfigFromInputs(base, tc.theme, tc.layout, tc.debounce, tc.maxWait, !base.FollowSystemPreferences)
 			if msg == "" {
 				t.Fatal("invalid inputs accepted")
 			}
 			if got.Theme != base.Theme || got.DiffLayout != base.DiffLayout ||
 				got.Watch.DebounceMs != base.Watch.DebounceMs ||
-				got.Watch.MaxWaitMs != base.Watch.MaxWaitMs {
+				got.Watch.MaxWaitMs != base.Watch.MaxWaitMs ||
+				got.FollowSystemPreferences != base.FollowSystemPreferences {
 				t.Fatalf("invalid save changed config: %#v", got)
 			}
 		})
@@ -87,6 +110,22 @@ func TestSettingsDialogSavesAndAppliesConfig(t *testing.T) {
 		st.debounce.Peek() != "3000" || st.maxWait.Peek() != "15000" {
 		t.Fatalf("settings seeded from wrong config: %+v", st)
 	}
+	if st.followSystem.Peek() {
+		t.Fatal("follow system preference seeded true from default config")
+	}
+	if info, ok := tt.AccessByRole(ui.RoleCheckBox, "跟随系统无障碍偏好"); !ok || info.Checked {
+		t.Fatalf("follow system preference checkbox should start unchecked: ok=%v info=%+v", ok, info)
+	}
+	if err := tt.Click("跟随系统无障碍偏好"); err != nil {
+		t.Fatalf("toggle follow system preference: %v", err)
+	}
+	tt.Frame()
+	if !st.followSystem.Peek() {
+		t.Fatal("follow system preference checkbox did not set its signal")
+	}
+	if info, ok := tt.AccessByRole(ui.RoleCheckBox, "跟随系统无障碍偏好"); !ok || !info.Checked {
+		t.Fatalf("follow system preference checkbox is not exposed as checked: ok=%v info=%+v", ok, info)
+	}
 	if err := tt.Click("深色"); err != nil {
 		t.Fatalf("select dark theme: %v", err)
 	}
@@ -121,15 +160,21 @@ func TestSettingsDialogSavesAndAppliesConfig(t *testing.T) {
 	}
 	saved := persisted[0]
 	if saved.Theme != "dark" || saved.DiffLayout != "unified" ||
-		saved.Watch.DebounceMs != 0 || saved.Watch.MaxWaitMs != 2000 {
+		saved.Watch.DebounceMs != 0 || saved.Watch.MaxWaitMs != 2000 ||
+		!saved.FollowSystemPreferences {
 		t.Fatalf("persisted config = %#v", saved)
 	}
-	if a.cfg.Theme != "dark" || a.diffLayout.Peek() != "unified" {
-		t.Fatalf("settings not applied in memory: cfg.Theme=%q layout=%q", a.cfg.Theme, a.diffLayout.Peek())
+	if a.cfg.Theme != "dark" || a.diffLayout.Peek() != "unified" || !a.cfg.FollowSystemPreferences {
+		t.Fatalf("settings not applied in memory: cfg.Theme=%q layout=%q followSystem=%v", a.cfg.Theme, a.diffLayout.Peek(), a.cfg.FollowSystemPreferences)
 	}
 	if a.scheduler.debounce != 0 || a.scheduler.maxWait.Seconds() != 2 {
 		t.Fatalf("watch scheduler not applied: debounce=%v maxWait=%v", a.scheduler.debounce, a.scheduler.maxWait)
 	}
+	openSettingsDialog(a, Meta{})
+	waitDialogUntil(t, tt, "follow system seeded from saved config", func() bool {
+		info, ok := tt.AccessByRole(ui.RoleCheckBox, "跟随系统无障碍偏好")
+		return ok && info.Checked
+	})
 }
 
 func TestSettingsRecentRemoveAndPin(t *testing.T) {
@@ -144,7 +189,7 @@ func TestSettingsRecentRemoveAndPin(t *testing.T) {
 	openSettingsDialog(a, Meta{})
 	waitDialogUntil(t, tt, "settings recent list", func() bool { return tt.HasText("置顶最近仓库 " + r3) })
 	// The middle entry is the first that is not already first.
-	clickRoleButton(t, tt, "置顶最近仓库 "+r2)
+	clickScrollingRoleButton(t, tt, "置顶最近仓库 "+r2)
 	waitDialogUntil(t, tt, "recent pinned", func() bool {
 		rs := a.recentRepos.Peek()
 		return len(rs) == 3 && rs[0] == r2
@@ -152,7 +197,7 @@ func TestSettingsRecentRemoveAndPin(t *testing.T) {
 	if a.cfg.LastRepo != r1 {
 		t.Fatalf("settings pin changed LastRepo: %q", a.cfg.LastRepo)
 	}
-	clickRoleButton(t, tt, "移除最近仓库 "+r3)
+	clickScrollingRoleButton(t, tt, "移除最近仓库 "+r3)
 	waitDialogUntil(t, tt, "recent removed", func() bool {
 		rs := a.recentRepos.Peek()
 		return len(rs) == 2 && rs[0] == r2 && rs[1] == r1

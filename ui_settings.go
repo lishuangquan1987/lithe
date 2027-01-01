@@ -11,28 +11,30 @@ import (
 )
 
 type settingsDialogState struct {
-	open     *ui.Signal[bool]
-	theme    *ui.Signal[string]
-	layout   *ui.Signal[string]
-	debounce *ui.Signal[string]
-	maxWait  *ui.Signal[string]
-	err      *ui.Signal[string]
+	open         *ui.Signal[bool]
+	theme        *ui.Signal[string]
+	followSystem *ui.Signal[bool]
+	layout       *ui.Signal[string]
+	debounce     *ui.Signal[string]
+	maxWait      *ui.Signal[string]
+	err          *ui.Signal[string]
 }
 
 func newSettingsDialogState() *settingsDialogState {
 	return &settingsDialogState{
-		open:     ui.NewSignal(false),
-		theme:    ui.NewSignal("system"),
-		layout:   ui.NewSignal("split"),
-		debounce: ui.NewSignal("3000"),
-		maxWait:  ui.NewSignal("15000"),
-		err:      ui.NewSignal(""),
+		open:         ui.NewSignal(false),
+		theme:        ui.NewSignal("system"),
+		followSystem: ui.NewSignal(false),
+		layout:       ui.NewSignal("split"),
+		debounce:     ui.NewSignal("3000"),
+		maxWait:      ui.NewSignal("15000"),
+		err:          ui.NewSignal(""),
 	}
 }
 
 // settingsConfigFromInputs validates the editable fields as one unit so a
 // rejected save never writes half of the form.
-func settingsConfigFromInputs(base Config, theme, layout, debounceText, maxWaitText string) (Config, string) {
+func settingsConfigFromInputs(base Config, theme, layout, debounceText, maxWaitText string, followSystem bool) (Config, string) {
 	switch theme {
 	case "system", "light", "dark":
 	default:
@@ -73,6 +75,7 @@ func settingsConfigFromInputs(base Config, theme, layout, debounceText, maxWaitT
 	}
 	cfg := base
 	cfg.Theme = theme
+	cfg.FollowSystemPreferences = followSystem
 	cfg.DiffLayout = layout
 	cfg.Watch.DebounceMs = debounce
 	cfg.Watch.MaxWaitMs = maxWait
@@ -83,6 +86,7 @@ func openSettingsDialog(a *app, m Meta) {
 	st := a.dialogs().settings
 	cfg := a.cfg
 	st.theme.Set(cfg.Theme)
+	st.followSystem.Set(cfg.FollowSystemPreferences)
 	st.layout.Set(cfg.DiffLayout)
 	st.debounce.Set(strconv.Itoa(cfg.Watch.DebounceMs))
 	st.maxWait.Set(strconv.Itoa(cfg.Watch.MaxWaitMs))
@@ -93,7 +97,7 @@ func openSettingsDialog(a *app, m Meta) {
 func (a *app) saveSettingsDialog() {
 	st := a.dialogs().settings
 	cfg, msg := settingsConfigFromInputs(a.cfg, st.theme.Peek(), st.layout.Peek(),
-		st.debounce.Peek(), st.maxWait.Peek())
+		st.debounce.Peek(), st.maxWait.Peek(), st.followSystem.Peek())
 	if msg != "" {
 		st.err.Set(msg)
 		st.open.Set(true)
@@ -144,6 +148,9 @@ func (a *app) mountSettingsDialog() {
 				ant.Radio(st.theme, "dark", "深色")
 			})
 			ui.Text("主题（system 跟随系统 / light 浅色 / dark 深色）保存在配置中，重启 Lithe 后生效；system 在启动时读取系统亮暗，不实时轮询。").
+				Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Width(s.Fill))
+			ant.Checkbox(st.followSystem, "跟随系统无障碍偏好")
+			ui.Text("开启后启用 ant.WithFollowSystem()：叠加系统强调色、高对比度和文字缩放；不跟随系统亮暗，保存后重启 Lithe 生效。").
 				Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Width(s.Fill))
 			ui.Text("差异布局（split 并排 / unified 统一）").Style(s.FontSize(12), s.TextColor(t.TextMuted))
 			ant.RadioGroup(func() {

@@ -17,7 +17,7 @@ import (
 // starts in the Loading skeleton again.
 func (a *app) view() {
 	a.ctx = ui.Current()
-	ant.Apply(themeToken(a.cfg.Theme, a.themeDark()))
+	ant.Apply(themeToken(a.cfg.Theme, a.themeDark(), a.cfg.FollowSystemPreferences))
 
 	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Selectable()
 	root.Children(func() {

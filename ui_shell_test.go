@@ -60,8 +60,8 @@ func stubParityDialogs(t *testing.T) {
 }
 
 func TestThemeToken(t *testing.T) {
-	light := themeToken("light", true)
-	dark := themeToken("dark", false)
+	light := themeToken("light", true, false)
+	dark := themeToken("dark", false, false)
 	if light.Density != ant.Compact || dark.Density != ant.Compact {
 		t.Fatalf("density light=%v dark=%v, want compact", light.Density, dark.Density)
 	}
@@ -71,14 +71,78 @@ func TestThemeToken(t *testing.T) {
 	if light.BgLayout == dark.BgLayout {
 		t.Fatal("light and dark tokens share the same layout background")
 	}
-	if themeToken("system", false).BgLayout != light.BgLayout {
+	if themeToken("system", false, false).BgLayout != light.BgLayout {
 		t.Fatal("system with a light appearance should use the light token")
 	}
-	if themeToken("system", true).BgLayout != dark.BgLayout {
+	if themeToken("system", true, false).BgLayout != dark.BgLayout {
 		t.Fatal("system with a dark appearance should use the dark token")
 	}
-	if themeToken("system", true).Density != ant.Compact {
+	if themeToken("system", true, false).Density != ant.Compact {
 		t.Fatal("system token lost compact density")
+	}
+}
+
+func TestThemeTokenFollowsSystemPreferences(t *testing.T) {
+	prefs := ui.Preferences{HighContrast: true, TextScale: 1.5, Accent: s.Hex("#7c3aed")}
+	rendered := func(t *testing.T, follow, dark bool) *ui.Theme {
+		t.Helper()
+		var got *ui.Theme
+		tt := ui.NewTesterWith(func() {
+			c := ui.Current()
+			if dark {
+				ant.Apply(themeToken("dark", true, follow))
+			} else {
+				ant.Apply(themeToken("light", false, follow))
+			}
+			got = c.Theme()
+		}, 320, 200, ui.TesterOptions{Preferences: prefs})
+		defer tt.Close()
+		tt.Frame()
+		if got == nil {
+			t.Fatal("theme not rendered")
+		}
+		return got
+	}
+	plain := rendered(t, false, false)
+	followed := rendered(t, true, false)
+	if plain.FontSize != 13 {
+		t.Fatalf("default theme should not follow text scale: %v", plain.FontSize)
+	}
+	if followed.FontSize <= plain.FontSize {
+		t.Fatalf("followed FontSize=%v want > %v", followed.FontSize, plain.FontSize)
+	}
+	if followed.Border == plain.Border {
+		t.Fatal("followed high contrast did not strengthen Border")
+	}
+	if followed.Accent != prefs.Accent {
+		t.Fatalf("followed Accent=%v want %v", followed.Accent, prefs.Accent)
+	}
+	darkPlain := rendered(t, false, true)
+	darkFollowed := rendered(t, true, true)
+	if darkFollowed.FontSize <= darkPlain.FontSize || darkFollowed.Border == darkPlain.Border {
+		t.Fatalf("dark theme did not follow text scale/high contrast: plain=%+v followed=%+v", darkPlain, darkFollowed)
+	}
+	if darkFollowed.Accent != prefs.Accent {
+		t.Fatalf("dark followed Accent=%v want %v", darkFollowed.Accent, prefs.Accent)
+	}
+}
+
+func TestViewAppliesFollowSystemPreferencesFromConfig(t *testing.T) {
+	a, _ := newShellFixture(t, shellTestMeta())
+	a.cfg.Theme = "light"
+	a.cfg.FollowSystemPreferences = true
+	prefs := ui.Preferences{HighContrast: true, TextScale: 1.5, Accent: s.Hex("#7c3aed")}
+	var got *ui.Theme
+	tt := ui.NewTesterWith(func() {
+		a.view()
+		got = ui.Current().Theme()
+	}, 1080, 700, ui.TesterOptions{Preferences: prefs})
+	defer tt.Close()
+	waitTesterUntil(t, tt, "configured follow-system view", func() bool {
+		return got != nil && a.sidebarPick.Peek() != ""
+	})
+	if got.FontSize <= 13 || got.Accent != prefs.Accent {
+		t.Fatalf("view config follow-system theme: FontSize=%v Accent=%v want >13/%v", got.FontSize, got.Accent, prefs.Accent)
 	}
 }
 

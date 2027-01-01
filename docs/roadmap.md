@@ -143,8 +143,12 @@
 > 有签名头但无法验证；见 `docs/superpowers/plans/2027-01-01-m3-commit-signature-status.md`）
 > 已实现；**Git LFS 指针提示**（diff 旧/新侧内容识别 pointer、顶部警告、文本 pointer
 > 仍保留 diff/hunk，不调用 git-lfs/不下载；见
-> `docs/superpowers/plans/2027-01-01-m3-git-lfs-pointer-hint.md`）已实现。M3 的交互式
-> 变基、打包、无障碍/本地化等及其余项仍未完成，不勾选整条 M3。
+> `docs/superpowers/plans/2027-01-01-m3-git-lfs-pointer-hint.md`）已实现；**跟随系统
+> 无障碍偏好**（设置页 opt-in `followSystemPreferences` 默认 false，启动时通过
+> `ant.WithFollowSystem()` 叠加桌面强调色/高对比度/文字缩放，不跟随亮暗；见
+> `docs/superpowers/plans/2027-01-01-m3-system-accessibility-preferences.md`）已实现。
+> M3 的交互式变基、打包、无障碍审查（含减少动态效果）、本地化等及其余项仍未完成，
+> 不勾选整条 M3。
 
 ---
 

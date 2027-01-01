@@ -8,7 +8,7 @@ import (
 // themeToken maps the one configured theme choice to the ant token applied
 // once at the root view. In M1 "system" means the appearance read at startup;
 // MyGo has no appearance-change signal to follow it live.
-func themeToken(mode string, systemDark bool) *ant.AntToken {
+func themeToken(mode string, systemDark bool, followSystem bool) *ant.AntToken {
 	dark := systemDark
 	switch mode {
 	case "light":
@@ -16,10 +16,14 @@ func themeToken(mode string, systemDark bool) *ant.AntToken {
 	case "dark":
 		dark = true
 	}
-	if dark {
-		return ant.Dark(ant.WithDensity(ant.Compact))
+	opts := []ant.ThemeOption{ant.WithDensity(ant.Compact)}
+	if followSystem {
+		opts = append(opts, ant.WithFollowSystem())
 	}
-	return ant.Light(ant.WithDensity(ant.Compact))
+	if dark {
+		return ant.Dark(opts...)
+	}
+	return ant.Light(opts...)
 }
 
 // graphPalette is the eight lane colours from docs/data-model.md §5. It is the

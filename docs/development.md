@@ -174,7 +174,7 @@ Lithe 的界面控件统一来自 [mygo-antdesign](https://github.com/lishuangqu
   ant.Apply(ant.Light(ant.WithDensity(ant.Compact))) // 或 ant.Dark(...)
   ```
 
-- **主题应用与运行时切换**：M1 只在启动时应用一次：构建根视图前解析系统外观（`system` 读取启动时系统亮暗，`light`/`dark` 固定），在根视图开头调用 `ant.Apply(themeToken(...))`；不轮询、运行中不切换，改主题需重启。`themeToken` 对三种模式都带 `ant.WithDensity(ant.Compact)`，不要调用 `ant.WithFollowSystem()` 冒充亮暗跟随（它只叠加强调色/高对比/字号偏好）。运行中切换主题/密度属于 M2（待 MyGo 上游提供系统外观变化信号）：按库文档的最小方案——`themeMode` 信号变化 → `ui.Watch` 中 `ant.Apply(next)` → 主题修订号 `themeRev++` → `ui.DynamicOn(themeRev, …)` 重建根视图。ant 控件的度量与派生色在构建期求值，只调 `Apply` 不会更新已建控件；重建只在切换瞬间发生，滚动等状态用独立信号或 `ui.ScrollState` 保留。
+- **主题应用与运行时切换**：M1 只在启动时应用一次：构建根视图前解析系统外观（`system` 读取启动时系统亮暗，`light`/`dark` 固定），在根视图开头调用 `ant.Apply(themeToken(...))`；不轮询、运行中不切换，改主题需重启。`themeToken` 对三种模式都带 `ant.WithDensity(ant.Compact)`，不要用 `ant.WithFollowSystem()` 冒充亮暗跟随（它只叠加强调色/高对比度/文字缩放偏好；唯一显式例外是 `followSystemPreferences=true` 时在启动主题的 `themeToken` 中按需追加）。运行中切换主题/密度属于 M2（待 MyGo 上游提供系统外观变化信号）：按库文档的最小方案——`themeMode` 信号变化 → `ui.Watch` 中 `ant.Apply(next)` → 主题修订号 `themeRev++` → `ui.DynamicOn(themeRev, …)` 重建根视图。ant 控件的度量与派生色在构建期求值，只调 `Apply` 不会更新已建控件；重建只在切换瞬间发生，滚动等状态用独立信号或 `ui.ScrollState` 保留。
 - **图标**：使用 ant 内置图标（`ant.Icon` 与图标常量），不引入第二套图标库。
 - **反馈**：短消息用 `Message`，失败详情与确认统一用 `Modal`（不使用 `Notify` / `Popconfirm`）；不再手写底部 Toast 组件。
 - **Locale**：默认简体中文；M2 用 `ant.SetLocale` 切换英文。

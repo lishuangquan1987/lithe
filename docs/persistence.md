@@ -27,6 +27,7 @@
   "historyShowRemote": true,
   "historyOrder": "date",
   "theme": "system",
+  "followSystemPreferences": false,
   "diffLayout": "split",
   "sidebarWidth": 260,
   "historySplit": 0.45,
@@ -45,6 +46,7 @@
 | `historyShowRemote` | bool | `true` | History 的“显示远程分支”开关持久化；缺失的旧配置取默认 true；请求 query 数据见交互 §5.1。 |
 | `historyOrder` | string | `"date"` | `date`（日期排序）/ `ancestor`（祖先排序）；非法值回默认。历史作者过滤与滚动位置不持久化。 |
 | `theme` | string | `"system"` | `system` / `light` / `dark`。M1 在启动时按该值应用一次：`system` 读取当时的系统亮暗，`light`/`dark` 为固定值；运行中不跟随系统变化、不轮询，修改后需重启生效。手动切换界面在 M2 提供，M1 修改需编辑配置。实时跟随系统亮暗依赖 MyGo 上游提供外观变化信号，移到 M2。 |
+| `followSystemPreferences` | bool | `false` | 开启后启动应用主题时调用 `ant.WithFollowSystem()`，叠加桌面强调色、高对比度与文字缩放；不提供系统亮暗实时跟随，改后需重启 Lithe。缺失/类型错误取默认 false。 |
 | `diffLayout` | string | `"split"` | `split` 并排 / `unified` 统一；用户切换后立即记录 |
 | `sidebarWidth` | float64 | `260` | DIP，夹取到 `[180, 480]` |
 | `historySplit` | float64 | `0.45` | History 视图上方提交列表占比，夹取到 `[0.25, 0.8]` |
@@ -75,7 +77,7 @@
 5. 逐字段做类型与范围校验：类型不符用默认值；数值越界按上表夹取；`diffLayout`/`theme` 非法值用默认值。**校验永不失败**（单个坏字段不影响其他字段）。
 6. `recentRepos` 清理：去除空串与重复项，截断到 10 条。启动时**不**对所有最近仓库执行 git 校验（避免启动变慢）。`recentCommitMessages` 同样 `TrimSpace`、去空串与重复项、保序截断到 8 条。
 7. 启动恢复：`lastRepo` 非空时按正常打开流程尝试打开（`git --version` 预检 + 仓库预检 + 进入主界面 + 立即刷新）。打开失败：不进入主界面，回欢迎页并提示原因（`ErrUnsafeRepo`、`ErrGitMissing`、`ErrGitOld` 用错误 Modal）。其中仅“路径不存在”或 `ErrNotRepo`（不是工作区/裸库）时把该路径从 `recentRepos` 移除、`lastRepo` 置空并立即保存；可修复错误（`ErrUnsafeRepo`、`ErrGitMissing`、`ErrGitOld`）保留 `recentRepos` 与 `lastRepo`，用户修复后可直接再次打开。
-8. 主题在启动构建根视图前解析一次：`theme: system` 读取当时的系统亮暗并选择 `ant.Light`/`ant.Dark`，`light`/`dark` 直接使用固定主题，随后在根视图 `ant.Apply` 一次。运行中不重新读取、不设置定时器；改 `theme` 配置后需重启。`ant.WithFollowSystem()` 只叠加强调色/高对比/字号偏好，不提供亮暗变化通知，不用它或轮询来跟随系统。
+8. 主题在启动构建根视图前解析一次：`theme: system` 读取当时的系统亮暗并选择 `ant.Light`/`ant.Dark`，`light`/`dark` 直接使用固定主题，随后在根视图 `ant.Apply` 一次。运行中不重新读取、不设置定时器；改 `theme` 配置后需重启。仅当 `followSystemPreferences:true` 时在根视图 token 上追加 `ant.WithFollowSystem()`，它只叠加强调色/高对比度/文字缩放偏好，不提供亮暗变化通知，不用它或轮询来跟随系统；该开关在启动时读取，改值需重启。
 
 **手动点击最近仓库**：同样走打开流程；失败时留在欢迎页并显示原因。若目录已不存在，`Message` 提示“仓库路径不存在：<path>”，该行保留，用户可通过行尾移除按钮删除。
 

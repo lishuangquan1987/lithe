@@ -94,7 +94,7 @@ import "github.com/lishuangquan1987/mygo-antdesign/v2/ant"
 
 - 启动时在根视图调用 `ant.Apply` 一次：Lithe 使用 **紧凑密度**（`ant.WithDensity(ant.Compact)`：Spacing 3 / Radius 4 / FontSize 13），匹配 Git 客户端的信息密度。亮/暗主题取 `ant.Light(...)` 或 `ant.Dark(...)`；M1 只在启动时应用一次：构建根视图前解析 `theme`（`system` 读取启动时的当前系统亮暗，`light`/`dark` 为固定主题），随后在根视图开头调用 `ant.Apply`。运行中不跟随系统变化、不切换，改主题需编辑配置并重启，也不得用定时轮询。
 - 运行时切换（实时跟随系统外观、用户手动切换亮暗）在 M2 交付：MyGo `v1.0.0-beta.14` 不暴露系统外观变化通知，`ant.Apply` 又以 `SetTheme` 锁定主题；待 MyGo 上游提供外观信号后，采用 ant 库文档给出的最小方案——`ui.Watch` 监听主题信号 → `ant.Apply(next)` → 主题修订号 `themeRev++` → `ui.DynamicOn(themeRev, …)` 重建根视图。原因：ant 控件在构建期按 Token 计算度量与派生色，只调用 `Apply` 不会重算已建控件；重建只在切换瞬间发生一次，滚动位置等用独立信号或 `ui.ScrollState` 保留。
-- 系统偏好：`ant.WithFollowSystem()` 只叠加强调色、高对比度、文字缩放等偏好（默认关闭，需显式开启），不提供亮暗变化通知，不得用它或轮询冒充实时跟随亮暗；系统强调色是否替换 Ant 品牌主色在 M1 视觉验收时确定。
+- 系统偏好：`followSystemPreferences` 默认 false；为 true 时根视图 token 在 Compact 后追加 `ant.WithFollowSystem()`，只叠加桌面强调色、高对比度、文字缩放等偏好，不提供亮暗变化通知（不得用它或轮询冒充实时跟随亮暗）；只在启动应用主题时读取，改值需重启。默认 false 保持 Ant 品牌主色；显式开启后桌面强调色会替换 Accent。
 - `ant.Sub(theme)` 用于局部主题（如设置页里的亮/暗预览），不用于主界面。
 
 **文案与图标**
