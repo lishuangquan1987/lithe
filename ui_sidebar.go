@@ -391,7 +391,7 @@ func (a *app) sidebarDoubleClick(m Meta, row sidebarRow) {
 	case sideWorkspace, sideStash:
 		a.setSidebarPick(m, row)
 	case sideSubmodule:
-		a.updateSubmoduleDialogRequest(m, row)
+		return
 	case sideLocalBranch:
 		if row.Current {
 			return
