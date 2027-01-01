@@ -29,9 +29,16 @@ func filterCommits(rows []CommitRow, query string) []CommitRow {
 }
 
 func visibleDecorations(c Commit) ([]Decoration, int) {
+	return visibleDecorationsFor(c, true)
+}
+
+func visibleDecorationsFor(c Commit, showRemote bool) ([]Decoration, int) {
 	out := make([]Decoration, 0, 3)
 	for _, d := range c.Decorations {
 		if d.Kind == DecHead || d.Kind == DecOther {
+			continue
+		}
+		if d.Kind == DecRemoteBranch && !showRemote {
 			continue
 		}
 		out = append(out, d)
@@ -543,26 +550,7 @@ func historyRow(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel], r CommitR
 		ui.Box().Style(s.Width(width), s.Height(28), s.Shrink(0)).Draw(func(p *ui.Painter, rect ui.Rect) {
 			historyGraphDraw(p, rect, r, log.Peek().MaxLanes, dark, t.Background)
 		})
-		decorations, more := visibleDecorations(r.Commit)
-		for _, d := range decorations {
-			switch d.Kind {
-			case DecLocalBranch:
-				if d.Current {
-					ant.Tag(d.Name, ant.TagPrimary()).Unselectable()
-				} else {
-					ant.Tag(d.Name, ant.TagCyan()).Unselectable()
-				}
-			case DecRemoteBranch:
-				ant.Tag(d.Name).Unselectable()
-			case DecTag:
-				ant.Tag(d.Name, ant.TagGold()).Unselectable()
-			default:
-				ant.Tag(d.Name).Unselectable()
-			}
-		}
-		if more > 0 {
-			ant.Tag(fmt.Sprintf("+%d", more)).Tooltip(decorationsTooltip(r.Commit)).Unselectable()
-		}
+		ui.Dynamic(func() { historyBadges(r.Commit, a.historyShowRemote.Get()) })
 		ui.Text(r.Subject).Style(s.FontSize(13), s.TextColor(t.Text), s.Grow(1), s.SingleLine(true)).Tooltip(r.Subject).Unselectable()
 		if r.Uncommitted {
 			ui.Text(fmt.Sprintf("%d 个文件", len(meta.Peek().Changes))).Style(
@@ -580,17 +568,36 @@ func historyRow(a *app, meta *ui.Async[Meta], log *ui.Async[LogModel], r CommitR
 	})
 }
 
-func decorationsTooltip(c Commit) string {
-	all, _ := visibleDecorations(Commit{Decorations: c.Decorations})
+func historyBadges(c Commit, showRemote bool) {
+	decorations, more := visibleDecorationsFor(c, showRemote)
+	for _, d := range decorations {
+		switch d.Kind {
+		case DecLocalBranch:
+			if d.Current {
+				ant.Tag(d.Name, ant.TagPrimary()).Unselectable()
+			} else {
+				ant.Tag(d.Name, ant.TagCyan()).Unselectable()
+			}
+		case DecRemoteBranch:
+			ant.Tag(d.Name).Unselectable()
+		case DecTag:
+			ant.Tag(d.Name, ant.TagGold()).Unselectable()
+		default:
+			ant.Tag(d.Name).Unselectable()
+		}
+	}
+	if more > 0 {
+		ant.Tag(fmt.Sprintf("+%d", more)).Tooltip(decorationsTooltip(c, showRemote)).Unselectable()
+	}
+}
+
+func decorationsTooltip(c Commit, showRemote bool) string {
 	var names []string
 	for _, d := range c.Decorations {
-		if d.Kind == DecHead || d.Kind == DecOther {
+		if d.Kind == DecHead || d.Kind == DecOther || (d.Kind == DecRemoteBranch && !showRemote) {
 			continue
 		}
 		names = append(names, d.Name)
-	}
-	if len(all) == len(names) {
-		return strings.Join(names, ", ")
 	}
 	return strings.Join(names, ", ")
 }
