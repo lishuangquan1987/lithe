@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -223,9 +224,10 @@ func TestStashSplitIsIndependentOfHistorySplit(t *testing.T) {
 	waitTesterUntil(t, tt, "stash file pane", func() bool { return tt.HasText("main.go") })
 
 	mainSplit := func() (now float64, center ui.Point, ok bool) {
-		for _, n := range tt.Access().Nodes {
-			if n.Label == "Divider" && n.Bounds.X > 300 {
-				return n.Now, ui.Point{X: float32(n.Bounds.X + n.Bounds.W/2), Y: float32(n.Bounds.Y + n.Bounds.H/2)}, true
+		for _, n := range tt.AccessAll() {
+			if n.Role == ui.RoleSplitter && n.Name == "Divider" && n.Bounds.X > 300 {
+				_, err := fmt.Sscan(n.Value, &now)
+				return now, n.Bounds.Center(), err == nil
 			}
 		}
 		return 0, ui.Point{}, false
