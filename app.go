@@ -660,7 +660,7 @@ func (a *app) showErrorDialog(action string, err error) {
 	a.errorDialogOpen.Set(true)
 }
 
-func (a *app) showOpenError(action, path string, err error) {
+func (a *app) showPathError(action, path string, err error) {
 	spec := describeAppError(action, err, path)
 	if spec.Title == "" {
 		return
@@ -791,7 +791,7 @@ func (a *app) handleOpenFailure(path string, restore bool, err error) {
 	}
 	kind, _ := gitErrorKind(err)
 	if kind == ErrUnsafeRepo || kind == ErrGitMissing || kind == ErrGitOld {
-		a.showOpenError("打开仓库", path, err)
+		a.showPathError("打开仓库", path, err)
 		return
 	}
 	if errors.Is(err, os.ErrNotExist) {
@@ -855,7 +855,7 @@ func (a *app) finishInit(seq int, path string, already bool, rr RepoInfo, err er
 		if kind, ok := gitErrorKind(err); ok && kind == ErrCanceled {
 			return
 		}
-		a.showErrorDialog("初始化仓库", err)
+		a.showPathError("初始化仓库", path, err)
 		return
 	}
 	a.acceptRepo(rr)
