@@ -131,6 +131,8 @@ go tool mygo vet .
 - 三个平台还会运行 `CGO_ENABLED=0 go test ./...`；`go test -race ./...` 只在 Ubuntu 运行。
 - Go 版本从 `go.mod` 读取；`git` 用 runner 自带版本。三个平台的任务相互独立，一个平台的完成状态不代表其余平台；以具体提交的 [Actions 运行结果](https://github.com/lishuangquan1987/lithe/actions) 为准。
 
+例如，[`9136cc2` 的 Windows、Ubuntu、macOS CI 运行](https://github.com/lishuangquan1987/lithe/actions/runs/53200434357) 均成功：三端普通测试、vet 和禁用 CGO 的测试通过，Ubuntu 的竞态测试通过；另外两端的竞态测试按配置跳过。这只代表该提交的自动化检查，不代替真机人工验收或性能预算。
+
 测试需要真实 `git` 与临时目录，不访问网络（网络类测试用本地裸仓库做远端）。
 
 ## 6. UI 组件库：mygo-antdesign v2
