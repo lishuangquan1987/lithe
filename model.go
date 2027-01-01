@@ -58,6 +58,11 @@ type Submodule struct {
 	State  SubmoduleState
 }
 
+type SubmoduleUpdateRequest struct {
+	Repo RepoInfo
+	Path string
+}
+
 type ChangeGroup uint8
 
 const (

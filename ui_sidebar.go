@@ -375,10 +375,23 @@ func (a *app) runSidebarMenuItem(meta *ui.Async[Meta], row sidebarRow, id string
 	}
 }
 
+func (a *app) updateSubmoduleDialogRequest(m Meta, row sidebarRow) {
+	if row.Kind != sideSubmodule {
+		return
+	}
+	if reason := validateSubmoduleUpdate(row.Submodule, m.Submodules, a.busyCount.Peek() > 0, !m.Branch.HasHead); reason != "" {
+		a.notifyWarning(reason)
+		return
+	}
+	a.confirmSubmoduleUpdate(m.Repo, row.Submodule.Path)
+}
+
 func (a *app) sidebarDoubleClick(m Meta, row sidebarRow) {
 	switch row.Kind {
 	case sideWorkspace, sideStash:
 		a.setSidebarPick(m, row)
+	case sideSubmodule:
+		a.updateSubmoduleDialogRequest(m, row)
 	case sideLocalBranch:
 		if row.Current {
 			return

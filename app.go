@@ -65,6 +65,7 @@ type appHooks struct {
 	deleteTagRemote      func(context.Context, *gitService, RepoInfo, string, string) error
 	pushTag              func(context.Context, *gitService, RepoInfo, string, string, bool) error
 	discard              func(context.Context, *gitService, RepoInfo, []string) error
+	updateSubmodule      func(context.Context, *gitService, RepoInfo, string) error
 	stashStagedSupported func(context.Context, *gitRunner) (bool, error)
 	initRepo             func(context.Context, *gitRunner, string) error
 	startWatcher         func(context.Context, RepoInfo, int, func(), func(error)) (<-chan struct{}, func(), error)
@@ -166,6 +167,9 @@ func defaultAppHooks() appHooks {
 		},
 		discard: func(ctx context.Context, svc *gitService, rr RepoInfo, paths []string) error {
 			return svc.Discard(ctx, rr, paths)
+		},
+		updateSubmodule: func(ctx context.Context, svc *gitService, rr RepoInfo, subPath string) error {
+			return svc.UpdateSubmodule(ctx, rr, subPath)
 		},
 		stashStagedSupported: func(ctx context.Context, g *gitRunner) (bool, error) {
 			return g.supportsStashStaged(ctx)

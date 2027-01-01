@@ -54,6 +54,7 @@ type dialogController struct {
 	settings   *settingsDialogState
 	gitFlow    *gitFlowDialogState
 	clone      *cloneDialogState
+	submodule  *submoduleUpdateDialogState
 }
 
 type branchDialogState struct {
@@ -162,6 +163,7 @@ func newDialogController(a *app) *dialogController {
 		settings:   newSettingsDialogState(),
 		gitFlow:    newGitFlowDialogState(),
 		clone:      newCloneDialogState(),
+		submodule:  newSubmoduleUpdateDialogState(),
 	}
 }
 
@@ -1075,6 +1077,7 @@ func (a *app) mountDialogs() {
 	a.mountSettingsDialog()
 	a.mountGitFlowDialog()
 	a.mountCloneDialog()
+	a.mountSubmoduleUpdateDialog()
 }
 
 func init() {

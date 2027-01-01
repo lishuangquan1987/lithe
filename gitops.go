@@ -169,6 +169,36 @@ func (s *gitService) Discard(ctx context.Context, rr RepoInfo, paths []string) e
 	})
 }
 
+func submoduleUpdateTarget(op, name string, known []Submodule) (string, error) {
+	clean, err := cleanGitPaths([]string{name})
+	if err != nil {
+		return "", &GitError{Kind: ErrGit, Op: op, ExitCode: -1, Stderr: err.Error()}
+	}
+	path := clean[0]
+	if path != name || strings.HasSuffix(path, "/") {
+		return "", invalidGitPath(name, "路径必须使用规范形式")
+	}
+	for _, known := range known {
+		if known.Path == path {
+			return path, nil
+		}
+	}
+	return "", &GitError{Kind: ErrGit, Op: op, ExitCode: -1, Stderr: "不是当前仓库的顶层子模块：" + path}
+}
+
+func (s *gitService) UpdateSubmodule(ctx context.Context, rr RepoInfo, subPath string) error {
+	return s.writes.Do(ctx, "update-submodule", func(ctx context.Context) error {
+		if rr.Root == "" {
+			return &GitError{Kind: ErrGit, Op: "update-submodule", ExitCode: -1, Stderr: "仓库路径为空"}
+		}
+		path, err := submoduleUpdateTarget("update-submodule", subPath, []Submodule{{Path: subPath}})
+		if err != nil {
+			return err
+		}
+		return s.g.localWrite(ctx, rr.Root, "update-submodule", nil, "--literal-pathspecs", "submodule", "update", "--", path)
+	})
+}
+
 func (s *gitService) DeleteUntracked(ctx context.Context, rr RepoInfo, paths []string) error {
 	if len(paths) == 0 {
 		return emptyPathError("delete-untracked")
