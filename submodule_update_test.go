@@ -68,7 +68,7 @@ func TestSubmoduleUpdateKeepsRecordedCommitAndMismatch(t *testing.T) {
 	testGit(t, root, "commit", "-qm", "reference child")
 	recorded := strings.TrimSpace(testGit(t, root, "rev-parse", ":"+subPath))
 	writeTestFile(t, filepath.Join(root, subPath), "next.txt", "moved child content\n")
-	testGit(t, filepath.Join(root, subPath), "commit", "-qam", "move child past recorded commit")
+	opsCommitAll(t, filepath.Join(root, subPath), "move child past recorded commit")
 	moved := strings.TrimSpace(testGit(t, filepath.Join(root, subPath), "rev-parse", "HEAD"))
 	if recorded == moved {
 		t.Fatal("fixture did not set child head away from recorded gitlink")
