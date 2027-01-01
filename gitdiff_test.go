@@ -323,10 +323,11 @@ func TestDiffBinaryAndMissing(t *testing.T) {
 	t.Run("nul byte within probe", func(t *testing.T) {
 		rr := testRepoInfo(t)
 		content := "abc\x00def\n"
-		writeTestFile(t, rr.Root, "nul.dat", content)
-		got := diffNow(t, DiffRequest{Repo: rr, Source: DiffUnstaged, Path: "nul.dat", Untracked: true})
+		const name = "payload.txt"
+		writeTestFile(t, rr.Root, name, content)
+		got := diffNow(t, DiffRequest{Repo: rr, Source: DiffUnstaged, Path: name, Untracked: true})
 		want := FileDiff{
-			Key: "\x01nul.dat", Kind: DiffBinary, SizeOld: 0, SizeNew: int64(len(content)),
+			Key: "\x01" + name, Kind: DiffBinary, SizeOld: 0, SizeNew: int64(len(content)),
 		}
 		if got != want {
 			t.Fatalf("nul=%+v want=%+v", got, want)
