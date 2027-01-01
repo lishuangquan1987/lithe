@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -170,6 +171,9 @@ func (s *gitService) Discard(ctx context.Context, rr RepoInfo, paths []string) e
 }
 
 func submoduleUpdateTarget(op, name string, known []Submodule) (string, error) {
+	if strings.ContainsAny(name, "\r\n") {
+		return "", invalidGitPath(name, "路径包含换行")
+	}
 	clean, err := cleanGitPaths([]string{name})
 	if err != nil {
 		return "", &GitError{Kind: ErrGit, Op: op, ExitCode: -1, Stderr: err.Error()}
@@ -191,12 +195,181 @@ func (s *gitService) UpdateSubmodule(ctx context.Context, rr RepoInfo, subPath s
 		if rr.Root == "" {
 			return &GitError{Kind: ErrGit, Op: "update-submodule", ExitCode: -1, Stderr: "仓库路径为空"}
 		}
-		path, err := submoduleUpdateTarget("update-submodule", subPath, []Submodule{{Path: subPath}})
+		if err := ctx.Err(); err != nil {
+			return classifyGitError("update-submodule", "", -1, err)
+		}
+		gmPath, err := worktreePath(rr.Root, ".gitmodules")
 		if err != nil {
 			return err
 		}
+		if _, err := os.Stat(gmPath); errors.Is(err, os.ErrNotExist) {
+			return &GitError{Kind: ErrGit, Op: "update-submodule", ExitCode: -1, Stderr: "当前仓库没有顶层子模块"}
+		} else if err != nil {
+			return err
+		}
+		configPath, err := s.g.read(ctx, rr.Root, "update-submodule", maxStructuredOut,
+			"config", "-f", ".gitmodules", "--null", "--list")
+		if err != nil {
+			return err
+		}
+		path, err := submoduleUpdatePath(ctx, configPath, subPath)
+		if err != nil {
+			return err
+		}
+		index, err := s.g.read(ctx, rr.Root, "update-submodule", 1<<10,
+			"-c", "core.quotepath=true", "ls-files", "--stage", "--full-name", "--", path)
+		if err != nil {
+			return err
+		}
+		oid, err := indexSubmoduleOID(index, path)
+		if err != nil {
+			return err
+		}
+		if oid == "" {
+			return &GitError{Kind: ErrGit, Op: "update-submodule", ExitCode: -1, Stderr: "路径不是当前仓库记录的顶层子模块：" + path}
+		}
 		return s.g.localWrite(ctx, rr.Root, "update-submodule", nil, "--literal-pathspecs", "submodule", "update", "--", path)
 	})
+}
+
+func indexSubmoduleOID(index []byte, path string) (string, error) {
+	if strings.ContainsAny(path, "\r\n") {
+		return "", fmt.Errorf("update-submodule: invalid index path for %q", path)
+	}
+	line, found := bytes.CutSuffix(index, []byte{'\n'})
+	if !found && len(index) > 0 {
+		return "", fmt.Errorf("update-submodule: invalid index record for %q", path)
+	}
+	if len(line) == 0 {
+		return "", nil
+	}
+	meta, recorded, ok := bytes.Cut(line, []byte{'\t'})
+	if !ok {
+		return "", fmt.Errorf("update-submodule: invalid index path for %q", path)
+	}
+	fullPath := unquoteGitIndexPath(recorded)
+	if string(fullPath) != path {
+		return "", fmt.Errorf("update-submodule: unexpected index path for %q", path)
+	}
+	fields := bytes.Split(meta, []byte{' '})
+	if len(fields) != 3 || len(fields[1]) == 0 || !isHex(string(fields[1])) || string(fields[2]) != "0" {
+		return "", fmt.Errorf("update-submodule: invalid index entry for %q", path)
+	}
+	if string(fields[0]) != "160000" {
+		return "", nil
+	}
+	return string(fields[1]), nil
+}
+
+func unquoteGitIndexPath(path []byte) []byte {
+	if len(path) == 0 || path[0] != '"' {
+		return path
+	}
+	if bytes.IndexByte(path, '\n') >= 0 {
+		return nil
+	}
+	var out []byte
+	for i := 1; i < len(path); i++ {
+		c := path[i]
+		if c == '"' {
+			if i != len(path)-1 {
+				return nil
+			}
+			return out
+		}
+		if c != '\\' {
+			if c < 0x20 || c == 0x7f {
+				return nil
+			}
+			out = append(out, c)
+			continue
+		}
+		i++
+		if i >= len(path) {
+			return nil
+		}
+		switch path[i] {
+		case '\\', '"':
+			out = append(out, path[i])
+		case 'a':
+			out = append(out, '\a')
+		case 'b':
+			out = append(out, '\b')
+		case 't':
+			out = append(out, '\t')
+		case 'n':
+			out = append(out, '\n')
+		case 'v':
+			out = append(out, '\v')
+		case 'f':
+			out = append(out, '\f')
+		case 'r':
+			out = append(out, '\r')
+		case '0', '1', '2', '3':
+			value, ok := unescapeGitOctal(path[i:min(i+3, len(path))])
+			if !ok {
+				return nil
+			}
+			out = append(out, value)
+			i += 2
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+func unescapeGitOctal(path []byte) (byte, bool) {
+	if len(path) != 3 || path[0] < '0' || path[0] > '3' {
+		return 0, false
+	}
+	value := int(path[0] - '0')
+	for _, c := range path[1:] {
+		if c < '0' || c > '7' {
+			return 0, false
+		}
+		value = value*8 + int(c-'0')
+	}
+	return byte(value), true
+}
+
+func submoduleUpdatePath(ctx context.Context, config []byte, requested string) (string, error) {
+	var known []Submodule
+	if len(config) > 0 && config[len(config)-1] != 0 {
+		return "", fmt.Errorf("update-submodule: unterminated config output")
+	}
+	config = bytes.TrimSuffix(config, []byte{0})
+	for len(config) > 0 {
+		record, after, ok := bytes.Cut(config, []byte{0})
+		if !ok {
+			record, after = config, nil
+		}
+		key, value, ok := bytes.Cut(record, []byte{'\n'})
+		if !ok {
+			return "", fmt.Errorf("update-submodule: invalid config record")
+		}
+		name := string(key)
+		if strings.HasPrefix(name, "submodule.") && strings.HasSuffix(name, ".path") {
+			section := strings.TrimSuffix(strings.TrimPrefix(name, "submodule."), ".path")
+			if section == "" || strings.Count(section, ".") > 1 || strings.HasPrefix(section, "\"") ||
+				strings.HasPrefix(section, "'") || strings.ContainsAny(section, "\r\n") {
+				return "", fmt.Errorf("update-submodule: ambiguous config section %q", section)
+			}
+			if len(value) == 0 || bytes.IndexByte(value, '\n') >= 0 || bytes.IndexByte(value, '\r') >= 0 {
+				return "", fmt.Errorf("update-submodule: config %s has invalid path", name)
+			}
+			known = append(known, Submodule{Path: string(value)})
+		}
+		config = after
+	}
+	path, err := submoduleUpdateTarget("update-submodule", requested, known)
+	if err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", classifyGitError("update-submodule", "", -1, err)
+	}
+	return path, nil
 }
 
 func (s *gitService) DeleteUntracked(ctx context.Context, rr RepoInfo, paths []string) error {

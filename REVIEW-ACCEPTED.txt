@@ -1,0 +1,6 @@
+Scope: service-level gitService.UpdateSubmodule
+Independent review: NO blocking findings
+Local evidence: submodule_service_evidence.txt scoped exit 0 (46.141s); terminal go tool mygo vet . exit 0; submodule_service_full.json exit 0, 513 top pass / five skip / zero fail
+Not run: race, CGO_ENABLED=0, remote CI
+Not implemented: atomic validation+update; full user-facing submodule workflow
+Not part of this commit: sidebar/dialog activation or branch rename UI drafts
