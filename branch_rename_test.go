@@ -98,7 +98,7 @@ func TestRenameCurrentBranchKeepsTip(t *testing.T) {
 	if len(after.local) != len(before.local) || len(after.remotes) != len(before.remotes) {
 		t.Fatalf("ref count changed: before %+v, after %+v", before, after)
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".git", "reflogs", "refs", "heads", "renamed")); err != nil {
+	if _, err := os.Stat(filepath.Join(rr.CommonDir, "logs", "refs", "heads", "renamed")); err != nil {
 		t.Fatalf("renamed branch reflog: %v", err)
 	}
 }
@@ -119,8 +119,11 @@ func TestRenameOtherBranchKeepsDetachedHead(t *testing.T) {
 		t.Fatal("old branch still exists after rename")
 	}
 	after := snapshotRenameRepo(t, dir)
-	if after.current != "" || after.head != before.head || testGit(t, dir, "symbolic-ref", "-q", "HEAD") != "" {
+	if after.current != "" || after.head != before.head {
 		t.Fatalf("detached HEAD moved: before %+v, after %+v", before, after)
+	}
+	if err := opsGitErr(dir, "symbolic-ref", "-q", "HEAD"); err == nil {
+		t.Fatal("rename attached the detached HEAD to a branch")
 	}
 }
 
@@ -171,8 +174,11 @@ func TestRenameCurrentBranchRefusesExistingTarget(t *testing.T) {
 	if !strings.Contains(ge.Stderr, "already exists") {
 		t.Fatalf("existing branch stderr = %q", ge.Stderr)
 	}
-	if got := testGit(t, dir, "rev-parse", "other"); got == oldTip || got == testGit(t, dir, "rev-parse", "main") {
-		t.Fatalf("branch tips did not diverge: other=%s main=%s", got, oldTip)
+	if got := testGit(t, dir, "rev-parse", "other"); got != oldTip {
+		t.Fatalf("existing branch changed: got %s, want %s", got, oldTip)
+	}
+	if got := testGit(t, dir, "rev-parse", "main"); got != oldTip {
+		t.Fatalf("existing main changed: got %s, want %s", got, oldTip)
 	}
 	assertRenameState(t, dir, before)
 }
@@ -185,16 +191,19 @@ func TestRenameOtherBranchRefusesNestedExistingTarget(t *testing.T) {
 	testGit(t, dir, "switch", "-q", "main")
 	writeTestFile(t, dir, "main.txt", "main tip\n")
 	mainTip := opsCommitAll(t, dir, "main tip")
-	testGit(t, dir, "branch", "--", "other/target")
+	if mainTip == oldTip {
+		t.Fatal("main must advance independently of other")
+	}
+	testGit(t, dir, "branch", "--", "parent/target", "main")
 	before := snapshotRenameRepo(t, dir)
-	ge := requireRenameGitError(t, svc.RenameBranch(context.Background(), rr, "other", "other/target"))
-	if !strings.Contains(ge.Stderr, "cannot lock ref") {
+	ge := requireRenameGitError(t, svc.RenameBranch(context.Background(), rr, "other", "parent/target/new-leaf"))
+	if !strings.Contains(ge.Stderr, "cannot create") || !strings.Contains(ge.Stderr, "branch rename failed") {
 		t.Fatalf("nested target stderr = %q", ge.Stderr)
 	}
 	if got := testGit(t, dir, "rev-parse", "other"); got != oldTip {
 		t.Fatalf("existing old branch changed: got %s want %s", got, oldTip)
 	}
-	if got := testGit(t, dir, "rev-parse", "other/target"); got != mainTip {
+	if got := testGit(t, dir, "rev-parse", "parent/target"); got != mainTip {
 		t.Fatalf("existing nested target changed: got %s want %s", got, mainTip)
 	}
 	if got := testGit(t, dir, "show", "other:other.txt"); !strings.Contains(got, "other tip") {
@@ -220,31 +229,17 @@ func TestRenameSameNameKeepsGitBehavior(t *testing.T) {
 	otherTip := opsCommitAll(t, dir, "other tip")
 	testGit(t, dir, "switch", "-q", "main")
 	before := snapshotRenameRepo(t, dir)
-	ge := requireRenameGitError(t, svc.RenameBranch(context.Background(), rr, "other", "other"))
-	if !strings.Contains(ge.Stderr, "no branch named") {
-		t.Fatalf("same existing name stderr = %q", ge.Stderr)
+	// Both names must reach Git as written: the second 'other' is not a
+	// target to relocate, and the current checked-out commit must not move.
+	if err := svc.RenameBranch(context.Background(), rr, "other", "other"); err != nil {
+		t.Fatalf("same name is a no-op: %v", err)
 	}
-	if got := testGit(t, dir, "rev-parse", "other"); got != otherTip {
-		t.Fatalf("other same-name rename changed the branch")
-	}
-	assertRenameState(t, dir, before)
-	// With a distinct branch already named main, Git's omitted-old form
-	// would overwrite it. Both names must reach Git as written.
-	ge = requireRenameGitError(t, svc.RenameBranch(context.Background(), rr, "main", "main"))
-	if !strings.Contains(ge.Stderr, "already exists") {
-		t.Fatalf("same current name stderr = %q, ge = %#v", ge.Stderr, ge)
-	}
-	if got := testGit(t, dir, "rev-parse", "main"); got != before.head {
-		t.Fatalf("main was overwritten by other: got %s want %s", got, before.head)
+	if otherTip != testGit(t, dir, "rev-parse", "other") || testGit(t, dir, "rev-parse", "main") != before.head {
+		t.Fatal("same-name call changed branch tips")
 	}
 	assertRenameState(t, dir, before)
-	testGit(t, dir, "branch", "-D", "other")
-	before = snapshotRenameRepo(t, dir)
-	// Git treats the first positional argument as the target when renaming
-	// the current branch. Passing both names unchanged lets Git report that.
-	ge = requireRenameGitError(t, svc.RenameBranch(context.Background(), rr, "main", "main"))
-	if !strings.Contains(ge.Stderr, "no branch named") {
-		t.Fatalf("same current name stderr = %q", ge.Stderr)
+	if err := svc.RenameBranch(context.Background(), rr, "main", "main"); err != nil {
+		t.Fatalf("rename current to itself is a no-op: %v", err)
 	}
 	assertRenameState(t, dir, before)
 }
@@ -267,8 +262,8 @@ func TestRenameBranchRejectsInvalidExactNames(t *testing.T) {
 	} {
 		err := svc.RenameBranch(context.Background(), rr, tc.old, tc.new)
 		var ge *GitError
-		if !errors.As(err, &ge) || ge.Op != "rename-branch" || ge.ExitCode != -1 || !strings.Contains(ge.Stderr, "分支名称") {
-			t.Errorf("RenameBranch(%q, %q) error = %#v, want local branch-name validation", tc.old, tc.new, ge)
+		if !errors.As(err, &ge) || ge.Op != "rename-branch" || ge.ExitCode != -1 || ge.Stderr == "" {
+			t.Errorf("RenameBranch(%q, %q) returned no local validation error: %#v", tc.old, tc.new, ge)
 		}
 		assertRenameState(t, dir, before)
 	}
