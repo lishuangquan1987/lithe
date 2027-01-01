@@ -252,8 +252,17 @@ ui.Text("开启后启用 ant.WithFollowSystem()：叠加系统强调色、高对
 old_total700→new703：**added 3 个新测试全 PASS**（`TestLoadConfigFollowSystemPreferences`、
 `TestThemeTokenFollowsSystemPreferences`、`TestViewAppliesFollowSystemPreferencesFromConfig`）、
 **missing 0**；较首轮 clean full 702→703 仅新增 app 级接线测试 PASS，5 skip 相同；
-R49 两条旧 fail 本轮转 PASS。**修后复核（reviewer-round20-sysprefs）无阻断**：确认暗色 Accent、app 级接线测试、初始 Checked=false、文档口径修正均有效，可 commit/push；并指出 `docs/product.md` 仍有一处旧口径，已 docs-only 改为默认品牌蓝/opt-in 时桌面强调色替换，并说明 `WithFollowSystem` 的 opt-in 条件（未改代码/测试，未再跑 full）。**提交/CI待回填**。
+R49 两条旧 fail 本轮转 PASS。**修后复核（reviewer-round20-sysprefs）无阻断**：确认暗色 Accent、app 级接线测试、初始 Checked=false、文档口径修正均有效，可 commit/push；并指出 `docs/product.md` 仍有一处旧口径，已 docs-only 改为默认品牌蓝/opt-in 时桌面强调色替换，并说明 `WithFollowSystem` 的 opt-in 条件（未改代码/测试，未再跑 full）。**提交/CI结果见步骤11**。
 
-- [ ] **步骤 11：提交、push、CI 闭环**
+- [x] **步骤 11：提交、push、CI 闭环**
 
 `git add` 本轮全部文件，`git diff --cached --check`，提交（如 `feat(settings): optionally follow system accessibility preferences`），push 并查新 CI run 三平台实际结果。失败/重试记录保留；成功后 docs-only 回填计划/CHANGELOG（提交 hash、CI run、结果），push，查该 docs 提交 CI。最终确认 `HEAD=origin`、工作树干净、无残留；只更新该 M3 小项进展，不勾整条 M3，目标保持 active。
+**提交/CI结果**：`git add` 18 项、`git diff --cached --check` 0；实现提交 **8c01b99**
+（2027-01-01 09:08:24+08:00，`feat(settings): optionally follow system accessibility preferences`，
+18 files，495 insertions(+), 54 deletions(-)）。push 首次 `Recv failure: Connection was aborted`，
+随后 4 次及 15 秒间隔前 2 次均为 443 连接失败（共 7 次失败），第 8 次成功
+（`dfb39b2..8c01b99`，HEAD=origin）。CI **run 53067441203**（head `8c01b99`，attempt1）
+**completed/success**：run started 01:12:39Z、updated 01:18:38Z；Ubuntu
+01:12:42Z→01:14:58Z、macOS 01:12:43Z→01:15:17Z、Windows 01:12:42Z→01:18:37Z，
+三平台 success。随后 docs-only 回填提交（本文件+CHANGELOG）并查其 CI；不勾整条 M3，
+目标保持 active。
