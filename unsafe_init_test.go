@@ -38,7 +38,7 @@ func TestInitUnsafeRepositoryUsesTheAttemptedDirectory(t *testing.T) {
 	if !a.errorDialogOpen.Peek() || spec.Title != "初始化仓库失败" {
 		t.Fatalf("unsafe init error dialog = %v %q", a.errorDialogOpen.Peek(), spec.Title)
 	}
-	if !strings.Contains(spec.Next, `safe.directory "`+selected+`"`) {
+	if !strings.Contains(spec.Next, "safe.directory "+quoteGitPath(selected)) {
 		t.Fatalf("safe.directory suggestion = %q", spec.Next)
 	}
 	if strings.Contains(spec.Next, previous) {
@@ -66,7 +66,7 @@ func TestInitUnsafeRepositoryWhileLoadingFreshConfigUsesTheTarget(t *testing.T) 
 	a.initRepo(selected)
 	q.waitFor(t, "unsafe initialization without existing repo", func() bool { return !a.openBusy.Peek() })
 	got := a.errorDialog.Peek().Next
-	if !strings.Contains(got, `safe.directory "`+selected+`"`) || strings.Contains(got, "<仓库路径>") {
+	if !strings.Contains(got, "safe.directory "+quoteGitPath(selected)) || strings.Contains(got, "<仓库路径>") {
 		t.Fatalf("safe.directory suggestion = %q", got)
 	}
 	if a.repoPath.Peek() != "" {
@@ -88,7 +88,7 @@ func TestInitFailureStillUsesTargetWithoutPriorRepository(t *testing.T) {
 	}
 	a.initRepo(selected)
 	q.waitFor(t, "init refused", func() bool { return !a.openBusy.Peek() })
-	if got := a.errorDialog.Peek().Next; !strings.Contains(got, `safe.directory "`+selected+`"`) || strings.Contains(got, "<仓库路径>") {
+	if got := a.errorDialog.Peek().Next; !strings.Contains(got, "safe.directory "+quoteGitPath(selected)) || strings.Contains(got, "<仓库路径>") {
 		t.Fatalf("safe.directory suggestion after failed init = %q", got)
 	}
 }

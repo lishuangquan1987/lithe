@@ -31,7 +31,7 @@ func TestOpenUnsafeRepositorySuggestsTheSelectedPath(t *testing.T) {
 	if !a.errorDialogOpen.Peek() || spec.Title != "打开仓库失败" || spec.Summary == "" {
 		t.Fatalf("unsafe open dialog = %v %+v", a.errorDialogOpen.Peek(), spec)
 	}
-	if !strings.Contains(spec.Next, `safe.directory "`+root+`"`) {
+	if !strings.Contains(spec.Next, "safe.directory "+quoteGitPath(root)) {
 		t.Fatalf("safe.directory suggestion did not identify selected path %q: %q", root, spec.Next)
 	}
 	if strings.Contains(spec.Next, previous) {
@@ -62,7 +62,7 @@ func TestStartupUnsafeRepositoryDoesNotSuggestTheRecentlyOpenedPath(t *testing.T
 	a.startupOpen(selected)
 	q.waitFor(t, "startup unsafe failure", func() bool { return !a.openBusy.Peek() })
 	spec := a.errorDialog.Peek()
-	if !strings.Contains(spec.Next, `safe.directory "`+selected+`"`) {
+	if !strings.Contains(spec.Next, "safe.directory "+quoteGitPath(selected)) {
 		t.Fatalf("safe.directory suggestion = %q", spec.Next)
 	}
 	if strings.Contains(spec.Next, recent) {
@@ -81,7 +81,7 @@ func TestOpenUnsafeRepositoryWithoutAnotherRepoFillsThePlaceholder(t *testing.T)
 	}
 	a.openRepo(selected)
 	q.waitFor(t, "unsafe failure with no repository", func() bool { return !a.openBusy.Peek() })
-	if got := a.errorDialog.Peek().Next; !strings.Contains(got, `safe.directory "`+selected+`"`) || strings.Contains(got, "<仓库路径>") {
+	if got := a.errorDialog.Peek().Next; !strings.Contains(got, "safe.directory "+quoteGitPath(selected)) || strings.Contains(got, "<仓库路径>") {
 		t.Fatalf("safe.directory suggestion = %q", got)
 	}
 }
