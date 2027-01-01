@@ -660,6 +660,15 @@ func (a *app) showErrorDialog(action string, err error) {
 	a.errorDialogOpen.Set(true)
 }
 
+func (a *app) showOpenError(action, path string, err error) {
+	spec := describeAppError(action, err, path)
+	if spec.Title == "" {
+		return
+	}
+	a.errorDialog.Set(spec)
+	a.errorDialogOpen.Set(true)
+}
+
 // --- opening repositories ---------------------------------------------------
 
 func (a *app) openRepo(path string) {
@@ -782,7 +791,7 @@ func (a *app) handleOpenFailure(path string, restore bool, err error) {
 	}
 	kind, _ := gitErrorKind(err)
 	if kind == ErrUnsafeRepo || kind == ErrGitMissing || kind == ErrGitOld {
-		a.showErrorDialog("打开仓库", err)
+		a.showOpenError("打开仓库", path, err)
 		return
 	}
 	if errors.Is(err, os.ErrNotExist) {
