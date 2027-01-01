@@ -36,6 +36,38 @@ type sidebarRow struct {
 	Submodule       Submodule
 }
 
+const sidebarDenseThreshold = 300
+
+func sidebarReferencesAreDense(m Meta, filter string) bool {
+	return len(filterSidebarReferences(m, filter).Refs) > sidebarDenseThreshold
+}
+
+func initialSidebarCollapse(m Meta, filter string) map[string]bool {
+	out := map[string]bool{}
+	if sidebarReferencesAreDense(m, filter) {
+		out["branch"], out["tag"], out["remote"] = true, true, true
+	}
+	if filter != "" {
+		out["tag"], out["remote"] = true, true
+	}
+	for _, row := range buildSidebarRows(m) {
+		if row.Kind == sideGroup && row.Section == "branch" {
+			if _, expanded := out[row.Key]; !expanded {
+				out[row.Key] = true
+			}
+		}
+	}
+	for _, ref := range m.Refs {
+		if ref.Kind == RefLocalBranch && !m.Branch.Detached && ref.Name == m.Branch.Name {
+			if slash := strings.IndexByte(ref.Name, '/'); slash > 0 {
+				out["gb:"+ref.Name[:slash]] = false
+			}
+			break
+		}
+	}
+	return out
+}
+
 // buildSidebarRows turns one immutable snapshot into the flat row model of the
 // sidebar. WORKSPACE always comes first (file status, History, Search), then
 // branches (grouped by their first path segment), tags, remotes grouped by
@@ -444,6 +476,16 @@ func (a *app) doStashDrop(st Stash) {
 
 func (a *app) sidebarView(meta *ui.Async[Meta], pick *ui.Memo[string]) {
 	t := ui.Untrack(ui.Current().Theme)
+	ui.Watch(func() bool {
+		return len(meta.Get().Refs) > sidebarDenseThreshold
+	}, func(enough, prev bool) {
+		if !enough || prev {
+			return
+		}
+		if len(a.sidebarCollapsed.Peek()) == 0 {
+			a.sidebarCollapsed.Set(initialSidebarCollapse(meta.Peek(), a.sidebarFilter.Peek()))
+		}
+	})
 	ui.ScrollView().Style(
 		s.Width(s.Fill), s.Height(s.Fill), s.Background(t.Surface), s.Shrink(0),
 	).Children(func() {
@@ -500,13 +542,12 @@ func (a *app) sidebarSection(meta *ui.Async[Meta], pick *ui.Memo[string], title,
 	ui.Row().Style(
 		s.Width(s.Fill), s.Height(26), s.Align(s.Center), s.Gap(4), s.Padding(4, 6),
 	).Children(func() {
-		ui.Text(func() string {
-			if a.sidebarCollapsed.Get()[id] {
-				return "▸"
-			}
-			return "▾"
-		}).Style(s.FontSize(11), s.TextColor(t.TextMuted)).
-			OnClick(func() { a.toggleSidebarGroup(id) })
+		ui.Text(func() string { return a.sidebarCaret(id, id, section) }).Style(s.FontSize(11), s.TextColor(t.TextMuted)).
+			OnClick(func() {
+				if !a.sidebarClosedGroup(id, id, section) {
+					a.toggleSidebarGroup(id)
+				}
+			})
 		ui.Text(title).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Grow(1))
 	})
 	ui.Show(func() bool { return !a.sidebarCollapsed.Get()[id] }, func() {
@@ -515,12 +556,24 @@ func (a *app) sidebarSection(meta *ui.Async[Meta], pick *ui.Memo[string], title,
 		})
 		ui.For(rows, func(row sidebarRow) string { return row.Key }, func(row sidebarRow) {
 			ui.Show(func() bool {
-				return row.Parent == "" || !a.sidebarCollapsed.Get()[row.Parent]
+				return row.Parent == "" || !a.sidebarCollapsed.Get()[row.Parent] ||
+					row.Kind == sideGroup && !a.sidebarCollapsed.Get()[row.Key]
 			}, func() {
 				a.sidebarRow(meta, pick, row)
 			})
 		})
 	})
+}
+
+func (a *app) sidebarClosedGroup(rowKey, parentKey, section string) bool {
+	return parentKey != rowKey && a.sidebarCollapsed.Get()[parentKey] || section != "branch" && a.sidebarCollapsed.Get()[section]
+}
+
+func (a *app) sidebarCaret(rowKey, parentKey, section string) string {
+	if a.sidebarClosedGroup(rowKey, parentKey, section) || a.sidebarCollapsed.Get()[rowKey] {
+		return "▸"
+	}
+	return "▾"
 }
 
 func (a *app) sidebarRow(meta *ui.Async[Meta], pick *ui.Memo[string], row sidebarRow) {
@@ -556,12 +609,7 @@ func (a *app) sidebarRow(meta *ui.Async[Meta], pick *ui.Memo[string], row sideba
 	}
 	el.Children(func() {
 		if row.Kind == sideGroup {
-			ui.Text(func() string {
-				if a.sidebarCollapsed.Get()[row.Key] {
-					return "▸"
-				}
-				return "▾"
-			}).Style(s.FontSize(11), s.TextColor(t.TextMuted))
+			ui.Text(func() string { return a.sidebarCaret(row.Key, row.Parent, row.Section) }).Style(s.FontSize(11), s.TextColor(t.TextMuted))
 		}
 		if row.Kind == sideLocalBranch && row.Current {
 			ui.Text("●").Style(s.FontSize(11), s.TextColor(t.Accent))
