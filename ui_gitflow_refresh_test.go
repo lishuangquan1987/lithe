@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -180,4 +181,53 @@ func TestGitFlowRefreshClearsPendingOnClose(t *testing.T) {
 	waitTesterUntil(t, tt, "closed without pending toast", func() bool {
 		return !a.dialogs().gitFlow.open.Peek() && !tt.HasText("正在刷新 Git Flow 配置…")
 	})
+}
+
+func TestGitFlowSupersededRefreshDoesNotClearCurrentPending(t *testing.T) {
+	a, tt, reads := gitFlowRefreshFixture(t, gitFlowRefreshConfig())
+	oldReturned, oldRelease, newStarted := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var oldOnce sync.Once
+	a.hooks.loadGitFlowConfig = func(ctx context.Context, _ *gitRunner, _ RepoInfo) (GitFlowConfig, error) {
+		switch reads.Add(1) {
+		case 1:
+			return gitFlowRefreshConfig(), nil
+		case 2:
+			oldOnce.Do(func() { close(newStarted) })
+			<-oldRelease
+			return gitFlowRefreshConfig(), nil
+		default:
+			<-ctx.Done()
+			oldOnce.Do(func() { close(oldReturned) })
+			return GitFlowConfig{}, ctx.Err()
+		}
+	}
+	clickRoleButton(t, tt, "Git工作流")
+	waitDialogUntil(t, tt, "Git Flow loaded", func() bool { return tt.HasText("开始分支") })
+	a.refreshNow()
+	waitTesterUntil(t, tt, "first request started", func() bool {
+		select {
+		case <-newStarted:
+			return true
+		default:
+			return false
+		}
+	})
+	a.refreshNow()
+	waitTesterUntil(t, tt, "current refresh pending", func() bool { return reads.Load() >= 3 && tt.HasText("正在刷新 Git Flow 配置…") })
+	close(oldRelease)
+	for i := 0; i < 30; i++ {
+		tt.Frame()
+		if reads.Load() >= 3 {
+			break
+		}
+	}
+	if reads.Load() < 3 {
+		t.Fatalf("newer request not started; reads=%d", reads.Load())
+	}
+	for i := 0; i < 12; i++ {
+		tt.Frame()
+	}
+	if !tt.HasText("正在刷新 Git Flow 配置…") {
+		t.Fatalf("superseded first refresh ended the newer pending cue; texts=%q", tt.Texts())
+	}
 }

@@ -591,6 +591,8 @@ type gitFlowDialogState struct {
 	loadedRev     int
 	loadedRefresh int
 	pending       *ui.Signal[bool]
+	pendingOwner  int
+	generation    int
 }
 
 func newGitFlowDialogState() *gitFlowDialogState {
@@ -628,6 +630,8 @@ func openGitFlowDialog(a *app, m Meta) {
 	st.err.Set("")
 	st.loadedRev = 0
 	st.loadedRefresh = 0
+	st.generation++
+	st.pendingOwner = 0
 	st.pending.Set(false)
 	st.rev.Set(st.rev.Peek() + 1)
 	st.open.Set(true)
@@ -777,14 +781,20 @@ func (a *app) newGitFlowConfigAsync(st *gitFlowDialogState) *ui.Async[gitFlowLoa
 				Enabled: st.open.Get() && st.rr.Root != "", Repo: st.rr}
 		},
 		func(fctx context.Context, key gitFlowConfigKey) (gitFlowLoaded, error) {
+			gen, owner := st.generation, st.pendingOwner+1
+			active := func() bool { return st.generation == gen && st.open.Peek() }
 			ctx.Post(func() {
-				if st.open.Peek() && !st.pending.Peek() {
+				if active() && st.pendingOwner < owner {
+					st.pendingOwner = owner
 					st.pending.Set(true)
 				}
 			})
 			loaded, err := a.loadGitFlowConfig(fctx, key)
 			ctx.Post(func() {
-				st.pending.Set(false)
+				if active() && st.pendingOwner <= owner {
+					st.pendingOwner = 0
+					st.pending.Set(false)
+				}
 			})
 			return loaded, err
 		},
@@ -890,7 +900,12 @@ func (a *app) mountGitFlowDialog() {
 				})
 			})
 		})
-	}, modalAction{label: "关闭", autoFocus: true, onClick: func() { st.open.Set(false) }})
+	}, modalAction{label: "关闭", autoFocus: true, onClick: func() {
+		st.generation++
+		st.pendingOwner = 0
+		st.open.Set(false)
+		st.pending.Set(false)
+	}})
 }
 
 func (a *app) gitFlowInitForm(st *gitFlowDialogState, m Meta) {
