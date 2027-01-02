@@ -9,13 +9,21 @@
 
 ### Added
 
+- Git Flow 后台刷新等待提示与过期刷新保护（2027-01-02，`8c9a1e8`、`f7754ac`，经 `b778667` 合入 `main`）：后台刷新 Git Flow 配置时显示“正在刷新 Git Flow 配置…”提示并保留已有表单；被更新请求取代的旧刷新完成后不会关闭当前提示。独立审核发现并修正了旧刷新覆盖新提示的问题；本地全量测试 418.593s 通过。实际 CI [run 53254283248](https://github.com/lishuangquan1987/lithe/actions/runs/53254283248) 仅 Windows 成功，Ubuntu/macOS 的失败来自后续在主分支修正的测试就绪等待。仅覆盖 Git Flow 刷新反馈，不表示所有异步操作都有进度提示。
+
 - 打开仓库和作者身份等待反馈（2027-01-02，`46900b4`、`c93a1a2`；[R114 验证与测试记录](docs/superpowers/plans/2027-01-02-r114-wait-feedback.md)）：打开不在最近列表中的路径时显示转圈与“正在打开仓库…”，作者身份刷新时保留旧身份并显示“正在刷新作者身份…”且禁用提交；后续修正测试等待以验证实际界面。最终提交真实 CI 三平台成功。仅覆盖这些等待反馈，不表示所有异步操作或完整性能验收已完成。
 
 - 高密度侧栏默认折叠（2027-01-02，`13521e6`；对应 [CI](https://github.com/lishuangquan1987/lithe/actions/runs/53191883755) Windows/Ubuntu 成功、macOS 失败，见 [R77 交付记录](docs/superpowers/plans/2027-01-02-r77-reviewed-delivery.md)）：本地引用超过 300 条时，Workspace、标签、远程和普通分支组默认折叠，当前分支的路径祖先保留；展开顶层后也只展开用户打开的组，查询清空后不丢失显式折叠状态。普通规模仓库沿用展开行为。仅确认局部测试、定向 vet 和 Tester 截图，不表示 M2 或性能验收完成。详见 [R77 交付记录](docs/superpowers/plans/2027-01-02-r77-reviewed-delivery.md)。
 
 ### Fixed
 
+- 测试就绪等待修正（2027-01-02，`28543c1`）：shell 与仓库页签测试在断言/点击前等待实际可见内容，保留原有内容、代际与禁用断言；独立审核通过，本地全量测试 417.335s 通过。对应真实 CI [run 53268777392](https://github.com/lishuangquan1987/lithe/actions/runs/53268777392) 的 Windows、macOS 成功，Ubuntu 在 `TestHunkPatchErrorRetries` 失败（见下方已知问题）；不代表当前主分支 CI 全绿。
+
 - 贮藏文件搜索计数（2027-01-02，`a1c9015`）：只读贮藏视图的文件总数随查询变化，局部匹配显示实际数量，无匹配显示 0，清空恢复总数。计数不改变选中文件或 Git 数据。详见 [R77 交付记录](docs/superpowers/plans/2027-01-02-r77-reviewed-delivery.md)。
+
+### Known issues
+
+- 差异块错误重试偶发无法点击（2027-01-02，正式 `main` `28543c1`，实际 CI [run 53268777392](https://github.com/lishuangquan1987/lithe/actions/runs/53268777392)）：Ubuntu 的 `TestHunkPatchErrorRetries` 在 `Tester.Click("重试")` 处报元素无尺寸或不可达；本地可复现。诊断副本在失败帧观察到右侧差异面板本身仍占 581.88 DIP，但其内容子树处于未布局状态；尚无经过验证的生产修复，也不将未最小化的证据直接归为上游缺陷。详见[验收状态](docs/acceptance/m1/manual-status.md)。当前主分支 CI 不得记为全绿。
 
 ### Added
 

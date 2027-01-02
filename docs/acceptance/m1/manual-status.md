@@ -1298,3 +1298,13 @@ R6016 未归因失败保留，不据此称本地 full 已稳定全绿。
   645仍pass（仅TestCheckoutRemoteUsesDWIM转fail）、新增2 pass、5 skip名称
   不变，无测试丢失。三次本地full均未clean（第1次完整fail+Clone挂起；第2次
   中途停；第3次完整1 R6016 fail），不归因环境噪声、不称R6016根因已解或全绿。
+
+## 2027-01-02 发布进度与差异块重试布局阻断（自动测试与诊断，不是真机验收）
+
+- 正式 `main` 在 `28543c1a08fb5098baebce3334b1f6412f8a9244`（与 `origin/main` 相同）；本地草稿 `m1-everyday-mvp` 仍为 `6421b8e09f70eecf85ec9461393955aaf05e79b1`，未合并、未推送。下列诊断仅在隔离副本中进行，主树不包含生产或测试修复。
+- 已交付并进入正式 `main`：`0a20a36` 包含打开仓库/作者身份等待反馈与相关测试就绪修正的内容（对应 `46900b4`、`c93a1a2`；[R114 记录](../../superpowers/plans/2027-01-02-r114-wait-feedback.md)），真实 CI [run 53250793858](https://github.com/lishuangquan1987/lithe/actions/runs/53250793858) 三平台成功；`b778667` 包含 Git Flow 后台刷新等待提示（`8c9a1e8`）与过期刷新保护（`f7754ac`），本地全量 418.593s 通过，真实 CI [run 53254283248](https://github.com/lishuangquan1987/lithe/actions/runs/53254283248) 仅 Windows 成功，Ubuntu/macOS 失败在测试就绪等待；`28543c1` 修正 shell/仓库页签测试仅在内容可见后断言，本地全量 417.335s 通过、独立审核通过。这些仅限于所述等待反馈与测试就绪范围，不代表 SourceTree parity 全部完成、真机验收通过或性能达标。
+- 截至本次文档更新前的实际 CI（2027-01-02 再次经 GitHub API 核对）：`28543c1` 的 [run 53268777392](https://github.com/lishuangquan1987/lithe/actions/runs/53268777392) 为 completed/failure；Windows、macOS 成功，Ubuntu 在 `go test ./...` 的 `TestHunkPatchErrorRetries`（`ui_diff_test.go:580`）失败：`ui: no element labeled "重试" takes a click at its middle: another or a scroll bar covers it, it has no size, or it is outside the window`。因此 `main` 的 CI 不能记为全绿。
+- 该失败可在未改生产代码与测试的隔离副本重复（例如 R128 `r128-pristine-now.json` 2395 pass / 5 fail；R129 `r129-exact-original.json` 1796 pass / 4 fail；R130 使用独立宿主事件循环时原测试仍 744 pass / 6 fail）。R130 表明把测试回调实际投递后仍会复现，故不能把“测试队列未投递”当作已证实根因。
+- 已拒绝的捷径均仍有真实失败，不应再作为修复：只重试补丁 4194 pass / 6 fail（R129 `r129-patch-only-stress-data.txt`）；仅改变差异挂载键 2543 pass / 7 fail（`r129-comparable-key.txt`）；公开窗口尺寸复位 2542 pass / 8 fail（`r129-comparable-nudge.txt`）；此前的额外帧、计时器与重排操作也不是可靠修复。
+- R131 本轮在临时 vendor 副本增加只读布局状态诊断（不修改依赖缓存、不提交、不发布）。在捕获的失败帧中，右侧差异面板节点自身仍为 581.88×509.33 DIP 且已布局，但其差异内容子树（`diffLoaded`、正文与错误面板等）为未布局（`laid=false`、矩形 0×0），所以“重试”等控件没有尺寸。事件追踪显示待处理布局标记停留在差异面板及其祖先链的中段，根节点没有布局脏标记，随后帧的 `layout()` 未进入该子树（R131 本轮副本 2395 pass / 5 fail，5 次失败均带失败帧转储，`r131-trace-perrun.txt`）。这证明失败状态至少涉及布局状态传播/更新问题，但是否为应用用法、MyGo 布局实现缺陷或二者的组合仍需最小复现确认；当前不改依赖，也不向上游提交未验证 Issue。
+- 后续需要分别建立“布局脏标记遗留”与“原测试就绪谓词”的可控最小复现，确认原因后按 TDD、独立审核、完整本地测试与真实 CI 闭环处理；不要用重挂载、强制尺寸或延时掩盖。本文件记录的 §6.2 真机清单与 M1 退出标准仍未完成，`docs/performance.md` 的性能预算仍未达标；正式发布与 goal 均不标记完成。

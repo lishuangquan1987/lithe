@@ -12,8 +12,8 @@
 > Lithe（/laɪð/）：轻盈、柔韧、动作流畅。
 > 一个用 Go 和 MyGo 原生 UI 写的跨平台 Git 客户端：保留 SourceTree 那种“打开就能干活”的完整体验，同时把卡顿、假死和状态错乱留在过去。
 
-> **当前状态：Pre-alpha（M1 功能实现完成，验收未完成）**
-> M1 日常功能以及 Search、远端管理、设置、克隆、Git Flow 等 SourceTree parity 功能面已落地。2026-12-30 的真实 10k 仓库复测中，首屏加载仍高于[性能预算](docs/performance.md)，真机人工验收也未完成，因此 M1 退出标准尚未达成；详见[路线图](docs/roadmap.md)与[验收状态](docs/acceptance/m1/manual-status.md)。
+> **当前状态：Pre-alpha（M1 功能实现完成，验收未完成；主分支 CI 存在未解决失败）**
+> M1 日常功能以及 Search、远端管理、设置、克隆、Git Flow 等 SourceTree parity 功能面已落地。2027-01-02 已向正式 `main` 合入打开仓库/作者身份等待反馈与 Git Flow 后台刷新等待提示；`main` 的 `28543c1` CI（[run 53268777392](https://github.com/lishuangquan1987/lithe/actions/runs/53268777392)）Windows、macOS 成功，Ubuntu 在 `TestHunkPatchErrorRetries` 的重试按钮点击处失败，尚待修复。2026-12-30 的真实 10k 仓库复测中，首屏加载仍高于[性能预算](docs/performance.md)，真机人工验收也未完成，因此 M1 退出标准尚未达成；详见[路线图](docs/roadmap.md)、[验收状态](docs/acceptance/m1/manual-status.md)与[更新日志](CHANGELOG.md)。
 
 ---
 
