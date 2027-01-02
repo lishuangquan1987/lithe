@@ -590,6 +590,9 @@ type gitFlowDialogState struct {
 	cfg           GitFlowConfig
 	loadedRev     int
 	loadedRefresh int
+	pending       *ui.Signal[bool]
+	pendingOwner  int
+	generation    int
 }
 
 func newGitFlowDialogState() *gitFlowDialogState {
@@ -601,6 +604,7 @@ func newGitFlowDialogState() *gitFlowDialogState {
 		featurePrefix: ui.NewSignal("feature/"), releasePrefix: ui.NewSignal("release/"),
 		hotfixPrefix: ui.NewSignal("hotfix/"), versionTagPrefix: ui.NewSignal(""),
 		suffix: ui.NewSignal(""), finishBranch: ui.NewSignal(""), err: ui.NewSignal(""),
+		pending: ui.NewSignal(false),
 	}
 }
 
@@ -626,6 +630,9 @@ func openGitFlowDialog(a *app, m Meta) {
 	st.err.Set("")
 	st.loadedRev = 0
 	st.loadedRefresh = 0
+	st.generation++
+	st.pendingOwner = 0
+	st.pending.Set(false)
 	st.rev.Set(st.rev.Peek() + 1)
 	st.open.Set(true)
 }
@@ -767,26 +774,46 @@ type gitFlowLoaded struct {
 }
 
 func (a *app) newGitFlowConfigAsync(st *gitFlowDialogState) *ui.Async[gitFlowLoaded] {
+	ctx := ui.Current()
 	return ui.NewAsync(
 		func() gitFlowConfigKey {
 			return gitFlowConfigKey{Gen: st.gen, Rev: st.rev.Get(), RefreshRev: a.refreshRev.Get(),
 				Enabled: st.open.Get() && st.rr.Root != "", Repo: st.rr}
 		},
 		func(fctx context.Context, key gitFlowConfigKey) (gitFlowLoaded, error) {
-			if !key.Enabled || key.Repo.Root == "" {
-				return gitFlowLoaded{Rev: key.Rev, RefreshRev: key.RefreshRev}, nil
-			}
-			cfg, err := a.hooks.loadGitFlowConfig(fctx, a.runner, key.Repo)
-			if err != nil {
-				return gitFlowLoaded{}, err
-			}
-			m, err := a.hooks.loadMeta(fctx, a.runner, key.Repo)
-			if err != nil {
-				return gitFlowLoaded{}, err
-			}
-			return gitFlowLoaded{Rev: key.Rev, RefreshRev: key.RefreshRev, Config: cfg, Meta: m}, nil
+			gen, owner := st.generation, st.pendingOwner+1
+			active := func() bool { return st.generation == gen && st.open.Peek() }
+			ctx.Post(func() {
+				if active() && st.pendingOwner < owner {
+					st.pendingOwner = owner
+					st.pending.Set(true)
+				}
+			})
+			loaded, err := a.loadGitFlowConfig(fctx, key)
+			ctx.Post(func() {
+				if active() && st.pendingOwner <= owner {
+					st.pendingOwner = 0
+					st.pending.Set(false)
+				}
+			})
+			return loaded, err
 		},
 	)
+}
+
+func (a *app) loadGitFlowConfig(ctx context.Context, key gitFlowConfigKey) (gitFlowLoaded, error) {
+	if !key.Enabled || key.Repo.Root == "" {
+		return gitFlowLoaded{Rev: key.Rev, RefreshRev: key.RefreshRev}, nil
+	}
+	cfg, err := a.hooks.loadGitFlowConfig(ctx, a.runner, key.Repo)
+	if err != nil {
+		return gitFlowLoaded{}, err
+	}
+	m, err := a.hooks.loadMeta(ctx, a.runner, key.Repo)
+	if err != nil {
+		return gitFlowLoaded{}, err
+	}
+	return gitFlowLoaded{Rev: key.Rev, RefreshRev: key.RefreshRev, Config: cfg, Meta: m}, nil
 }
 
 func (d *dialogController) gitFlowMeta(st *gitFlowDialogState) Meta {
@@ -797,6 +824,13 @@ func (a *app) mountGitFlowDialog() {
 	st := a.dialogs().gitFlow
 	d := a.dialogs()
 	config := a.newGitFlowConfigAsync(st)
+	ui.Watch(func() bool { return st.pending.Get() }, func(now, _ bool) {
+		if now {
+			ui.Current().AddToast(ui.Toast{ID: "gitflow-refresh", Title: "正在刷新 Git Flow 配置…", Timeout: -1})
+		} else {
+			ui.Current().CloseToast("gitflow-refresh")
+		}
+	})
 	t := ui.Untrack(ui.Current().Theme)
 	errorView := func(err error, reset func()) {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(8)).Children(func() {
@@ -866,7 +900,12 @@ func (a *app) mountGitFlowDialog() {
 				})
 			})
 		})
-	}, modalAction{label: "关闭", autoFocus: true, onClick: func() { st.open.Set(false) }})
+	}, modalAction{label: "关闭", autoFocus: true, onClick: func() {
+		st.generation++
+		st.pendingOwner = 0
+		st.open.Set(false)
+		st.pending.Set(false)
+	}})
 }
 
 func (a *app) gitFlowInitForm(st *gitFlowDialogState, m Meta) {
