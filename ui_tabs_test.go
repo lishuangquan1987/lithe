@@ -64,7 +64,7 @@ func TestRepoTabOpenSwitchClose(t *testing.T) {
 	tt := ui.NewTester(a.view, 1080, 700)
 	t.Cleanup(tt.Close)
 	waitTesterUntil(t, tt, "tab A loaded", func() bool {
-		return a.repoInfo.Peek().Root == rrA.Root && a.sidebarPick.Peek() != ""
+		return a.repoInfo.Peek().Root == rrA.Root && a.sidebarPick.Peek() != "" && tt.HasText("alpha.txt")
 	})
 	if !tt.HasText("alpha") || !tt.HasText("beta") || !tt.HasText("alpha.txt") {
 		t.Fatalf("two tabs or repo A content missing: %q", tt.Texts())
@@ -78,7 +78,7 @@ func TestRepoTabOpenSwitchClose(t *testing.T) {
 		t.Fatalf("click tab B: %v", err)
 	}
 	waitTesterUntil(t, tt, "tab B loaded", func() bool {
-		return a.repoInfo.Peek().Root == rrB.Root && a.sidebarPick.Peek() != "" && callsB.Load() > beforeSwitchB
+		return a.repoInfo.Peek().Root == rrB.Root && a.sidebarPick.Peek() != "" && callsB.Load() > beforeSwitchB && tt.HasText("beta.txt")
 	})
 	if a.repoPath.Peek() != rrB.Root || !tt.HasText("beta.txt") || tt.HasText("alpha.txt") {
 		t.Fatalf("clicking B did not switch content: root=%q texts=%q", a.repoPath.Peek(), tt.Texts())
@@ -172,7 +172,7 @@ func TestRepoTabSwitchDoesNotCancelWrite(t *testing.T) {
 	// Switch to B while the write is waiting. This must only cancel reads.
 	a.activateTab(rrB.Root)
 	waitTesterUntil(t, tt, "B loaded while write waits", func() bool {
-		return a.repoInfo.Peek().Root == rrB.Root && a.sidebarPick.Peek() != "" && callsB.Load() > beforeB
+		return a.repoInfo.Peek().Root == rrB.Root && a.sidebarPick.Peek() != "" && callsB.Load() > beforeB && tt.HasText("beta.txt")
 	})
 	if writeCtx == nil || writeCtx.Err() != nil {
 		t.Fatalf("tab switch cancelled the write context: %v", writeCtx.Err())
@@ -203,7 +203,7 @@ func TestRepoTabSwitchDoesNotCancelWrite(t *testing.T) {
 	beforeA := callsA.Load()
 	a.activateTab(rrA.Root)
 	waitTesterUntil(t, tt, "A reloads after background write", func() bool {
-		return a.repoInfo.Peek().Root == rrA.Root && callsA.Load() > beforeA && a.sidebarPick.Peek() != ""
+		return a.repoInfo.Peek().Root == rrA.Root && callsA.Load() > beforeA && a.sidebarPick.Peek() != "" && tt.HasText("alpha.txt")
 	})
 	if a.commitMessage.Peek() != "" || a.amend.Peek() {
 		t.Fatalf("stale A draft/amend not cleared after write: message=%q amend=%v",
@@ -836,7 +836,7 @@ func TestSourceTreeShellAndWorkspaceOrder(t *testing.T) {
 	a, _ := newShellFixture(t, shellTestMeta())
 	tt := ui.NewTester(a.view, 1080, 700)
 	t.Cleanup(tt.Close)
-	waitTesterUntil(t, tt, "loaded", func() bool { return a.sidebarPick.Peek() != "" })
+	waitTesterUntil(t, tt, "loaded", func() bool { return a.sidebarPick.Peek() != "" && tt.HasText("WORKSPACE") })
 	texts := tt.Texts()
 	order := []string{
 		"文件(F)", "编辑(E)", "查看(V)", "仓库(R)", "操作(A)", "工具(T)", "帮助(H)",
@@ -872,7 +872,7 @@ func TestWorkspaceShortcutsCtrl1To3(t *testing.T) {
 	a, _ := newShellFixture(t, shellTestMeta())
 	tt := ui.NewTester(a.view, 1080, 700)
 	t.Cleanup(tt.Close)
-	waitTesterUntil(t, tt, "loaded", func() bool { return a.sidebarPick.Peek() != "" })
+	waitTesterUntil(t, tt, "loaded", func() bool { return a.sidebarPick.Peek() != "" && tt.HasText("WORKSPACE") })
 	tt.Key(ui.Cmd, ui.Key3)
 	tt.Frame()
 	if a.sidebarPick.Peek() != "search" {
@@ -908,7 +908,7 @@ func TestDisabledMenusExplainReasonsAndCloneEntry(t *testing.T) {
 	a, _ := newShellFixture(t, shellTestMeta())
 	tt := ui.NewTester(a.view, 1080, 700)
 	t.Cleanup(tt.Close)
-	waitTesterUntil(t, tt, "loaded", func() bool { return a.sidebarPick.Peek() != "" })
+	waitTesterUntil(t, tt, "loaded", func() bool { return a.sidebarPick.Peek() != "" && tt.HasText("WORKSPACE") })
 	if err := tt.Click("操作(A)"); err != nil {
 		t.Fatalf("open operations menu: %v", err)
 	}

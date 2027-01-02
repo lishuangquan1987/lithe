@@ -261,7 +261,7 @@ func TestShell(t *testing.T) {
 	a, _ := newShellFixture(t, meta)
 	tt := ui.NewTester(a.view, 1080, 700)
 	t.Cleanup(tt.Close)
-	waitTesterUntil(t, tt, "meta loaded", func() bool { return a.sidebarPick.Peek() != "" })
+	waitTesterUntil(t, tt, "meta loaded", func() bool { return a.sidebarPick.Peek() != "" && tt.HasText("WORKSPACE") })
 
 	for _, want := range []string{"文件(F)", "编辑(E)", "查看(V)", "仓库(R)", "操作(A)", "工具(T)", "帮助(H)",
 		"提交", "获取", "拉取", "推送", "分支", "合并", "贮藏", "丢弃", "标签",
@@ -297,7 +297,7 @@ func TestShellBusyDisablesWritesButNotRefresh(t *testing.T) {
 	a, _ := newShellFixture(t, meta)
 	tt := ui.NewTester(a.view, 1080, 700)
 	t.Cleanup(tt.Close)
-	waitTesterUntil(t, tt, "meta loaded", func() bool { return a.sidebarPick.Peek() != "" })
+	waitTesterUntil(t, tt, "meta loaded", func() bool { return a.sidebarPick.Peek() != "" && tt.HasText("WORKSPACE") })
 	waitTesterUntil(t, tt, "buttons", func() bool { _, ok := tt.AccessByRole(ui.RoleButton, "获取"); return ok })
 
 	release := make(chan struct{})
@@ -401,7 +401,7 @@ func TestShellSwitchShowsSkeleton(t *testing.T) {
 	}
 	tt := ui.NewTester(a.view, 1080, 700)
 	t.Cleanup(tt.Close)
-	waitTesterUntil(t, tt, "repo A loaded", func() bool { return a.sidebarPick.Peek() != "" })
+	waitTesterUntil(t, tt, "repo A loaded", func() bool { return a.sidebarPick.Peek() != "" && tt.HasText("WORKSPACE") })
 	if !tt.HasText("WORKSPACE") {
 		t.Fatalf("repo A not shown: %q", tt.Texts())
 	}
@@ -425,7 +425,7 @@ func TestShellSwitchShowsSkeleton(t *testing.T) {
 		t.Fatalf("sidebarPick not cleared on switch: %q", a.sidebarPick.Peek())
 	}
 	close(release)
-	waitTesterUntil(t, tt, "repo B loaded", func() bool { return a.sidebarPick.Peek() != "" })
+	waitTesterUntil(t, tt, "repo B loaded", func() bool { return a.sidebarPick.Peek() != "" && tt.HasText("WORKSPACE") })
 	if !tt.HasText("WORKSPACE") || a.repoInfo.Peek().Root != newRepo.Root {
 		t.Fatalf("repo B not shown: %q", tt.Texts())
 	}
