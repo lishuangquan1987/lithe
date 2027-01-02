@@ -19,5 +19,12 @@
 - 独立审核复核：新测试 `-count=20` 全过；原失败测试 `-count=50 '-cpu=2,4,8'` 全过；`go tool mygo vet .` 退出码 0。
 - 本地全量：2027-01-02 23:04:57–23:11:56，`go test -json -count=1 -timeout 30m ./...` 退出码 0；**764 test pass / 0 fail / 6 skip**，package pass=1 / fail=0 / skip=1，无 DATA RACE；证据 `r132-beta20-full.json`。`go tool mygo vet .` 退出码 0（`r132-beta20-vet.txt`）。
 - 视觉走查：在隔离工作树中以同一 Lithe 源码分别链接 beta.19 与 beta.20，重新生成 `docs/acceptance/m1` 与 `docs/acceptance/parity` 的亮/暗 × 紧凑密度 Tester 图片共 88 张；两版本 **88/88 像素一致**（`r132-screenshot-beta19-vs-beta20.txt`）。这是进程内 Tester 走查，不是真机截图。对比还发现仓库中已提交的 4 张 parity 图片（history/search 亮暗）原本就落后于当前界面（缺少签名状态行），该差异在 beta.19 与 beta.20 间相同，与本升级无关，未纳入本次改动。
-- 真实 CI（2027-01-02 23:42 +08:00 核对）：[run 53316934005](https://github.com/lishuangquan1987/lithe/actions/runs/53316934005) 最终 completed/failure：Ubuntu job 于 23:27:24 成功、Windows job 于 23:29:28 成功，macOS job 被取消、未产生运行结果；因此不能记为三端全绿，macOS 覆盖待后续复跑。
+- 真实 CI（2027-01-02 23:42 +08:00 核对）：[run 53316934005](https://github.com/lishuangquan1987/lithe/actions/runs/53316934005) 最终 completed/failure：Ubuntu job 于 23:27:24 成功、Windows job 于 23:29:28 成功，macOS job 被取消、未产生运行结果；因此不能记为三端全绿。
 - 边界：此次升级只消除所述布局脏标记失效及 fast layout 切片缓存问题，不表示全部异步等待、M1 §6.2 真机人工验收、性能预算或完整 SourceTree parity 已完成；未做真机运行验收。上游 #5037 的 fast layout 扩容窗口没有另写 Lithe 侧确定性用例，其保护由上游 `TestFastLayoutRefreshesSlicesAfterGrowNodes` 与本次压力/全量测试覆盖。
+
+## 后续 CI 复核（交接后）
+
+- 2027-01-02 23:55 +08:00 核对 GitHub API（交接后）：文档提交 `9ebfce1` 的 [run 53319396203](https://github.com/lishuangquan1987/lithe/actions/runs/53319396203) 最终 **completed/success**；Ubuntu（含 race）、Windows、macOS 三个 job 均 success（完成时间分别约 23:44:33、23:45:26、23:49:02 +08:00）。该提交与 `d413de4` 使用同一份 Go 依赖与测试代码，只多出文档改动，因此同一 Go 树的 macOS 覆盖已由这次 run 补足。
+- 这不改写历史事实：`d413de4` 的 [run 53316934005](https://github.com/lishuangquan1987/lithe/actions/runs/53316934005) 仍是 completed/failure、macOS job 被取消；`7136f4d` 的 run 53311227567 同样为 completed/failure、macOS job 被取消。证据保存于 `%TEMP%\lithe-r53-evidence\r133-docs-ci-run.json` 与 `r133-docs-ci-jobs.json`。
+- README、`docs/development.md` 与 `docs/roadmap.md`（顶部状态及第 140 行）中关于 macOS 覆盖的旧表述已同步更新；三处均保留 `d413de4` 原 run 为 completed/failure、macOS job 被取消的事实。
+- 三端 CI 仍不等于 M1 §6.2 真机人工验收、性能预算或完整 SourceTree parity 完成；相关未完成结论不变。

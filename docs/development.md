@@ -133,7 +133,7 @@ go tool mygo vet .
 
 历史示例：[`9136cc2` 的 Windows、Ubuntu、macOS CI 运行](https://github.com/lishuangquan1987/lithe/actions/runs/53200434357) 均成功：三端普通测试、vet 和禁用 CGO 的测试通过，Ubuntu 的竞态测试通过；另外两端的竞态测试按配置跳过。这只代表该提交的自动化检查，不代替真机人工验收或性能预算。
 
-当前状态（2027-01-02）：正式 `main` 的 `d413de4` 已将 MyGo 升至 `v1.0.0-beta.20`，采用上游 #5029/#5030、#5037 的布局修复；原 `TestHunkPatchErrorRetries` 偶发失败已不再复现（压力 4800 pass / 0 fail，本地全量 764 pass / 0 fail / 6 skip、无 DATA RACE，独立审核通过）。该提交的真实 CI [run 53316934005](https://github.com/lishuangquan1987/lithe/actions/runs/53316934005) 最终 completed/failure：Ubuntu、Windows 成功，macOS job 被取消、未产生运行结果，不能记为三端全绿，macOS 覆盖待后续复跑。不要用旧提交的失败记录推断当前 `main` 仍受该布局阻断；进度与证据见[验收状态](acceptance/m1/manual-status.md)。
+当前状态（2027-01-02）：正式 `main` 的 `d413de4` 已将 MyGo 升至 `v1.0.0-beta.20`，采用上游 #5029/#5030、#5037 的布局修复；原 `TestHunkPatchErrorRetries` 偶发失败已不再复现（压力 4800 pass / 0 fail，本地全量 764 pass / 0 fail / 6 skip、无 DATA RACE，独立审核通过）。该提交的真实 CI [run 53316934005](https://github.com/lishuangquan1987/lithe/actions/runs/53316934005) 最终 completed/failure：Ubuntu、Windows 成功，macOS job 被取消、未产生运行结果，不能记为三端全绿。同一份 Go 代码的文档提交 `9ebfce1` 的 [run 53319396203](https://github.com/lishuangquan1987/lithe/actions/runs/53319396203) 随后 completed/success（Ubuntu 含 race、Windows、macOS），补足了 macOS 覆盖；不要用旧提交的失败记录推断当前 `main` 仍受该布局阻断；进度与证据见[验收状态](acceptance/m1/manual-status.md)。
 
 测试需要真实 `git` 与临时目录，不访问网络（网络类测试用本地裸仓库做远端）。
 
