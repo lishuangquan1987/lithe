@@ -410,7 +410,7 @@ func TestSidebarView(t *testing.T) {
 
 	tt := ui.NewTester(a.view, 1080, 700)
 	t.Cleanup(tt.Close)
-	waitTesterUntil(t, tt, "repository loaded", func() bool { return a.sidebarPick.Peek() != "" })
+	waitTesterUntil(t, tt, "repository loaded", func() bool { return a.sidebarPick.Peek() != "" && tt.HasText("WORKSPACE") })
 	if a.sidebarPick.Peek() != "working" {
 		t.Fatalf("default sidebar pick = %q, want working", a.sidebarPick.Peek())
 	}
@@ -505,7 +505,7 @@ func TestSidebarFilterAndCollapseAffectOnlyTheTree(t *testing.T) {
 
 	tt := ui.NewTester(a.view, 1080, 700)
 	t.Cleanup(tt.Close)
-	waitTesterUntil(t, tt, "repository loaded", func() bool { return a.sidebarPick.Peek() != "" })
+	waitTesterUntil(t, tt, "repository loaded", func() bool { return a.sidebarPick.Peek() != "" && tt.HasText("WORKSPACE") })
 	if tt.HasText("子模块") {
 		t.Fatalf("repository without submodules showed the section: %q", tt.Texts())
 	}
