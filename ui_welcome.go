@@ -1,6 +1,8 @@
 package main
 
 import (
+	"slices"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/lishuangquan1987/mygo-antdesign/v2/ant"
@@ -30,6 +32,14 @@ func welcomeView(a *app) {
 	).Children(func() {
 		ui.Text("Lithe").Style(s.FontSize(28), s.FontWeight(s.Bold), s.TextColor(t.Text))
 		ui.Text("轻盈、原生、不卡顿的 Git 客户端").Style(s.FontSize(13), s.TextColor(t.TextMuted))
+		ui.Show(func() bool {
+			return a.openBusy.Get() && !slices.Contains(a.recentRepos.Get(), a.openTarget.Get())
+		}, func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+				ant.Spinner()
+				ui.Text("正在打开仓库…").Style(s.FontSize(12), s.TextColor(t.TextMuted))
+			})
+		})
 
 		ui.Column().Style(s.Width(560), s.MaxWidth(560), s.Gap(6)).Children(func() {
 			ui.Text("最近仓库").Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(t.TextMuted))

@@ -230,6 +230,12 @@ func (a *app) commitPanelView(meta *ui.Async[Meta], st *workcopyState, identity 
 					ui.Refresh(identity)
 				}))
 			} else {
+				ui.Show(func() bool { return ui.IsPending(func() { _ = identity.Get() }) }, func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Grow(1)).Children(func() {
+						ant.Spinner()
+						ui.Text("正在刷新作者身份…").Style(s.FontSize(12), s.TextColor(t.TextMuted))
+					})
+				})
 				ui.Text(authorIdentityText(id)).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Grow(1))
 			}
 			a.commitOptions(meta)
