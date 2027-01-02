@@ -52,7 +52,7 @@ Lithe 是一个**单进程、单二进制**的桌面应用，由四层组成：
 | **系统 `git` 作为引擎** | 与用户终端行为 100% 一致；自动兼容 hooks、config、凭据助手、LFS、签名、新特性；无需维护对象库 | 需要 fork 进程与解析文本；对策见 §5：机器格式、限额、并发规范、结果校验 |
 | **不引入 go-git / libgit2** | 前者对复杂操作（rebase/merge 策略）覆盖有限；后者引入 CGO 与构建复杂度 | — |
 
-当前 `go.mod` 固定 `github.com/egoist/mygo v1.0.0-beta.19`，升级时需按其迁移说明逐项核对。
+当前 `go.mod` 固定 `github.com/egoist/mygo v1.0.0-beta.20`（采用上游 #5029/#5030、#5037 布局修复），升级时需按其迁移说明逐项核对。
 
 ## 3. MyGo 编程模型要点（团队约定）
 
@@ -77,7 +77,7 @@ import "github.com/lishuangquan1987/mygo-antdesign/v2/ant"
 ```
 
 - 唯一公开包是 `ant`（主题、控件、图标、缺口控件都在其中）；不要导入 `internal/...`。
-- 依赖固定为 `github.com/lishuangquan1987/mygo-antdesign/v2 v2.0.3`，配套 `github.com/egoist/mygo v1.0.0-beta.19`。历史 `v2.0.0` tag 的命名打包问题不再约束当前版本。
+- 依赖固定为 `github.com/lishuangquan1987/mygo-antdesign/v2 v2.0.3`；其 `go.mod` 仍声明 MyGo `v1.0.0-beta.19`，Lithe 通过 `go.mod` 的 MVS 选用 `github.com/egoist/mygo v1.0.0-beta.20`。历史 `v2.0.0` tag 的命名打包问题不再约束当前版本。
 - 两条版本线不可混用：v2 对应 MyGo v1.x（信号模型）；v1.x 是 MyGo v0.11.1 的冻结线，不适用于本项目。
 
 **使用边界**

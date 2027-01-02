@@ -1,7 +1,7 @@
 # 路线图
 
 > 目标：先做到“每天用得不别扭”（M1），再做到“SourceTree 能做的它都能做”（M2），最后打磨到可以正式发布（M3）。
-> 最后更新：2027-01-02 · 状态：M0 已完成；M1 功能实现完成，但性能未达标、真机/人工验收未完成，退出标准尚未达成；正式 `main` 最新 CI 仍有差异重试测试失败
+> 最后更新：2027-01-02 · 状态：M0 已完成；M1 功能实现完成，但性能未达标、真机/人工验收未完成，退出标准尚未达成；差异重试布局问题已由 MyGo beta.20 升级修复，修复提交 CI 的 Ubuntu/Windows 成功，macOS job 被取消，不能记为三端全绿
 
 ## 里程碑总览
 
@@ -135,7 +135,9 @@
 - [ ] 性能：大仓库（monorepo）实测与调优；内存上限治理
 - [ ] 可选崩溃日志（默认关闭，需用户同意后上传）
 
-> 2027-01-02 交付与阻断：打开新的仓库路径与作者身份刷新的可见等待提示内容已随 `0a20a36` 进入正式 `main`（对应 `46900b4`、`c93a1a2`；见 [R114 等待反馈与验证记录](superpowers/plans/2027-01-02-r114-wait-feedback.md)）；Git Flow 后台刷新等待提示及过期刷新保护已随 `8c9a1e8`、`f7754ac` 经 `b778667` 合入 `main`；`28543c1` 进一步修正 shell/仓库页签测试仅在内容可见后再断言。实际 CI：`0a20a36`（run 53250793858）三平台成功；`b778667`（run 53254283248）仅 Windows 成功，Ubuntu/macOS 失败在测试就绪等待；`28543c1`（run 53268777392）Windows/macOS 成功，但 Ubuntu 仍在 `TestHunkPatchErrorRetries` 重试按钮点击处失败。因此当前 `main` CI 未全绿，差异重试布局问题尚无生产修复，详见[验收状态](acceptance/m1/manual-status.md)；这些进展不表示所有异步操作都有等待提示、性能验收通过或里程碑完成。
+> 2027-01-02 交付与阻断（当时状态）：打开新的仓库路径与作者身份刷新的可见等待提示内容已随 `0a20a36` 进入正式 `main`（对应 `46900b4`、`c93a1a2`；见 [R114 等待反馈与验证记录](superpowers/plans/2027-01-02-r114-wait-feedback.md)）；Git Flow 后台刷新等待提示及过期刷新保护已随 `8c9a1e8`、`f7754ac` 经 `b778667` 合入 `main`；`28543c1` 进一步修正 shell/仓库页签测试仅在内容可见后再断言。实际 CI：`0a20a36`（run 53250793858）三平台成功；`b778667`（run 53254283248）仅 Windows 成功，Ubuntu/macOS 失败在测试就绪等待；`28543c1`（run 53268777392）Windows/macOS 成功，但 Ubuntu 仍在 `TestHunkPatchErrorRetries` 重试按钮点击处失败。当时 `main` CI 未全绿，差异重试布局问题尚无生产修复；该问题随后已由下方 `d413de4` 修复，详见[验收状态](acceptance/m1/manual-status.md)。这些进展不表示所有异步操作都有等待提示、性能验收通过或里程碑完成。
+
+> 2027-01-02 后续修复：`d413de4` 将 `github.com/egoist/mygo` 升至 `v1.0.0-beta.20`，采用上游 [issue #5029](https://github.com/egoist/mygo/issues/5029)、[PR #5030](https://github.com/egoist/mygo/pull/5030) 与 [PR #5037](https://github.com/egoist/mygo/pull/5037) 的布局修复；新增确定性回归测试，原 `TestHunkPatchErrorRetries` 压力 4800 pass / 0 fail，本地全量 764 pass / 0 fail / 6 skip、无 DATA RACE，独立审核通过。真实 CI [run 53316934005](https://github.com/lishuangquan1987/lithe/actions/runs/53316934005) 最终 completed/failure：Ubuntu、Windows 成功，macOS job 被取消、未产生运行结果，不能记为三端全绿，macOS 覆盖待后续复跑；详见 [R132 记录](superpowers/plans/2027-01-02-r132-mygo-beta20-layout-fix.md)。该修复解除了差异重试布局阻断，但 M1 验收、真机检查与性能预算仍未完成。
 
 > 2027-01-02 交付进展：**高密度侧栏默认折叠**、**贮藏匹配文件计数**已推送至远端 `m1-everyday-mvp`，独立审核、实现与验证范围见 [R77 交付记录](superpowers/plans/2027-01-02-r77-reviewed-delivery.md)。这些修复没有完成 M2 全套功能或性能目标；交付时仍通过独立交付分支保护本地草稿。
 >
@@ -248,6 +250,6 @@
 | 文件监听在 Windows/Linux 的行为差异 | 漏事件或风暴 | 监听只作为刷新提示且只监听当前仓库；尾部去抖（默认 3 s，可配）+ 最大等待 15 s；窗口内事件合并为一次刷新；切换仓库立即刷新并丢弃旧事件；聚焦/手动刷新兜底 |
 | 凭据助手在后台进程的行为 | 弹窗阻塞或认证失败 | `GIT_TERMINAL_PROMPT=0`；凭据交互交由用户的 git 配置（如 GCM 的 GUI 提示仍可能出现，但不会卡住 UI 线程）；错误原文提示 |
 | MyGo 1.0 仍处 beta，API 可能变化 | 升级成本 | 固定版本；升级前读迁移说明；纯逻辑与 UI 分离降低耦合 |
-| mygo-antdesign v2 升级兼容性 | 依赖升级可能改变控件行为、视觉或测试 API | 当前固定 ant `v2.0.3`、MyGo `v1.0.0-beta.19`；旧 `v2.0.0` 命名打包问题不是当前约束。后续升级仍需编译、测试与亮/暗 + 紧凑密度走查，不复制其内部样式代码 |
+| mygo-antdesign v2 升级兼容性 | 依赖升级可能改变控件行为、视觉或测试 API | 当前固定 ant `v2.0.3`；其 `go.mod` 仍声明 MyGo `beta.19`，Lithe 通过 MVS 选用 MyGo `v1.0.0-beta.20`。旧 `v2.0.0` 命名打包问题不是当前约束。后续升级仍需编译、测试与亮/暗 + 紧凑密度走查，不复制其内部样式代码 |
 | 大仓库性能 | 列表与图计算、状态刷新变慢 | 分页 + 虚拟化 + 限额 + 基准仓库回归；必要时增加后台缓存与增量 |
 | 首次贡献者门槛（MyGo 信号模型） | 代码质量参差 | 开发指南 + 架构文档“编程模型要点” + Code Review 清单 |

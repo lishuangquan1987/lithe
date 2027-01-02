@@ -12,8 +12,8 @@
 > Lithe（/laɪð/）：轻盈、柔韧、动作流畅。
 > 一个用 Go 和 MyGo 原生 UI 写的跨平台 Git 客户端：保留 SourceTree 那种“打开就能干活”的完整体验，同时把卡顿、假死和状态错乱留在过去。
 
-> **当前状态：Pre-alpha（M1 功能实现完成，验收未完成；主分支 CI 存在未解决失败）**
-> M1 日常功能以及 Search、远端管理、设置、克隆、Git Flow 等 SourceTree parity 功能面已落地。2027-01-02 已向正式 `main` 合入打开仓库/作者身份等待反馈与 Git Flow 后台刷新等待提示；`main` 的 `28543c1` CI（[run 53268777392](https://github.com/lishuangquan1987/lithe/actions/runs/53268777392)）Windows、macOS 成功，Ubuntu 在 `TestHunkPatchErrorRetries` 的重试按钮点击处失败，尚待修复。2026-12-30 的真实 10k 仓库复测中，首屏加载仍高于[性能预算](docs/performance.md)，真机人工验收也未完成，因此 M1 退出标准尚未达成；详见[路线图](docs/roadmap.md)、[验收状态](docs/acceptance/m1/manual-status.md)与[更新日志](CHANGELOG.md)。
+> **当前状态：Pre-alpha（M1 功能实现完成，验收未完成）**
+> M1 日常功能以及 Search、远端管理、设置、克隆、Git Flow 等 SourceTree parity 功能面已落地。2027-01-02 已向正式 `main` 合入打开仓库/作者身份等待反馈与 Git Flow 后台刷新等待提示；随后 `d413de4` 将 MyGo 升级到 `v1.0.0-beta.20`，采用上游布局修复（[issue #5029](https://github.com/egoist/mygo/issues/5029)、[PR #5030](https://github.com/egoist/mygo/pull/5030)、[PR #5037](https://github.com/egoist/mygo/pull/5037)），修复了 `28543c1` 中 `TestHunkPatchErrorRetries` 的偶发重试失败（升级后本地压力 4800 pass / 0 fail，未再复现；全量 764 pass / 0 fail / 6 skip、无 DATA RACE，独立审核通过）。该提交真实 CI [run 53316934005](https://github.com/lishuangquan1987/lithe/actions/runs/53316934005) 最终 completed/failure：Ubuntu、Windows 成功，macOS job 被取消、未产生运行结果，不能记为三端全绿；macOS 覆盖待后续复跑。2026-12-30 的真实 10k 仓库复测中，首屏加载仍高于[性能预算](docs/performance.md)，真机人工验收也未完成，因此 M1 退出标准尚未达成；详见[路线图](docs/roadmap.md)、[验收状态](docs/acceptance/m1/manual-status.md)与[更新日志](CHANGELOG.md)。
 
 ---
 
@@ -76,7 +76,7 @@
 - **Git 引擎**：系统 `git` 可执行文件（建议 2.30+）
 - **平台**：Windows 10/11、macOS 12+、Linux（GTK3）
 
-> mygo-antdesign v2 当前接入状态：依赖固定为 `v2.0.3`，配套 MyGo `v1.0.0-beta.19`。这是依赖升级，不表示系统亮暗实时跟随或全平台真机验收已完成；详见[开发指南](docs/development.md#6-ui-组件库mygo-antdesign-v2)。
+> mygo-antdesign v2 当前接入状态：依赖固定为 `v2.0.3`，Lithe 通过 `go.mod` 选用 MyGo `v1.0.0-beta.20`（ant `v2.0.3` 自身 `go.mod` 仍声明 `beta.19`）。此次升级用于采用 MyGo 上游布局修复，不表示系统亮暗实时跟随或全平台真机验收已完成；详见[开发指南](docs/development.md#6-ui-组件库mygo-antdesign-v2)。
 
 ## 文档
 

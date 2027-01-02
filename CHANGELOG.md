@@ -17,13 +17,15 @@
 
 ### Fixed
 
+- 差异块重试布局阻断修复（2027-01-02，`d413de4`）：将 `github.com/egoist/mygo` 从 `v1.0.0-beta.19` 升至 `v1.0.0-beta.20`，采用上游 [issue #5029](https://github.com/egoist/mygo/issues/5029)、[PR #5030](https://github.com/egoist/mygo/pull/5030)（`arrange()` 在虚拟列表挂载新行并扩容节点表后重新取得节点指针）与 [PR #5037](https://github.com/egoist/mygo/pull/5037)（fast layout 路径刷新缓存的 nodes/styles/ext 切片）。新增确定性回归测试 `TestUILayoutAfterRowsGrowNodes`（beta.19 失败、beta.20 通过）；原 `TestHunkPatchErrorRetries` 压力 4800 pass / 0 fail，本地全量 764 pass / 0 fail / 6 skip、无 DATA RACE，独立审核通过；亮/暗 × 紧凑密度 Tester 走查 88 张图片在两版本间像素一致。真实 CI [run 53316934005](https://github.com/lishuangquan1987/lithe/actions/runs/53316934005) 最终 completed/failure：Ubuntu、Windows 成功，macOS job 被取消、未产生运行结果，不能记为三端全绿，macOS 覆盖待后续复跑。详见 [R132 记录](docs/superpowers/plans/2027-01-02-r132-mygo-beta20-layout-fix.md)。此次修复不表示性能预算、M1 真机人工验收或全部 SourceTree parity 已完成。
+
 - 测试就绪等待修正（2027-01-02，`28543c1`）：shell 与仓库页签测试在断言/点击前等待实际可见内容，保留原有内容、代际与禁用断言；独立审核通过，本地全量测试 417.335s 通过。对应真实 CI [run 53268777392](https://github.com/lishuangquan1987/lithe/actions/runs/53268777392) 的 Windows、macOS 成功，Ubuntu 在 `TestHunkPatchErrorRetries` 失败（见下方已知问题）；不代表当前主分支 CI 全绿。
 
 - 贮藏文件搜索计数（2027-01-02，`a1c9015`）：只读贮藏视图的文件总数随查询变化，局部匹配显示实际数量，无匹配显示 0，清空恢复总数。计数不改变选中文件或 Git 数据。详见 [R77 交付记录](docs/superpowers/plans/2027-01-02-r77-reviewed-delivery.md)。
 
 ### Known issues
 
-- 差异块错误重试偶发无法点击（2027-01-02，正式 `main` `28543c1`，实际 CI [run 53268777392](https://github.com/lishuangquan1987/lithe/actions/runs/53268777392)）：Ubuntu 的 `TestHunkPatchErrorRetries` 在 `Tester.Click("重试")` 处报元素无尺寸或不可达；本地可复现。诊断副本在失败帧观察到右侧差异面板本身仍占 581.88 DIP，但其内容子树处于未布局状态；尚无经过验证的生产修复，也不将未最小化的证据直接归为上游缺陷。详见[验收状态](docs/acceptance/m1/manual-status.md)。当前主分支 CI 不得记为全绿。
+- 差异块错误重试偶发无法点击（2027-01-02，正式 `main` `28543c1`，实际 CI [run 53268777392](https://github.com/lishuangquan1987/lithe/actions/runs/53268777392)；**已由上方 `d413de4` 修复，以下保留原诊断记录**）：Ubuntu 的 `TestHunkPatchErrorRetries` 在 `Tester.Click("重试")` 处报元素无尺寸或不可达；本地可复现。诊断副本在失败帧观察到右侧差异面板本身仍占 581.88 DIP，但其内容子树处于未布局状态；当时尚无经过验证的生产修复，也不将未最小化的证据直接归为上游缺陷。详见[验收状态](docs/acceptance/m1/manual-status.md)。当前主分支 CI 不得记为全绿。
 
 ### Added
 

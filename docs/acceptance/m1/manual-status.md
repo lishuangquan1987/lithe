@@ -1299,7 +1299,7 @@ R6016 未归因失败保留，不据此称本地 full 已稳定全绿。
   不变，无测试丢失。三次本地full均未clean（第1次完整fail+Clone挂起；第2次
   中途停；第3次完整1 R6016 fail），不归因环境噪声、不称R6016根因已解或全绿。
 
-## 2027-01-02 发布进度与差异块重试布局阻断（自动测试与诊断，不是真机验收）
+## 2027-01-02 发布进度与差异块重试布局阻断（自动测试与诊断，不是真机验收；已由下方 R132 修复，本节保留当时记录）
 
 - 正式 `main` 在 `28543c1a08fb5098baebce3334b1f6412f8a9244`（与 `origin/main` 相同）；本地草稿 `m1-everyday-mvp` 仍为 `6421b8e09f70eecf85ec9461393955aaf05e79b1`，未合并、未推送。下列诊断仅在隔离副本中进行，主树不包含生产或测试修复。
 - 已交付并进入正式 `main`：`0a20a36` 包含打开仓库/作者身份等待反馈与相关测试就绪修正的内容（对应 `46900b4`、`c93a1a2`；[R114 记录](../../superpowers/plans/2027-01-02-r114-wait-feedback.md)），真实 CI [run 53250793858](https://github.com/lishuangquan1987/lithe/actions/runs/53250793858) 三平台成功；`b778667` 包含 Git Flow 后台刷新等待提示（`8c9a1e8`）与过期刷新保护（`f7754ac`），本地全量 418.593s 通过，真实 CI [run 53254283248](https://github.com/lishuangquan1987/lithe/actions/runs/53254283248) 仅 Windows 成功，Ubuntu/macOS 失败在测试就绪等待；`28543c1` 修正 shell/仓库页签测试仅在内容可见后断言，本地全量 417.335s 通过、独立审核通过。这些仅限于所述等待反馈与测试就绪范围，不代表 SourceTree parity 全部完成、真机验收通过或性能达标。
@@ -1308,3 +1308,12 @@ R6016 未归因失败保留，不据此称本地 full 已稳定全绿。
 - 已拒绝的捷径均仍有真实失败，不应再作为修复：只重试补丁 4194 pass / 6 fail（R129 `r129-patch-only-stress-data.txt`）；仅改变差异挂载键 2543 pass / 7 fail（`r129-comparable-key.txt`）；公开窗口尺寸复位 2542 pass / 8 fail（`r129-comparable-nudge.txt`）；此前的额外帧、计时器与重排操作也不是可靠修复。
 - R131 本轮在临时 vendor 副本增加只读布局状态诊断（不修改依赖缓存、不提交、不发布）。在捕获的失败帧中，右侧差异面板节点自身仍为 581.88×509.33 DIP 且已布局，但其差异内容子树（`diffLoaded`、正文与错误面板等）为未布局（`laid=false`、矩形 0×0），所以“重试”等控件没有尺寸。事件追踪显示待处理布局标记停留在差异面板及其祖先链的中段，根节点没有布局脏标记，随后帧的 `layout()` 未进入该子树（R131 本轮副本 2395 pass / 5 fail，5 次失败均带失败帧转储，`r131-trace-perrun.txt`）。这证明失败状态至少涉及布局状态传播/更新问题，但是否为应用用法、MyGo 布局实现缺陷或二者的组合仍需最小复现确认；当前不改依赖，也不向上游提交未验证 Issue。
 - 后续需要分别建立“布局脏标记遗留”与“原测试就绪谓词”的可控最小复现，确认原因后按 TDD、独立审核、完整本地测试与真实 CI 闭环处理；不要用重挂载、强制尺寸或延时掩盖。本文件记录的 §6.2 真机清单与 M1 退出标准仍未完成，`docs/performance.md` 的性能预算仍未达标；正式发布与 goal 均不标记完成。
+
+## 2027-01-02 差异块重试布局修复（MyGo beta.20 升级；自动测试，不是真机验收）
+
+- 上一节的差异重试布局阻断已由正式 `main` 的 `d413de4b2178890a7bd3c4fbd55c3f919876c250` 修复（父 `7136f4d`，独立审核 `review-beta20-upgrade` 未发现阻断）：把 `github.com/egoist/mygo` 从 `v1.0.0-beta.19` 升到 `v1.0.0-beta.20`，采用上游 [issue #5029](https://github.com/egoist/mygo/issues/5029)、[PR #5030](https://github.com/egoist/mygo/pull/5030) 与 [PR #5037](https://github.com/egoist/mygo/pull/5037) 的修复。R131 诊断的旧节点指针机制与上游 #5029 一致：`arrange()` 在 `tryArrangeSingleDirty` 让虚拟列表挂载行并触发节点表扩容后，仍用旧指针清除 layout 脏位，真实节点保留脏标记而父链已清除；上游在返回后重新取得 `&e.nodes[id]`，并刷新 fast layout 缓存的切片。未修改或复制模块缓存实现，没有另提重复 Issue。
+- 本次 Lithe 侧只改依赖与测试（`go.mod`、`go.sum`、新增 `ui_layout_growth_test.go`；3 文件 +55/−1），未改生产逻辑。确定性回归测试 `TestUILayoutAfterRowsGrowNodes` 在 beta.19 基线失败（`below` 停在 y=320，期望 380），在 beta.20 上 5/5 通过；原 `TestHunkPatchErrorRetries` 以 `-count=1600 '-cpu=2,4,8'` 复跑 **4800 pass / 0 fail**。独立审核另复跑新测试 `-count=20` 与原测试 `-count=50 '-cpu=2,4,8'`，均通过；`go tool mygo vet .` 退出码 0。
+- 本地全量（beta.20，2027-01-02 23:04:57–23:11:56）：`go test -json -count=1 -timeout 30m ./...` 退出码 0，**764 test pass / 0 fail / 6 skip**，package pass=1 / fail=0 / skip=1，无 DATA RACE。与上一轮已知失败相关的布局回归测试通过；这是该次运行的本地结果，不等同于所有平台 CI。
+- 视觉走查：在隔离副本中以同一 Lithe 源码分别链接 beta.19 与 beta.20，重新生成 `docs/acceptance/m1`、`docs/acceptance/parity` 的亮/暗 × 紧凑密度 Tester 图片共 88 张，两版本 **88/88 像素一致**。这是进程内 Tester 渲染走查，不是真机运行。仓库中已提交的 4 张 parity 图片（history/search 亮暗）原本已落后于当前界面（缺少签名状态行），该差异在两版本中相同，与本升级无关，未纳入本次改动。
+- 真实 CI（2027-01-02 23:42 +08:00 核对）：[run 53316934005](https://github.com/lishuangquan1987/lithe/actions/runs/53316934005) 最终 completed/failure：Ubuntu job 于 23:27:24 成功、Windows job 于 23:29:28 成功，macOS job 被取消、未产生运行结果；不能据此记为三端全绿，macOS 覆盖待后续复跑。上一轮纯文档提交 `7136f4d` 的 [run 53311227567](https://github.com/lishuangquan1987/lithe/actions/runs/53311227567) 同样最终为 completed/failure：Windows、Ubuntu 成功，macOS job 被取消（未运行）；该提交只改文档，不能用作差异重试修复或三端全绿证据。
+- 范围与残余：`mygo-antdesign` 仍固定 `v2.0.3`，其 `go.mod` 声明 MyGo `beta.19`，Lithe 通过 MVS 选用 `beta.20`。beta.20 的 `ui/markdown` `LoadImage`/`FileImages` 签名变更未被 Lithe 使用，不影响本升级。上游 #5037 的 fast layout 扩容窗口没有另写 Lithe 侧确定性用例。本文所列自动测试、压力与像素走查不替代真机；M1 §6.2 其余真机项、M1 退出标准与性能预算仍未完成，goal 不标记完成。详见 [R132 记录](../../superpowers/plans/2027-01-02-r132-mygo-beta20-layout-fix.md)。

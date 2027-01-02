@@ -133,7 +133,7 @@ go tool mygo vet .
 
 历史示例：[`9136cc2` 的 Windows、Ubuntu、macOS CI 运行](https://github.com/lishuangquan1987/lithe/actions/runs/53200434357) 均成功：三端普通测试、vet 和禁用 CGO 的测试通过，Ubuntu 的竞态测试通过；另外两端的竞态测试按配置跳过。这只代表该提交的自动化检查，不代替真机人工验收或性能预算。
 
-当前状态（2027-01-02）：正式 `main` 的 `28543c1` 运行 [`53268777392`](https://github.com/lishuangquan1987/lithe/actions/runs/53268777392) 只有 Windows、macOS 成功，Ubuntu 在 `TestHunkPatchErrorRetries` 的重试按钮点击处失败；该问题尚无生产修复。不要用旧提交的成功示例推断当前 `main` 三端全绿，进度与证据见[验收状态](acceptance/m1/manual-status.md)。
+当前状态（2027-01-02）：正式 `main` 的 `d413de4` 已将 MyGo 升至 `v1.0.0-beta.20`，采用上游 #5029/#5030、#5037 的布局修复；原 `TestHunkPatchErrorRetries` 偶发失败已不再复现（压力 4800 pass / 0 fail，本地全量 764 pass / 0 fail / 6 skip、无 DATA RACE，独立审核通过）。该提交的真实 CI [run 53316934005](https://github.com/lishuangquan1987/lithe/actions/runs/53316934005) 最终 completed/failure：Ubuntu、Windows 成功，macOS job 被取消、未产生运行结果，不能记为三端全绿，macOS 覆盖待后续复跑。不要用旧提交的失败记录推断当前 `main` 仍受该布局阻断；进度与证据见[验收状态](acceptance/m1/manual-status.md)。
 
 测试需要真实 `git` 与临时目录，不访问网络（网络类测试用本地裸仓库做远端）。
 
@@ -147,8 +147,8 @@ Lithe 的界面控件统一来自 [mygo-antdesign](https://github.com/lishuangqu
 |---|---|
 | Go 模块 | `github.com/lishuangquan1987/mygo-antdesign/v2` |
 | 导入包 | `github.com/lishuangquan1987/mygo-antdesign/v2/ant`（唯一公开包） |
-| 当前固定版本 | `v2.0.3`（本项目配套锁定 MyGo `v1.0.0-beta.19`） |
-| 配套 MyGo | `github.com/egoist/mygo v1.0.0-beta.19`（与库 `v2.0.3` 的 `go.mod` 一致） |
+| 当前固定版本 | `v2.0.3`（本项目锁定 ant `v2.0.3`；其 `go.mod` 仍声明 MyGo `beta.19`，Lithe 通过 MVS 选用 `beta.20`） |
+| 配套 MyGo | `github.com/egoist/mygo v1.0.0-beta.20`（Lithe `go.mod` 固定；ant `v2.0.3` 的 `go.mod` 声明 `beta.19`） |
 | 文件监听模块 | `github.com/fsnotify/fsnotify` |
 | 文件监听固定版本 | `v1.10.1`（Windows ReadDirectoryChangesW / Linux inotify / macOS kqueue；三端显式递归，共用 10,000 目录上限） |
 
@@ -160,7 +160,7 @@ Lithe 的界面控件统一来自 [mygo-antdesign](https://github.com/lishuangqu
 - 更新已有锁定版本的推荐方式（读取 `go.mod` 后核对 `go.sum`）：
 
   ```sh
-  go get github.com/lishuangquan1987/mygo-antdesign/v2@v2.0.3 github.com/egoist/mygo@v1.0.0-beta.19
+  go get github.com/lishuangquan1987/mygo-antdesign/v2@v2.0.3 github.com/egoist/mygo@v1.0.0-beta.20
   ```
 
 - 后续升级：改 `go.mod` → 读库的 `CHANGELOG.md` 与 MyGo 的迁移说明 → `go build` / `go test` → 按亮/暗 × 紧凑密度走查界面 → 更新本节版本号。
@@ -176,7 +176,7 @@ Lithe 的界面控件统一来自 [mygo-antdesign](https://github.com/lishuangqu
   ant.Apply(ant.Light(ant.WithDensity(ant.Compact))) // 或 ant.Dark(...)
   ```
 
-- **主题应用与运行时切换**：当前 Lithe 仍只启动应用一次：构建根视图时用 `ant.Apply(themeToken(...))`，`system` 取启动时亮暗、`light`/`dark` 为固定值，修改需重启。`themeToken` 始终带 `ant.WithDensity(ant.Compact)`，`followSystemPreferences=true` 才追加 `ant.WithFollowSystem()`；它只叠加强调色/高对比度/文字缩放偏好，不是亮暗信号。MyGo beta.19 已有响应式 `Context.Theme()`、`SetThemes` 和 `Preferences`，**不是缺少上游 API**；Lithe 尚未接入，不能声称实时跟随已实现。后续接入应重做 ant 控件的度量/派生色，不能只再次调用 `Apply`，也不引入轮询。
+- **主题应用与运行时切换**：当前 Lithe 仍只启动应用一次：构建根视图时用 `ant.Apply(themeToken(...))`，`system` 取启动时亮暗、`light`/`dark` 为固定值，修改需重启。`themeToken` 始终带 `ant.WithDensity(ant.Compact)`，`followSystemPreferences=true` 才追加 `ant.WithFollowSystem()`；它只叠加强调色/高对比度/文字缩放偏好，不是亮暗信号。MyGo 1.0（当前 beta.20）已有响应式 `Context.Theme()`、`SetThemes` 和 `Preferences`，**不是缺少上游 API**；Lithe 尚未接入，不能声称实时跟随已实现。后续接入应重做 ant 控件的度量/派生色，不能只再次调用 `Apply`，也不引入轮询。
 - **图标**：使用 ant 内置图标（`ant.Icon` 与图标常量），不引入第二套图标库。
 - **反馈**：短消息用 `Message`，失败详情与确认统一用 `Modal`（不使用 `Notify` / `Popconfirm`）；不再手写底部 Toast 组件。
 - **Locale**：默认简体中文；M2 用 `ant.SetLocale` 切换英文。
