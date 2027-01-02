@@ -9,6 +9,8 @@
 
 ### Added
 
+- 打开仓库和作者身份等待反馈（2027-01-02，`46900b4`、`c93a1a2`；[R114 验证与测试记录](docs/superpowers/plans/2027-01-02-r114-wait-feedback.md)）：打开不在最近列表中的路径时显示转圈与“正在打开仓库…”，作者身份刷新时保留旧身份并显示“正在刷新作者身份…”且禁用提交；后续修正测试等待以验证实际界面。最终提交真实 CI 三平台成功。仅覆盖这些等待反馈，不表示所有异步操作或完整性能验收已完成。
+
 - 高密度侧栏默认折叠（2027-01-02，`13521e6`；对应 [CI](https://github.com/lishuangquan1987/lithe/actions/runs/53191883755) Windows/Ubuntu 成功、macOS 失败，见 [R77 交付记录](docs/superpowers/plans/2027-01-02-r77-reviewed-delivery.md)）：本地引用超过 300 条时，Workspace、标签、远程和普通分支组默认折叠，当前分支的路径祖先保留；展开顶层后也只展开用户打开的组，查询清空后不丢失显式折叠状态。普通规模仓库沿用展开行为。仅确认局部测试、定向 vet 和 Tester 截图，不表示 M2 或性能验收完成。详见 [R77 交付记录](docs/superpowers/plans/2027-01-02-r77-reviewed-delivery.md)。
 
 ### Fixed

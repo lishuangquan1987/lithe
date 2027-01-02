@@ -33,7 +33,7 @@ func TestSidebarDenseReferencesStartCollapsed(t *testing.T) {
 	tt := ui.NewTester(a.view, 1080, 700)
 	t.Cleanup(tt.Close)
 	waitTesterUntil(t, tt, "dense sidebar", func() bool {
-		return tt.HasText("History") && tt.HasExactText("分支") && a.sidebarCollapsed.Peek()["branch"]
+		return tt.HasText("History") && tt.HasExactText("分支") && tt.HasText("所有分支") && a.sidebarCollapsed.Peek()["branch"]
 	})
 	if tt.HasExactText("000") || tt.HasExactText("v1.000") || tt.HasExactText("release") {
 		t.Fatalf("dense reference tree exposed leaf rows on first open: %q", tt.Texts())
@@ -253,7 +253,7 @@ func TestSidebarDenseUnselectedNestedBranchStaysHidden(t *testing.T) {
 	tt := ui.NewTester(a.view, 1080, 700)
 	t.Cleanup(tt.Close)
 	waitTesterUntil(t, tt, "dense sidebar", func() bool {
-		return tt.HasExactText("分支") && tt.HasText("History") && a.sidebarCollapsed.Peek()["branch"] && a.sidebarPick.Peek() != ""
+		return tt.HasExactText("分支") && tt.HasText("History") && tt.HasText("所有分支") && a.sidebarCollapsed.Peek()["branch"] && a.sidebarPick.Peek() != ""
 	})
 	if !a.sidebarCollapsed.Peek()["gb:feature"] {
 		t.Fatal("ordinary dense branch group should start closed")

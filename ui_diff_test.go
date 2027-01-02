@@ -490,11 +490,19 @@ func TestHunkStaleFailureDoesNotRetryOldFingerprint(t *testing.T) {
 	if err := f.tt.Click("main.go"); err != nil {
 		t.Fatal(err)
 	}
-	waitTesterUntil(t, f.tt, "hunk loaded", func() bool { return f.tt.HasText("差异块 (1)") })
+	var button ui.AccessInfo
+	waitTesterUntil(t, f.tt, "hunk loaded", func() bool {
+		if f.tt.HasText("正在加载差异块…") || f.tt.HasText("正在刷新差异块…") {
+			return false
+		}
+		var ok bool
+		button, ok = f.tt.AccessByRole(ui.RoleButton, "暂存此块")
+		return f.tt.HasText("差异块 (1)") && ok && !button.Disabled && button.Bounds.W > 0 && button.Bounds.H > 0
+	})
 	patchReqs := f.patchRequests()
 	oldFP := wcTestPatch(patchReqs[len(patchReqs)-1]).Hunks[0].Fingerprint
 	if err := f.tt.Click("暂存此块"); err != nil {
-		t.Fatalf("click stale hunk: %v", err)
+		t.Fatalf("click stale hunk: %v; button=%+v", err, button)
 	}
 	waitTesterUntil(t, f.tt, "stale error dialog", func() bool { return f.a.errorDialogOpen.Peek() })
 	if title := f.a.errorDialog.Peek().Title; title != "暂存差异块失败" {
