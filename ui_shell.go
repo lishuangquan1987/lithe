@@ -352,6 +352,16 @@ func menuStateItem(label string, st actionAvail, onSelect func()) ant.MenuItem {
 	return ant.MenuItem{Label: label, Disabled: !st.Enabled, OnSelect: onSelect}
 }
 
+// menuShortcutItem adds the shortcut hint when the action is enabled; a
+// disabled item already carries its reason and has no action to advertise.
+func menuShortcutItem(label, keys string, st actionAvail, onSelect func()) ant.MenuItem {
+	item := menuStateItem(label, st, onSelect)
+	if st.Enabled && keys != "" {
+		item.Label = shortcutHint(label, keys)
+	}
+	return item
+}
+
 func (a *app) menuBarRows(m Meta) {
 	t := ui.Untrack(ui.Current().Theme)
 	st := a.toolbarState(m)
@@ -373,8 +383,8 @@ func (a *app) menuBarRows(m Meta) {
 	}
 	fileItems := []ant.MenuItem{
 		menuStateItem("克隆 / 新建…", cloneState, a.dialogAction(parityDialogs.Clone, m)),
-		menuStateItem("打开(O)…", actionAvail{Enabled: !opening, Reason: "正在打开仓库…"}, a.chooseAndOpen),
-		menuStateItem("关闭页签", closeState, func() { a.closeRepo(a.repoPath.Peek()) }),
+		menuShortcutItem("打开(O)…", shortcutWord()+"+O", actionAvail{Enabled: !opening, Reason: "正在打开仓库…"}, a.chooseAndOpen),
+		menuShortcutItem("关闭页签", shortcutWord()+"+W", closeState, func() { a.closeRepo(a.repoPath.Peek()) }),
 		{Separator: true},
 		{Label: "退出 Lithe", OnSelect: func() {
 			if a.hooks.quitApp != nil {
@@ -392,11 +402,11 @@ func (a *app) menuBarRows(m Meta) {
 	}
 	noRepo := actionAvail{Enabled: hasRepo, Reason: "请先打开仓库"}
 	viewItems := []ant.MenuItem{
-		menuStateItem("文件状态", noRepo, a.openWorkingWorkspace),
-		menuStateItem("History", noRepo, a.openHistoryWorkspace),
-		menuStateItem("Search", noRepo, func() { a.sidebarPick.Set("search") }),
+		menuShortcutItem("文件状态", shortcutWord()+"+1", noRepo, a.openWorkingWorkspace),
+		menuShortcutItem("History", shortcutWord()+"+2", noRepo, a.openHistoryWorkspace),
+		menuShortcutItem("Search", shortcutWord()+"+3", noRepo, func() { a.sidebarPick.Set("search") }),
 		{Separator: true},
-		menuStateItem("刷新", st.Refresh, a.refreshNow),
+		menuShortcutItem("刷新", "F5 / "+shortcutWord()+"+R", st.Refresh, a.refreshNow),
 	}
 	repoItems := []ant.MenuItem{
 		menuStateItem("创建/删除分支…", st.Branch, func() { a.openBranchDialog("") }),
@@ -413,7 +423,7 @@ func (a *app) menuBarRows(m Meta) {
 		menuStateItem("推送…", st.Push, a.dialogAction(parityDialogs.Push, m)),
 	}
 	toolItems := []ant.MenuItem{
-		menuStateItem("设置…", st.Settings, a.dialogAction(parityDialogs.Settings, m)),
+		menuShortcutItem("设置…", shortcutWord()+"+,", st.Settings, a.dialogAction(parityDialogs.Settings, m)),
 		menuStateItem("命令行模式", st.Terminal, func() {
 			if openTerminalRepo != nil && m.Repo.Root != "" {
 				openTerminalRepo(a, m.Repo.Root)
@@ -422,6 +432,8 @@ func (a *app) menuBarRows(m Meta) {
 		menuStateItem("资源管理器", st.Explorer, func() { a.openExplorerRepo(m) }),
 	}
 	helpItems := []ant.MenuItem{
+		{Label: "快捷键表…", OnSelect: a.openShortcutDialog},
+		{Separator: true},
 		{Label: "关于 Lithe", OnSelect: func() { a.notifyInfo("Lithe · 原生 Git 客户端") }},
 	}
 
@@ -594,6 +606,8 @@ func (a *app) toolbar(meta *ui.Async[Meta]) {
 						{Label: "刷新", OnSelect: a.refreshNow},
 						{Label: "文件状态", OnSelect: a.openWorkingWorkspace},
 						{Label: "History", OnSelect: a.openHistoryWorkspace},
+						{Separator: true},
+						{Label: "快捷键表…", OnSelect: a.openShortcutDialog},
 					}, ant.DropdownTrigger(ant.TriggerClick)).Tooltip("更多工具")
 					ui.Box().Style(s.Grow(1)).Children(func() {})
 					a.actionButton("Git工作流", "Git Flow…", st.GitFlow,

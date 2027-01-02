@@ -155,4 +155,14 @@ func TestWriteParityScreenshots(t *testing.T) {
 		settleParityScreenshot(tt)
 		saveParityScreenshot(t, tt, "clone-dialog-"+mode+".png")
 	}
+	for _, mode := range []string{"light", "dark"} {
+		a, tt := screenshotShellFixture(t, shellTestMeta(), mode)
+		a.openShortcutDialog()
+		tt.Frame()
+		waitTesterUntil(t, tt, "shortcut dialog screenshot", func() bool {
+			return tt.HasText("快捷键表") && tt.HasText("关闭当前对话框或菜单")
+		})
+		settleParityScreenshot(tt)
+		saveParityScreenshot(t, tt, "shortcut-dialog-"+mode+".png")
+	}
 }

@@ -1,6 +1,6 @@
 # M1 parity 视图验收截图
 
-本目录是任务 11 新增的最终视图示意图（2026-12-30）。10 张亮/暗 PNG 由
+本目录是任务 11 新增的最终视图示意图（2026-12-30），2027-01-03 增补快捷键表对话框 2 张。12 张亮/暗 PNG 由
 `TestWriteParityScreenshots` 在 **`ui.NewTester`（1080×700）** 中根据固定
 临时/合成夹具渲染，亮/暗各一套；**不是真机窗口截图**。另附十二批真机窗口
 图：5 张 `real-cua-*.png` 来自 `889fbd3` 构建（1334×867），12 张
@@ -28,7 +28,7 @@
 
 ## 重新生成
 
-测试默认跳过；只有显式设置环境变量才写入本目录（会改写下列 10 张 PNG）：
+测试默认跳过；只有显式设置环境变量才写入本目录（会改写下列 12 张 PNG）：
 
 ```sh
 LITHE_WRITE_PARITY_SCREENSHOTS=1 go test -run '^TestWriteParityScreenshots$' -count=1 .
@@ -53,10 +53,11 @@ $env:LITHE_WRITE_PARITY_SCREENSHOTS='1'; go test -run '^TestWriteParityScreensho
 | History | `history-light.png` | `history-dark.png` | 测试提交、图泳道节点/连线、详情与 `main.go` 差异 |
 | Search 结果 | `search-light.png` | `search-dark.png` | 已加载范围查询 `milestone`，消息匹配 1 条，命中列表/选中提交详情 |
 | 克隆对话框 | `clone-dialog-light.png` | `clone-dialog-dark.png` | 预填 `https://example.invalid/org/lithe.git`、`C:\Work\repos`、目录名 `lithe`，含来源验证/克隆入口 |
+| 快捷键表对话框 | `shortcut-dialog-light.png` | `shortcut-dialog-dark.png` | 帮助→快捷键表打开，列出 10 行实际绑定与底部 SourceTree/常用绑定说明 |
 
-5 个视图 × 亮/暗 = 10 张图。夹具里的作者、时间、路径、提交信息与差异是
+6 个视图 × 亮/暗 = 12 张图。夹具里的作者、时间、路径、提交信息与差异是
 测试数据，不代表真实用户仓库；Search 图是已加载范围结果，不是 AllHistory
-搜索截图。上表 10 张 tester 图没有单独覆盖 Pull、Merge、GitFlow、Remote、
+搜索截图。上表 12 张 tester 图没有单独覆盖 Pull、Merge、GitFlow、Remote、
 Settings、Stash、Tag 等对话框。后文十二批真实 CUA 走查不是这些 tester 图
 的覆盖范围，也没有真机滚动帧、冷启动、内存/CPU 或系统外观切换的完整
 证据。
@@ -65,7 +66,8 @@ Settings、Stash、Tag 等对话框。后文十二批真实 CUA 走查不是这�
 `main.go`，History 图在修复 `historyGraphDraw` 的窗口坐标偏移后真实绘出
 节点/连线。同一命令连续两次重新生成的 10 张 PNG SHA-256 完全一致；另把
 源码/go.mod/go.sum 复制到干净临时目录、按同一命令生成，10 张图也与本目录
-逐张哈希一致。
+逐张哈希一致。该次哈希比对针对当时的 10 张；2027-01-03 新增的 2 张快捷键表
+图未纳入该次比对，也不宣称做过同等哈希验证。
 
 ## 真实 CUA 走查（2026-12-30）
 

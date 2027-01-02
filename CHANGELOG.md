@@ -9,6 +9,8 @@
 
 ### Added
 
+- 快捷键表与菜单快捷键提示（2027-01-03，R134；[记录](docs/superpowers/plans/2027-01-03-r134-shortcut-reference.md)）：帮助菜单与工具栏“更多”新增“快捷键表…”对话框，只列出真实注册的绑定（`Ctrl/Cmd+1/2/3` 对齐 SourceTree 3.4.30，`F5`/`Ctrl+R` 等为 Lithe 常用绑定并在底部说明）；文件（打开、关闭页签）、查看（文件状态、History、Search、刷新）、工具（设置）的启用项显示真实快捷键，禁用项只显示原因。新增 `Ctrl/Cmd+O` 打开仓库、`Ctrl/Cmd+W` 关闭当前页签（写入中拒绝）、`Ctrl/Cmd+,` 打开设置；`Ctrl/Cmd+F` 现在同时在 History 聚焦“过滤提交”、在 Search 聚焦“搜索内容”。新增亮/暗紧凑密度 Tester 截图 `docs/acceptance/parity/shortcut-dialog-{light,dark}.png`。不表示 M2 退出标准或完整 SourceTree parity 完成。
+
 - Git Flow 后台刷新等待提示与过期刷新保护（2027-01-02，`8c9a1e8`、`f7754ac`，经 `b778667` 合入 `main`）：后台刷新 Git Flow 配置时显示“正在刷新 Git Flow 配置…”提示并保留已有表单；被更新请求取代的旧刷新完成后不会关闭当前提示。独立审核发现并修正了旧刷新覆盖新提示的问题；本地全量测试 418.593s 通过。实际 CI [run 53254283248](https://github.com/lishuangquan1987/lithe/actions/runs/53254283248) 仅 Windows 成功，Ubuntu/macOS 的失败来自后续在主分支修正的测试就绪等待。仅覆盖 Git Flow 刷新反馈，不表示所有异步操作都有进度提示。
 
 - 打开仓库和作者身份等待反馈（2027-01-02，`46900b4`、`c93a1a2`；[R114 验证与测试记录](docs/superpowers/plans/2027-01-02-r114-wait-feedback.md)）：打开不在最近列表中的路径时显示转圈与“正在打开仓库…”，作者身份刷新时保留旧身份并显示“正在刷新作者身份…”且禁用提交；后续修正测试等待以验证实际界面。最终提交真实 CI 三平台成功。仅覆盖这些等待反馈，不表示所有异步操作或完整性能验收已完成。

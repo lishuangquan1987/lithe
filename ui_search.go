@@ -688,6 +688,13 @@ func searchControls(a *app, st *searchViewState) {
 			input.Style(s.Width(s.Fill))
 			input.AutoFocus()
 			input.OnSubmit(func() { a.searchNow() })
+			focusSearchInput = func(a *app) bool {
+				if input.Valid() {
+					input.Focus()
+					return true
+				}
+				return false
+			}
 			ant.Button("搜索", ant.Primary(), ant.OnClick(func() { a.searchNow() }))
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {

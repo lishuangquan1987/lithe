@@ -55,6 +55,7 @@ type dialogController struct {
 	gitFlow    *gitFlowDialogState
 	clone      *cloneDialogState
 	submodule  *submoduleUpdateDialogState
+	shortcuts  *shortcutDialogState
 }
 
 type branchDialogState struct {
@@ -164,6 +165,7 @@ func newDialogController(a *app) *dialogController {
 		gitFlow:    newGitFlowDialogState(),
 		clone:      newCloneDialogState(),
 		submodule:  newSubmoduleUpdateDialogState(),
+		shortcuts:  newShortcutDialogState(),
 	}
 }
 
@@ -1012,6 +1014,10 @@ func (a *app) copyErrorDetails() {
 // the caret in its filter field. Nil until that view is built.
 var focusHistoryFilter func(a *app) bool
 
+// focusSearchInput is installed by the Search view so Ctrl/Cmd+F can put the
+// caret in its content field. Nil until that view is built.
+var focusSearchInput func(a *app) bool
+
 func (a *app) registerShortcuts() {
 	ui.Shortcut(ui.Cmd, ui.KeyR, func() {
 		if a.repoPath.Peek() != "" {
@@ -1046,11 +1052,32 @@ func (a *app) registerShortcuts() {
 			return
 		}
 		pick := a.sidebarPick.Peek()
-		if pick == "" || pick == "working" {
+		switch pick {
+		case "history":
+			if focusHistoryFilter != nil {
+				focusHistoryFilter(a)
+			}
+		case "search":
+			if focusSearchInput != nil {
+				focusSearchInput(a)
+			}
+		}
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyO, func() {
+		if a.openBusy.Peek() {
 			return
 		}
-		if focusHistoryFilter != nil {
-			focusHistoryFilter(a)
+		a.chooseAndOpen()
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyW, func() {
+		if a.repoPath.Peek() == "" {
+			return
+		}
+		a.closeRepo(a.repoPath.Peek())
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyComma, func() {
+		if parityDialogs.Settings != nil {
+			parityDialogs.Settings(a, Meta{})
 		}
 	})
 }
@@ -1078,6 +1105,7 @@ func (a *app) mountDialogs() {
 	a.mountGitFlowDialog()
 	a.mountCloneDialog()
 	a.mountSubmoduleUpdateDialog()
+	a.mountShortcutDialog()
 }
 
 func init() {
