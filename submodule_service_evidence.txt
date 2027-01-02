@@ -1,0 +1,48 @@
+=== RUN   TestSubmoduleSidebarDoubleClickIsReadOnly
+--- PASS: TestSubmoduleSidebarDoubleClickIsReadOnly (0.00s)
+=== RUN   TestUpdateSubmoduleRequiresRecordedTopLevelGitlink
+=== RUN   TestUpdateSubmoduleRequiresRecordedTopLevelGitlink/ordinary_directory
+=== RUN   TestUpdateSubmoduleRequiresRecordedTopLevelGitlink/unrecorded_nested_repository
+--- PASS: TestUpdateSubmoduleRequiresRecordedTopLevelGitlink (4.71s)
+    --- PASS: TestUpdateSubmoduleRequiresRecordedTopLevelGitlink/ordinary_directory (2.04s)
+    --- PASS: TestUpdateSubmoduleRequiresRecordedTopLevelGitlink/unrecorded_nested_repository (2.67s)
+=== RUN   TestUpdateSubmodulePreservesCancellation
+--- PASS: TestUpdateSubmodulePreservesCancellation (1.15s)
+=== RUN   TestUpdateSubmoduleLeavesFileWithoutConfigUntouched
+--- PASS: TestUpdateSubmoduleLeavesFileWithoutConfigUntouched (1.12s)
+=== RUN   TestSubmoduleConfigPathParsesExactRecords
+--- PASS: TestSubmoduleConfigPathParsesExactRecords (0.00s)
+=== RUN   TestSubmoduleIndexEntryParsesGitQuotedPaths
+=== RUN   TestSubmoduleIndexEntryParsesGitQuotedPaths/unicode
+=== RUN   TestSubmoduleIndexEntryParsesGitQuotedPaths/unicode_with_literal_newline
+=== RUN   TestSubmoduleIndexEntryParsesGitQuotedPaths/backslash_and_quote
+=== RUN   TestSubmoduleIndexEntryParsesGitQuotedPaths/tab_and_high_byte
+=== RUN   TestSubmoduleIndexEntryParsesGitQuotedPaths/ordinary
+--- PASS: TestSubmoduleIndexEntryParsesGitQuotedPaths (0.00s)
+    --- PASS: TestSubmoduleIndexEntryParsesGitQuotedPaths/unicode (0.00s)
+    --- PASS: TestSubmoduleIndexEntryParsesGitQuotedPaths/unicode_with_literal_newline (0.00s)
+    --- PASS: TestSubmoduleIndexEntryParsesGitQuotedPaths/backslash_and_quote (0.00s)
+    --- PASS: TestSubmoduleIndexEntryParsesGitQuotedPaths/tab_and_high_byte (0.00s)
+    --- PASS: TestSubmoduleIndexEntryParsesGitQuotedPaths/ordinary (0.00s)
+=== RUN   TestSubmoduleUpdateCancelsWhileQueuedOnRead
+--- PASS: TestSubmoduleUpdateCancelsWhileQueuedOnRead (6.01s)
+=== RUN   TestSubmoduleUpdatePathDoesNotReadSiblingStatus
+--- PASS: TestSubmoduleUpdatePathDoesNotReadSiblingStatus (0.00s)
+=== RUN   TestSubmoduleUpdateTarget
+--- PASS: TestSubmoduleUpdateTarget (0.00s)
+=== RUN   TestSubmoduleUpdateChecksOutRecordedCommit
+--- PASS: TestSubmoduleUpdateChecksOutRecordedCommit (8.75s)
+=== RUN   TestSubmoduleUpdateKeepsRecordedCommitAndMismatch
+--- PASS: TestSubmoduleUpdateKeepsRecordedCommitAndMismatch (9.22s)
+=== RUN   TestSubmoduleUpdateIgnoresInheritedCommitIdentity
+--- PASS: TestSubmoduleUpdateIgnoresInheritedCommitIdentity (6.57s)
+=== RUN   TestSubmoduleUpdateSerializedWithLocalWrites
+--- PASS: TestSubmoduleUpdateSerializedWithLocalWrites (5.91s)
+=== RUN   TestSubmoduleUpdateFailureKeepsDialogRetryable
+--- PASS: TestSubmoduleUpdateFailureKeepsDialogRetryable (0.05s)
+=== RUN   TestSubmoduleUpdateValidation
+--- PASS: TestSubmoduleUpdateValidation (0.00s)
+=== RUN   TestSubmoduleSidebarRowsAndFilter
+--- PASS: TestSubmoduleSidebarRowsAndFilter (0.00s)
+PASS
+ok  	github.com/lishuangquan1987/lithe	46.141s

@@ -10,7 +10,8 @@
 | Go | 1.27+ | `go.mod` 中声明 |
 | git | 2.30+（建议最新） | 运行时引擎；开发测试也会用到 |
 | MyGo CLI | 由 `go tool mygo` 自动使用 `go.mod` 中固定的版本 | 无需单独安装 |
-| mygo-antdesign | v2 线（`.../mygo-antdesign/v2`），当前固定到 `main` 的伪版本 | Ant Design 风格控件库；版本固定见 §6.1 |
+| mygo-antdesign | `github.com/lishuangquan1987/mygo-antdesign/v2`：`v2.0.3` | Ant Design 风格控件库；版本固定见 §6.1 |
+| fsnotify | `github.com/fsnotify/fsnotify v1.10.1` | 工作区文件监听（三端显式递归，10,000 目录上限）；版本固定见 §6.1 |
 | 操作系统 | Windows 10/11、macOS 12+、Linux（需 GTK3） | 纯原生 UI，无 WebView 依赖 |
 
 首次拉取依赖：
@@ -29,6 +30,7 @@ go tool mygo vet .      # MyGo 专用静态检查（信号误读、元素误建�
 CGO_ENABLED=0 go test ./...
 go tool mygo build      # 打包当前平台，产物在 build/
 go tool mygo build -platform darwin/universal,windows/amd64,linux/amd64
+go mod tidy             # 仅依赖变更后：整理 go.mod/go.sum，完成后核对 go.sum
 ```
 
 说明：
@@ -84,11 +86,11 @@ go doc github.com/egoist/mygo/ui.List
 
 ### 4.3 Git 调用约定（强制）
 
-- 统一走 `gitx` 执行器：`exec.CommandContext(ctx, "git", args...)`，**不经过 shell**；路径参数前加 `--`。
-- 读取命令带 `--no-pager`、`GIT_TERMINAL_PROMPT=0`、`GIT_OPTIONAL_LOCKS=0`；写命令带 `GIT_TERMINAL_PROMPT=0`、`GIT_MERGE_AUTOEDIT=no`；统一 `LC_ALL=C`。
+- 统一走 `gitx` 执行器：`exec.CommandContext(ctx, "git", args...)`，**不经过 shell**；所有 git 调用设置 `GIT_LITERAL_PATHSPECS=1`，路径参数前加 `--`，防止 `:(magic)` 与通配符展开。
+- 读取命令带 `--no-pager`、`GIT_TERMINAL_PROMPT=0`、`GIT_OPTIONAL_LOCKS=0`；写命令带 `GIT_TERMINAL_PROMPT=0`、`GIT_MERGE_AUTOEDIT=no`；所有命令统一 `LC_ALL=C`、`GIT_LITERAL_PATHSPECS=1`。
 - 解析一律使用机器可读格式（`--porcelain=v2 -z`、`for-each-ref --format=…`、自定义 `--format`），**禁止**解析人类可读输出。
-- 单次读文件 / 读 blob 上限 2 MiB；错误输出保留 ≤ 64 KiB；日志单批 400 条。
-- 所有写操作经服务层串行队列；操作成功统一 `refreshRev++`，不在各处自行刷新。
+- 诊断文本保留 ≤ 64 KiB（stderr，冲突类操作可并入 stdout；含截断提示）；结构化 `status`/`log` 成功输出上限 16 MiB，超限以 `ErrGit` 失败、绝不截断后解析；diff/blob 每侧读 2 MiB；日志单批 400 条。
+- 所有写操作经服务层串行队列；无论成功失败都在返回后由应用层统一 `refreshRev++` 一次（失败也可能改变工作区），不在各处自行刷新。
 - 不直接读写 `.git` 目录下的文件（`HEAD`、`index` 等），一律通过 git 命令。
 - 新增 git 子命令前，先在 `gitstatus_test.go` / 对应测试里用真实 git 验证输出格式假设。
 
@@ -121,13 +123,15 @@ go tool mygo vet .
 - **性能相关改动**：附基准或 `Stats()` 计数断言（例如“切换选中不新建行”）。
 - 新 bug 修复先写失败测试再修。
 
-### 5.1 CI（M1 首个 PR 前补齐 workflow）
+### 5.1 CI（已配置）
 
-仓库目前没有 CI 配置；M1 开始提交 PR 前需加 `.github/workflows/ci.yml`，至少包含：
+推送和拉取请求由 [CI 工作流](https://github.com/lishuangquan1987/lithe/blob/m1-everyday-mvp/.github/workflows/ci.yml) 检查：
 
-- Linux：安装 GTK3 开发包，`go test ./...`、`go tool mygo vet .`、`CGO_ENABLED=0 go test ./...`、`go test -race ./...`；
-- macOS / Windows：`go test ./...`（无窗口视图测试不依赖显示服务）；
-- Go 版本从 `go.mod` 读取；`git` 用 runner 自带版本。
+- Ubuntu、macOS、Windows 三个 runner 均运行 `go test ./...` 和 `go tool mygo vet .`（无窗口视图测试不依赖显示服务）；Ubuntu 额外安装 GTK3 开发包。
+- 三个平台还会运行 `CGO_ENABLED=0 go test ./...`；`go test -race ./...` 只在 Ubuntu 运行。
+- Go 版本从 `go.mod` 读取；`git` 用 runner 自带版本。三个平台的任务相互独立，一个平台的完成状态不代表其余平台；以具体提交的 [Actions 运行结果](https://github.com/lishuangquan1987/lithe/actions) 为准。
+
+例如，[`9136cc2` 的 Windows、Ubuntu、macOS CI 运行](https://github.com/lishuangquan1987/lithe/actions/runs/53200434357) 均成功：三端普通测试、vet 和禁用 CGO 的测试通过，Ubuntu 的竞态测试通过；另外两端的竞态测试按配置跳过。这只代表该提交的自动化检查，不代替真机人工验收或性能预算。
 
 测试需要真实 `git` 与临时目录，不访问网络（网络类测试用本地裸仓库做远端）。
 
@@ -141,21 +145,23 @@ Lithe 的界面控件统一来自 [mygo-antdesign](https://github.com/lishuangqu
 |---|---|
 | Go 模块 | `github.com/lishuangquan1987/mygo-antdesign/v2` |
 | 导入包 | `github.com/lishuangquan1987/mygo-antdesign/v2/ant`（唯一公开包） |
-| 当前固定版本 | `v2.0.1-0.20261228133457-27204d15a4ac`（`main` 分支 2026-12-28 提交，已与 MyGo `v1.0.0-beta.14` 实测共同编译） |
-| 配套 MyGo | `github.com/egoist/mygo v1.0.0-beta.14`（与库 `main` 的 `go.mod` 一致） |
+| 当前固定版本 | `v2.0.3`（本项目配套锁定 MyGo `v1.0.0-beta.19`） |
+| 配套 MyGo | `github.com/egoist/mygo v1.0.0-beta.19`（与库 `v2.0.3` 的 `go.mod` 一致） |
+| 文件监听模块 | `github.com/fsnotify/fsnotify` |
+| 文件监听固定版本 | `v1.10.1`（Windows ReadDirectoryChangesW / Linux inotify / macOS kqueue；三端显式递归，共用 10,000 目录上限） |
+
+- `mygo-antdesign` 与 `fsnotify` 在 M1 任务 1 加入 `go.mod`，使用上表固定版本；不要手改模块缓存（`GOMODCACHE`），只用 `go get`/`go mod tidy`，完成后核对 `go.sum`。升级后，Stash 分栏测试从旧 `Tester.Access` 迁移到 MyGo 的 `Tester.AccessAll`，读取 `RoleSplitter`、`Value` 与 `Bounds.Center`；其他测试和主题行为并未因此自动改变。
 
 **关于版本，务必知道：**
 
-- 上游 tag `v2.0.0` **目前不能作为 Go 模块拉取**：该 tag 的 `samples/testdata/golden/` 目录下存在全角括号、顿号等文件名的截图，Go 生成模块 zip 时会报 `malformed file path ... invalid char '（'`（`go get ...@v2.0.0` 直接失败，与代理无关）。`main` 分支已把这些文件改为 ASCII 名称，因此先固定 `main` 的伪版本。
-- 拉取方式（首次解析 `main` 需要经代理下载约 18 MB 的模块 zip，可能较慢；代理已缓存后会很快）：
+- 旧的 `v2.0.0` tag 曾因 `samples/testdata/golden/` 下的中文标点文件名而不能作为 Go 模块拉取；当前固定正式的 `v2.0.3`，不再依赖旧伪版本。
+- 更新已有锁定版本的推荐方式（读取 `go.mod` 后核对 `go.sum`）：
 
   ```sh
-  go get github.com/lishuangquan1987/mygo-antdesign/v2@main
-  # 或直接指定伪版本
-  go get github.com/lishuangquan1987/mygo-antdesign/v2@v2.0.1-0.20261228133457-27204d15a4ac
+  go get github.com/lishuangquan1987/mygo-antdesign/v2@v2.0.3 github.com/egoist/mygo@v1.0.0-beta.19
   ```
 
-- 上游发布下一个可用 tag（如 `v2.0.1`）后再升级：改 `go.mod` → 读库的 `CHANGELOG.md` 与 `docs/design/15-v2-migration.md` → `go build` / `go test` → 按亮/暗 × 紧凑密度走查界面 → 更新本节版本号。
+- 后续升级：改 `go.mod` → 读库的 `CHANGELOG.md` 与 MyGo 的迁移说明 → `go build` / `go test` → 按亮/暗 × 紧凑密度走查界面 → 更新本节版本号。
 - v2 与 v1 是两条互不兼容的线（v1 绑定 MyGo v0.11.1），**不要**导入不带 `/v2` 的旧路径。
 
 ### 6.2 使用约定
@@ -168,7 +174,7 @@ Lithe 的界面控件统一来自 [mygo-antdesign](https://github.com/lishuangqu
   ant.Apply(ant.Light(ant.WithDensity(ant.Compact))) // 或 ant.Dark(...)
   ```
 
-- **运行时切换主题/密度**（如跟随系统外观）：按库文档的最小方案——`themeMode` 信号变化 → `ui.Watch` 中 `ant.Apply(next)` → 主题修订号 `themeRev++` → `ui.DynamicOn(themeRev, …)` 重建根视图。ant 控件的度量与派生色在构建期求值，只调 `Apply` 不会更新已建控件；重建只在切换瞬间发生，滚动等状态用独立信号或 `ui.ScrollState` 保留。
+- **主题应用与运行时切换**：当前 Lithe 仍只启动应用一次：构建根视图时用 `ant.Apply(themeToken(...))`，`system` 取启动时亮暗、`light`/`dark` 为固定值，修改需重启。`themeToken` 始终带 `ant.WithDensity(ant.Compact)`，`followSystemPreferences=true` 才追加 `ant.WithFollowSystem()`；它只叠加强调色/高对比度/文字缩放偏好，不是亮暗信号。MyGo beta.19 已有响应式 `Context.Theme()`、`SetThemes` 和 `Preferences`，**不是缺少上游 API**；Lithe 尚未接入，不能声称实时跟随已实现。后续接入应重做 ant 控件的度量/派生色，不能只再次调用 `Apply`，也不引入轮询。
 - **图标**：使用 ant 内置图标（`ant.Icon` 与图标常量），不引入第二套图标库。
 - **反馈**：短消息用 `Message`，失败详情与确认统一用 `Modal`（不使用 `Notify` / `Popconfirm`）；不再手写底部 Toast 组件。
 - **Locale**：默认简体中文；M2 用 `ant.SetLocale` 切换英文。
@@ -213,8 +219,8 @@ Lithe 的界面控件统一来自 [mygo-antdesign](https://github.com/lishuangqu
 | 列表滚动卡 | 是否用了 `ui.ScrollView` 全量构建？改用 `ui.List` + `RowHeight` |
 | 界面在 git 操作时卡住 | 检查是否在处理器里直接执行了 git；改走服务层 goroutine |
 | 中文路径状态错乱 | 检查解析是否用了 `-z` 与 `core.quotepath=false`，并补单测 |
-| `go get .../mygo-antdesign/v2@v2.0.0` 报 `malformed file path ... invalid char` | 正常现象：该 tag 含不可打包的中文标点文件名；改用 `@main` 或 §6.1 的伪版本 |
-| 运行时调用 `ant.Apply` 后界面没换肤 | v2 需配合根视图重建（`themeRev` + `ui.DynamicOn`），见 §6.2 |
+| `go get .../mygo-antdesign/v2@v2.0.0` 报 `malformed file path ... invalid char` | 旧 tag 含不可打包的中文标点文件名；改用 §6.1 的正式版本 `v2.0.3`，不要切回旧伪版本 |
+| 运行时调用 `ant.Apply` 后界面没换肤（M2 运行时切换） | v2 需配合根视图重建（`themeRev` + `ui.DynamicOn`），见 §6.2 |
 | ant 控件不随切片变化刷新 | 改为 `*ui.Signal[[]T]` 或用 `ui.Dynamic` 重建该区域 |
 | 外部改动后界面约 3 s 才刷新 | 正常：文件监听尾部去抖默认 3 s（`watch.debounceMs`）；手动刷新/窗口聚焦/自身写操作是立即刷新。见[架构 §4.5](architecture.md#45-文件监听与刷新调度) |
 | 配置文件异常后启动回到默认 | 看配置目录下是否有 `config.json.bak-*`；结构见[持久化设计](persistence.md) |

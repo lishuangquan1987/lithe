@@ -1,0 +1,41 @@
+你接手 Lithe 的后续开发。工作目录：
+E:\Project2026\lithe\.agents\worktrees\m1-everyday-mvp（分支 m1-everyday-mvp）。
+先完整阅读 HANDOVER-2027-01-01.md、AGENTS.md、R51 计划（docs/superpowers/plans/2027-01-01-m3-submodule-status.md，尤其尾部审核/验证记录）和 R52 计划（docs/superpowers/plans/2027-01-01-r52-mygo-antdesign-v2.0.3-upgrade.md）。
+
+当前 goal id 是 goal-9952118a-a313-49bd-bb39-ccd2279efde7，之前按用户要求处于 paused；
+先 get_goal 取最新 revision，再用 update_goal 的 resume 恢复它，继续工作。不要标 complete，
+不要勾整条 M3，也不要宣称子模块“简单更新”或运行时系统主题跟随已经实现。
+
+用户此前明确要求“升级到最新的 mygo-antdesign”。目前状态：
+- R51 子模块状态只读展示已提交并 push：31bc5fd，三平台 CI run 53090666998 全部 success。
+  但 R51 计划的步骤 9 还是 [ ]，R51 CHANGELOG bullet 仍有“提交/CI待回填”，需要 docs-only 回填。
+- R52 尚未提交/推送：mygo-antdesign v2.0.3 + MyGo v1.0.0-beta.19 的改动在当前未提交工作树
+  （8 tracked 修改 + 未跟踪 R52 计划）。这是目前要继续完成的任务，不要丢失当前 diff，不要把
+  R51/R52 混成一个实现提交。
+- 当前无 go/Lithe 进程；R52 后台全量已被中断，%TEMP%\lithe-r52-evidence\full-round52-upgrade.json
+  是残缺中断日志，不能当 full 证据/clean，必须重新跑全量。探测 worktree
+  C:\Users\5001494\AppData\Local\Temp\lithe-r52-upgrade 仍是诊断用、未提交状态，别在它上面提交。
+
+接下来按 HANDOVER（§2.5 和 §3 最重要）继续：
+1) 先修复核者交回的文档/验证问题：
+   - 不要再说 beta.19 才新增 SetThemes/响应式 Preferences——复核者确认 beta14 已有。
+     把架构/roadmap 及散落在 roadmap:225、product:201、persistence:48、performance:55、
+     development:176、interactions:440 的旧“等 MyGo 上游提供系统外观变化信号”口径核实并
+     统一为“MyGo 1.0 已有相关能力，但 ant.Apply 仍 SetTheme 锁定、Lithe 未接入；本次只升级依赖”。
+   - README 的“已通过编译、vet 与测试验证”要收敛到实际完成的证据和最终全量结果，不能夸大。
+   - 补做或如实记录亮/暗 × 紧凑密度截图走查（R52 目前没有这项记录）。
+   - 在最终主树重跑 `go tool mygo vet .` 并写新日志；现有 mygovet.txt 是探测树旧文件，不能用。
+2) 等 go/Lithe 清零后，在最终主树重跑 R52 全量：
+   `go test -json -count=1 -timeout 30m ./...` 输出到新的 R52 日志。失败原文全部保留，
+   逐条隔离复跑，不能称 clean；若要按放宽验收先例提交，必须由独立复核者确认。
+3) 完成独立复核（reviewer-round23-ant-upgrade 暂停时只给了初步发现、不是最终通过结论；
+   可新开无上下文复核者），确认无阻断后提交 R52，例如
+   `chore(deps): upgrade mygo-antdesign to v2.0.3`，push（网络常超时，循环重试），
+   查该提交的三平台 CI 并核对 head SHA。
+4) CI success 后做纯 docs-only 提交回填 R51+R52 的提交/CI 事实、勾选对应步骤（R51 的 step9
+   要用 HANDOVER 中规定的例外措辞；不得写成 full 全绿）、push 并查其 CI。
+   最终确认 HEAD=origin、工作树干净、无残留；交接文件 HANDOVER 是否保留/删除由你按用户意图
+   决定，别把它混进 R52 实现提交。
+5) 约束：源码/文档修改只能用 read/edit/apply_patch/write 等文件工具，PowerShell 只用于 git、
+   test、日志等；保留 CHANGELOG 旧 bullet 原文（改前对比 HEAD）；保留所有失败记录；
+   不要打印 GitHub token；不要把历史验收/历史计划里旧版本号改掉。
